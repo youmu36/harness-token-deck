@@ -1,1 +1,0 @@
-"""Pure wallet domain tests."""

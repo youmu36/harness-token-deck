@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>Harness Token Deck</title>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2=".8" y2="1">
+      <stop stop-color="#2656a3"/><stop offset=".5" stop-color="#142d63"/><stop offset="1" stop-color="#081535"/>
+    </linearGradient>
+    <linearGradient id="edge" x1=".1" y1="0" x2=".9" y2="1">
+      <stop stop-color="#90c9ff"/><stop offset=".48" stop-color="#31569b"/><stop offset="1" stop-color="#223c70"/>
+    </linearGradient>
+    <linearGradient id="ice" x1=".2" y1="0" x2=".7" y2="1">
+      <stop stop-color="#fff"/><stop offset=".55" stop-color="#cbf6ff"/><stop offset="1" stop-color="#61c9ff"/>
+    </linearGradient>
+    <linearGradient id="gold" x1=".95" y1="0" x2=".06" y2=".92">
+      <stop stop-color="#fff3a3"/><stop offset=".55" stop-color="#ffc448"/><stop offset="1" stop-color="#ff8e24"/>
+    </linearGradient>
+  </defs>
+  <rect x="3" y="3" width="122" height="122" rx="30" fill="url(#tile)" stroke="url(#edge)" stroke-width="2"/>
+  <path fill="#050d2d" opacity=".45" transform="translate(0 4)" d="M25 41Q25 36 30 34L47 27V56L81 43V33Q81 28 86 26L103 19V93Q103 98 98 100L81 107V68L47 81V96Q47 101 42 103L25 110Z"/>
+  <path fill="url(#ice)" d="M25 41Q25 36 30 34L47 27V96Q47 101 42 103L25 110ZM81 33Q81 28 86 26L103 19V88Q103 93 98 95L81 102Z"/>
+  <path fill="#1768bd" d="M25 83 47 75V87L25 99ZM81 60 103 52V64L81 76Z"/>
+  <path fill="#13295c" d="M25 57 103 27V60L25 90Z"/>
+  <path fill="url(#gold)" d="M25 64 103 34V55L25 85Z"/>
+  <path fill="#fff3b1" d="M25 64 103 34V37L25 67Z"/>
+</svg>

@@ -1,0 +1,11 @@
+{"timestamp":"2026-09-01T00:00:09.440Z","type":"session_meta","payload":{"source":"vscode","originator":"codex_desktop","cli_version":"0.171.0-alpha.13.2","id":"native-desktop-thread","session_id":"native-desktop-thread"}}
+{"timestamp":"2026-09-01T00:00:09.440Z","type":"event_msg","payload":{"type":"task_started","turn_id":"native-1","root_turn_id":"native-1","started_at":1788220809,"turn_attribution":{"turn_id":"native-1","root_turn_id":"native-1","parent_turn_id":null}}}
+{"timestamp":"2026-09-01T00:00:09.539Z","type":"turn_context","payload":{"turn_id":"native-1","root_turn_id":"native-1","model":"isolated"}}
+{"timestamp":"2026-09-01T00:00:09.576Z","type":"event_msg","payload":{"type":"item_completed","thread_id":"native-desktop-thread","turn_id":"native-1","item":{"type":"UserMessage"}}}
+{"timestamp":"2026-09-01T00:00:09.636Z","type":"token_usage_record","payload":{"thread_id":"native-desktop-thread","session_id":"native-desktop-thread","turn_id":"native-1","root_turn_id":"native-1","response_id":"response-native-1","usage":{"input_tokens":100,"cached_input_tokens":20,"cache_write_input_tokens":0,"output_tokens":10,"reasoning_output_tokens":0,"total_tokens":110}}}
+{"timestamp":"2026-09-01T00:00:09.647Z","type":"event_msg","payload":{"type":"token_count"}}
+{"timestamp":"2026-09-01T00:00:12.506Z","type":"event_msg","payload":{"type":"task_started","turn_id":"native-2","root_turn_id":"native-2","started_at":1788220812,"turn_attribution":{"turn_id":"native-2","root_turn_id":"native-2","parent_turn_id":null}}}
+{"timestamp":"2026-09-01T00:00:12.524Z","type":"turn_context","payload":{"turn_id":"native-2","root_turn_id":"native-2","model":"isolated"}}
+{"timestamp":"2026-09-01T00:00:12.574Z","type":"event_msg","payload":{"type":"item_completed","thread_id":"native-desktop-thread","turn_id":"native-2","item":{"type":"UserMessage"}}}
+{"timestamp":"2026-09-01T00:00:12.634Z","type":"token_usage_record","payload":{"thread_id":"native-desktop-thread","session_id":"native-desktop-thread","turn_id":"native-2","root_turn_id":"native-2","response_id":"response-native-2","usage":{"input_tokens":100,"cached_input_tokens":20,"cache_write_input_tokens":0,"output_tokens":10,"reasoning_output_tokens":0,"total_tokens":110}}}
+{"timestamp":"2026-09-01T00:00:12.659Z","type":"event_msg","payload":{"type":"token_count"}}

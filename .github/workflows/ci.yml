@@ -9,15 +9,19 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
           cache: npm
-      - uses: astral-sh/setup-uv@v6
+          cache-dependency-path: src/Web/package-lock.json
+      - uses: actions/setup-dotnet@v4
         with:
-          enable-cache: true
-      - run: uv sync --locked --python 3.12
-      - run: npm ci
-      - run: uv run python -m scripts.verify ci
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci --prefix src/Web
+      - run: npm run build --prefix src/Web
+      - run: dotnet build "Harness Token Deck.slnx"
+      - run: dotnet run --no-build --project tests/Checks
+      - run: python -X utf8 tools/lint-docs.py

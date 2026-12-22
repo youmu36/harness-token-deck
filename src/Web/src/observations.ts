@@ -1,0 +1,2 @@
+export type Mark={kind:string;credit:string;paid:string|null;unit:string|null;link:string|null;note:string|null}
+export type Row={observation:{id:string;revision:number;proof:string|null;original:string|null;verifiedAmount:string|null;paymentUnknown:boolean;kind:string;from:number;at:number;balance:string;debit:string|null;net:string|null;candidate:string|null;balanceDelta:string|null;localEstimate:string|null};mark:Mark|null}

@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>Harness Token Deck</AssemblyName>
+    <Product>Harness Token Deck</Product>
+    <Title>Harness Token Deck</Title>
+    <RootNamespace>Deck</RootNamespace>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Deck.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="Deck.ico" />
+    <ProjectReference Include="../Engine/Engine.csproj" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
+    <Content Include="../Web/dist/**/*" Link="ui/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(DeckLayout)' == 'true'">
+    <DefineConstants>$(DefineConstants);DECK_BUNDLE</DefineConstants>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
+  </PropertyGroup>
+  <Target Name="PlaceDeckLauncher" AfterTargets="Publish" Condition="'$(DeckLayout)' == 'true'">
+    <Move SourceFiles="$(PublishDir)$(AssemblyName).exe" DestinationFolder="$(PublishDir)../" />
+  </Target>
+</Project>

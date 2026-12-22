@@ -1,0 +1,2 @@
+{"compilerOptions":{"strict":true,"module":"ESNext","target":"ES2022","moduleResolution":"Bundler","lib":["ES2024","DOM","DOM.Iterable"],"skipLibCheck":true,"types":["vite/client"]},"include":["src/**/*.ts","src/**/*.vue"]}
+

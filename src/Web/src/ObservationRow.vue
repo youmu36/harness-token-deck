@@ -1,0 +1,21 @@
+<script setup lang="ts">
+import {date,money} from './store'
+import type {Row} from './observations'
+const {observation:o,mark:m}=defineProps<Row&{active:boolean;currency:string}>()
+const emit=defineEmits<{open:[id:string]}>()
+</script>
+<template>
+   <div class="spread wrap movement" :key="o.id">
+    <div><small>{{date(o.at,true)}}</small><b>{{o.kind}}</b> · 余额 {{money(o.balance,currency)}}</div>
+    <span v-if="o.kind==='静默汇总'">自 {{date(o.from,true)}} · {{o.debit==null?'扣除到账后净变动 '+money(o.net,currency):'远程消费 '+money(o.debit,currency)}}</span>
+    <template v-if="['远程到账','历史净增加'].includes(o.kind)">
+     <span>到账 {{money(o.net,currency,10)}} · {{m?.kind||'待核对'}}
+        <small v-if="o.proof">{{o.proof}} {{o.verifiedAmount?' · 核实金额 '+o.verifiedAmount:''}}</small>
+        <small v-if="o.paymentUnknown&&m&&!m.paid&&['充值','混合'].includes(m.kind)">实付未知，暂未计入</small>
+        <small v-if="o.original!=null">原到账 {{o.original}}</small>
+        <small v-if="o.candidate!=null">余额变动 {{money(o.balanceDelta,currency,10)}} · {{o.debit!=null?'累计消费差额 '+money(o.debit,currency,10):o.localEstimate!=null?'同期本地估算 '+money(o.localEstimate,currency,10):'仅余额推算'}} · 取整前 {{money(o.candidate,currency,10)}}</small>
+       </span>
+     <button v-if="active" @click="emit('open',o.id)" >{{m?'更正与校准':'核对到账'}}</button>
+    </template>
+   </div>
+</template>

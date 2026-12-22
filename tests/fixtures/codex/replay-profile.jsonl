@@ -1,0 +1,7 @@
+{"timestamp":"2026-09-01T00:00:00.000Z","type":"session_meta","payload":{"id":"synthetic-desktop","source":"vscode","originator":"Codex Desktop"}}
+{"timestamp":"2026-09-01T00:00:05.000Z","type":"event_msg","payload":{"type":"task_started","thread_id":"synthetic-desktop","turn_id":"old","started_at":1788220805}}
+{"timestamp":"2026-09-01T00:00:11.000Z","type":"token_usage_record","payload":{"thread_id":"synthetic-desktop","response_id":"late-old","turn_id":"old","usage":{"input_tokens":999,"output_tokens":99}}}
+{"timestamp":"2026-09-01T00:00:12.000Z","type":"event_msg","payload":{"type":"task_started","thread_id":"synthetic-desktop","turn_id":"new","started_at":1788220812}}
+{"timestamp":"2026-09-01T00:00:12.100Z","type":"turn_context","payload":{"thread_id":"synthetic-desktop","turn_id":"new","model":"synthetic-model"}}
+{"timestamp":"2026-09-01T00:00:13.000Z","type":"token_usage_record","payload":{"thread_id":"synthetic-desktop","response_id":"new-1","turn_id":"new","usage":{"input_tokens":1000,"cached_input_tokens":400,"output_tokens":200,"reasoning_output_tokens":80}}}
+{"timestamp":"2026-09-01T00:00:13.100Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1000,"output_tokens":200}}}}

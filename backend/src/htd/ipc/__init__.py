@@ -1,1 +1,0 @@
-"""Validated desktop bridge contracts."""

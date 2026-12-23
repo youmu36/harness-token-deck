@@ -383,6 +383,7 @@ await ModelImportChecks.Run(dir,time,Assert,Reject);
 RevisionChecks.Run(dir,time,Assert,Reject);
 FeedbackChecks.Run(dir,time,Assert,Reject);
 CodexTimingChecks.Run(dir,Assert);
+FirstConversationChecks.Run(dir,Assert,Reject);
 TrayChecks.Run(dir,time,Assert);
 await OptimizationChecks.Run(dir,time,Assert,Reject);
 ReleaseChecks.Run(dir,time,Assert,Reject);

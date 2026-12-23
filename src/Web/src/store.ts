@@ -247,7 +247,7 @@ export function money(n:number|string|null|undefined,c='USD',places=4){
 }
 export async function locate(name:string){
  const root=await call<string|null>('locate',{name})
- if(!root)error.value='未找到 '+name+' 的用量来源，请确认已运行过该工具，或在设置中手动选择路径。'
+ if(!root)error.value=name==='Codex'?'未找到 Codex。请先启动 Codex，或在设置中选择 .codex 目录，也可填写本机 CODEX_HOME 下的 sessions 路径。':'未找到 '+name+' 的用量来源，请确认已运行过该工具，或在设置中手动选择路径。'
  return root
 }
 export function amounts(map:Record<string,string>){return Object.entries(map).map(([c,v])=>money(v,c)).join(' / ')||'—'}

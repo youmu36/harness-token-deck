@@ -29,7 +29,7 @@ public sealed partial class Ledger
         {
             var s=Get(source.Name);
             if(!s.AutoGroup || s.Root!=source.Root || s.Since!=source.Since)return null;
-            if(s.Paused || !s.Reviewed || s.Name=="WorkBuddy" || !CanMatch){Write(InvalidateMatches);return null;}
+            if(s.Paused || !s.Reviewed || !Deck.Sources.SourceCatalog.For(s.Name).Automatic || !CanMatch){Write(InvalidateMatches);return null;}
             var now=Now;
             matchers??=[];
             if(!matchers.TryGetValue(s.Name,out var owner))

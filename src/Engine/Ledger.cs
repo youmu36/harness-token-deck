@@ -140,14 +140,15 @@ public sealed partial class Ledger : IDisposable
         {
             Require(Path.IsPathFullyQualified(root) && !root.StartsWith(@"\\"), "请选择本机绝对路径");
             root = LocalPath(root);
+            if (review) root = LocalPath(Locations.ReviewRoot(source,root));
             Require(!Under(root, home) && !Under(home, root) && !Under(root,DatabaseFolder) && !Under(DatabaseFolder,root), "日志与账本目录必须分开");
         }
         bool change = !root.Equals(s.Root, StringComparison.OrdinalIgnoreCase);
         if (!s.Reviewed && !review) Require(!change && paused, "请复核来源");
         if (change || review)
         {
-            Require(review && (Directory.Exists(root) || source == "Zcode" && File.Exists(root)), "请先复核来源路径");
-            Require(!File.GetAttributes(root).HasFlag(FileAttributes.ReparsePoint), "不支持链接目录");
+            Require(review && (Directory.Exists(root) || Locations.Waiting(source,root) || source == "Zcode" && File.Exists(root)), "请先复核来源路径");
+            Require(Locations.Waiting(source,root) || !File.GetAttributes(root).HasFlag(FileAttributes.ReparsePoint), "不支持链接目录");
             if(source=="Zcode")
             {
                 try { _=Zcode.Freeze(Directory.Exists(root)?Path.Combine(root,"db.sqlite"):root); }
@@ -207,7 +208,7 @@ public sealed partial class Ledger : IDisposable
 
     Discovery Watch(Source s)
     {
-        var roots=Reader.Roots(s.Name,s.Root);
+        var roots=FileDiscovery.Roots(s.Name,s.Root);
         lock(gate)
         {
             Require(Get(s.Name) is {Paused:false} current && current.Root==s.Root && current.Since==s.Since);
@@ -216,7 +217,7 @@ public sealed partial class Ledger : IDisposable
                 if(existing.Valid(roots))return existing;
                 existing.Dispose();
             }
-            return discovery[s.Name]=new(s.Name,roots);
+            return discovery[s.Name]=new(s.Name,s.Root,roots);
         }
     }
     // Keep the file index on disk. No parser JSON is read until a stamp actually changed.
@@ -257,7 +258,7 @@ public sealed partial class Ledger : IDisposable
                 MatchRound? round=null;
                 var timer=System.Diagnostics.Stopwatch.StartNew();
                 if(source.Name!="Zcode")watch=Watch(source);
-                var (observed,full)=watch?.Drain(manual,Now,cancel)??(Reader.Enumerate(source.Name,source.Root,cancel),true);
+                var (observed,full)=watch?.Drain(manual,Now,cancel)??(FileDiscovery.Enumerate(source.Name,source.Root,cancel),true);
                 string? previous;
                 bool seed;
                 lock(gate)
@@ -328,7 +329,7 @@ public sealed partial class Ledger : IDisposable
                 count+=changes;behind|=more;
                 activityChanged|=changes!=0 || source.Behind!=more;
                 lock(gate) metrics[source.Name]=new(full,examined,reads,bytes,timer.ElapsedMilliseconds,more);
-                Mark(source,more,(more?"有积压":changes==0?"无新增":$"新增 {changes} 笔")+(bad>0?$" · 跳过 {bad} 条":""));
+                Mark(source,more,Locations.Waiting(source.Name,source.Root) && examined==0 ? "等待首次对话" : (more?"有积压":changes==0?"无新增":$"新增 {changes} 笔")+(bad>0?$" · 跳过 {bad} 条":""));
             }
             catch(OperationCanceledException){watch?.Recheck();throw;}
             catch(Exception e)

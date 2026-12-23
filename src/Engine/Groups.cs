@@ -207,7 +207,7 @@ public sealed partial class Ledger
         {
             var s=Get(name);
             Require(!enabled || s.Reviewed && !s.Paused,"请先启用来源");
-            Require(!enabled || name!="WorkBuddy" && CanMatch,"此来源需有关联有效远程密钥的价格组");
+            Require(!enabled || Deck.Sources.SourceCatalog.For(name).Automatic && CanMatch,"此来源需有关联有效远程密钥的价格组");
             if(enabled==s.AutoGroup)return;
             matchRevision++;
             if(enabled)FindReferenceConflicts(s);
@@ -237,7 +237,7 @@ public sealed partial class Ledger
         foreach(var source in All.Where(s=>s.AutoGroup))
         {
             ResetEvidence(source);
-            bool keep=source.Reviewed && !source.Paused && source.Name!="WorkBuddy" && CanMatch;
+            bool keep=source.Reviewed && !source.Paused && Deck.Sources.SourceCatalog.For(source.Name).Automatic && CanMatch;
             if(!keep)ModeChanged(source,false);
             SelectVersion(source with {AutoGroup=keep,ManualGroups=keep?source.ManualGroups:[],CheckedAt=0,BalanceProvider=null,Revision=source.Revision+1,
                 GroupNotice=keep?"配置已变化，等待重新识别":"关联失效，请手动选组"},null,Now);

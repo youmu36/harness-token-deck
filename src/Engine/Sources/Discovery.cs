@@ -5,7 +5,7 @@ internal sealed class Discovery : IDisposable
 {
     readonly object gate=new();
     readonly List<FileSystemWatcher> watchers=[];
-    readonly string source;
+    readonly string source,root;
     readonly List<string> roots;
     readonly HashSet<string> changed=new(StringComparer.OrdinalIgnoreCase);
     bool failed;
@@ -13,9 +13,10 @@ internal sealed class Discovery : IDisposable
     long verified;
     const int MaxHints=4096;
 
-    public Discovery(string source,List<string> roots)
+    public Discovery(string source,string root,List<string> roots)
     {
         this.source=source;
+        this.root=root;
         this.roots=roots;
         try
         {
@@ -53,7 +54,7 @@ internal sealed class Discovery : IDisposable
     void Change(object sender,FileSystemEventArgs e)=>Hint(e.FullPath,e.ChangeType==WatcherChangeTypes.Created);
     void Hint(string path,bool possibleDirectory)
     {
-        if(!Reader.Accepts(source,path) && !possibleDirectory)return;
+        if(!FileDiscovery.Accepts(source,path) && !possibleDirectory)return;
         lock(gate)
         {
             if(full)return;
@@ -83,7 +84,7 @@ internal sealed class Discovery : IDisposable
                 var attrs=File.GetAttributes(path);
                 if(attrs.HasFlag(FileAttributes.ReparsePoint))continue;
                 if(attrs.HasFlag(FileAttributes.Directory)){all=true;break;}
-                if(!Reader.Accepts(source,path))continue;
+                if(!FileDiscovery.Accepts(source,path))continue;
                 // Apply the same depth and link rules as recursive discovery.
                 var parent=Path.GetDirectoryName(path);
                 int depth=0;
@@ -92,14 +93,14 @@ internal sealed class Discovery : IDisposable
                     if(++depth>32 || File.GetAttributes(parent).HasFlag(FileAttributes.ReparsePoint)){parent=null;break;}
                     parent=Path.GetDirectoryName(parent);
                 }
-                if(parent!=null)files.Add(Reader.Freeze(path));
+                if(parent!=null)files.Add(FileDiscovery.Freeze(path));
             }
             catch(Exception ex) when(ex is FileNotFoundException or DirectoryNotFoundException){ }
         }
         if(all)
         {
             verified=now;
-            return (Reader.Enumerate(source,roots[0],cancel),true);
+            return (FileDiscovery.Enumerate(source,root,cancel),true);
         }
         return (files,false);
     }

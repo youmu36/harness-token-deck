@@ -2,7 +2,7 @@ namespace Deck;
 
 public static class Rules
 {
-    public static readonly string[] Sources = ["Claude Code", "Codex", "WorkBuddy", "DeepSeek Harness", "Zcode"];
+    public static readonly string[] Sources = Deck.Sources.SourceCatalog.All.Select(s => s.Name).ToArray();
     public static string Name(string? value) => !string.IsNullOrWhiteSpace(value) && value.Length <= 256 && !value.Any(char.IsControl)
         ? value.Trim() : throw new InvalidDataException("名称无效");
     public static string Currency(string value) => value is "CNY" or "USD" ? value : throw new InvalidDataException("币种无效");

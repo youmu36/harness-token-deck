@@ -8,7 +8,7 @@ public sealed partial class Ledger
     public void ConfirmReference(string name,string tag,long number,string group)=>Write(()=>
     {
         var s=Get(name);
-        Require(s.AutoGroup && !s.Paused && s.Reviewed && name!="WorkBuddy");
+        Require(s.AutoGroup && !s.Paused && s.Reviewed && Deck.Sources.SourceCatalog.For(name).Automatic);
         var route=Routes(name).SingleOrDefault(x=>x.Tag==tag);
         Require(route!=null && route.Reference==number && route.Matched==group && route.Notice==null,"请先核对完整密钥与请求编号");
         var link=Links().Single(x=>x.GroupId==group && x.TokenId==number && Eligible(x));

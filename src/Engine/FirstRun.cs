@@ -83,7 +83,7 @@ public sealed partial class Ledger
     {
         if(File.GetAttributes(file.Path).HasFlag(FileAttributes.ReparsePoint))return;
         using var stream=new FileStream(file.Path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);
-        using var bounded=new Reader.LimitedStream(stream,file.Length);
+        using var bounded=new BoundedLineReader.LimitedStream(stream,file.Length);
         void Inspect(ReadOnlyMemory<byte> data)
         {
             try
@@ -108,7 +108,7 @@ public sealed partial class Ledger
             }
             catch(Exception ex) when(ex is InvalidDataException or JsonException) { }
         }
-        Reader.ReadLines(bounded,file.Path.EndsWith(".zstd",StringComparison.OrdinalIgnoreCase),0,
+        BoundedLineReader.ReadLines(bounded,file.Path.EndsWith(".zstd",StringComparison.OrdinalIgnoreCase),0,
             (data,_,_,overflow)=>{if(!overflow && !data.IsEmpty)Inspect(data);return false;},cancel);
     }
 }

@@ -1,5 +1,7 @@
 # 参与开发
 
+先查阅[仓库索引与设计规则](ARCHITECTURE.md)，了解采集、计价、统计、桌面和前端各自负责的内容。
+
 ## 构建安装包
 
 使用 Windows x64、PowerShell 7、.NET 10 SDK、Node.js 24、Python 3 和 Microsoft Edge WebView2 Runtime。生成安装包另需 NSIS 3，可用环境变量 `HTD_MAKENSIS` 指向 `makensis.exe`。

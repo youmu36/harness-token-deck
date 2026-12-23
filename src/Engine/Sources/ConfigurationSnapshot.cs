@@ -7,8 +7,7 @@ internal sealed partial class ConfigurationSnapshot(string parent, Func<string,s
     string? key,api;
     internal long Changed => changed;
     readonly List<(string Path,long Length,long Ticks)> files=[];
-    string Issue(string reason) => reason;
-    internal bool Stable()
+    bool Stable()
     {
         foreach(var (path,size,ticks) in files)
         {

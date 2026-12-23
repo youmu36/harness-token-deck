@@ -21,7 +21,10 @@ public sealed partial class RemoteClient(HttpClient http,Func<string,string> cre
                 {
                     var grant=await CurrentNewGrant(account,file,raw,cancel);
                     AuthorizeNew(request,grant);
-                    return await SendJson(request,cancel,limit);
+                    var result=await SendJson(request,cancel,limit);
+                    if(path=="/api/user/self" && result.TryGetProperty("success",out var ok) && ok.ValueKind==JsonValueKind.False)
+                        throw new InvalidDataException(NewLoginRequired);
+                    return result;
                 }
                 catch(HttpRequestException ex) when(Unauthorized(ex))
                 {

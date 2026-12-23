@@ -19,9 +19,8 @@ public sealed partial class RemoteClient
             var scale=status.GetProperty("data").GetProperty("quota_per_unit").GetDecimal();
             Require(scale>0);
             var data=await Read(account,"/api/user/self",true,ct);
-            Require(data.GetProperty("success").GetBoolean());
-            var user=data.GetProperty("data");
-            Require(user.GetProperty("id").GetRawText()==account.User);
+            var user=Data(data);
+            Require(user.GetProperty("id").GetRawText()==account.User,"账户身份不符，请重新登录");
             decimal quota=user.GetProperty("quota").GetDecimal();
             Require(quota==decimal.Truncate(quota));
             decimal? used=user.TryGetProperty("used_quota",out var field) && field.ValueKind==JsonValueKind.Number &&

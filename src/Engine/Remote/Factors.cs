@@ -21,7 +21,6 @@ public sealed partial class Ledger
             return b!;
         }
     }
-    // The website keeps its own login profile. This binding never enters the balance scheduler.
     internal Binding? FactorAccount(FactorLink link)
     {
         var account=Remote(link.Provider);

@@ -32,5 +32,4 @@ public sealed partial class Ledger
             return new {available=Balance(provider,WalletOf(provider),false),links=Links().Where(l=>l.Provider==provider).ToArray()};
         }
     }
-    // Wallet cards need charges and paid totals. An opened wallet needs pending entries instead.
 }

@@ -20,9 +20,17 @@ public sealed partial class Ledger
         var s = Get(source);
         if (root != "")
         {
-            Require(Path.IsPathFullyQualified(root) && !root.StartsWith(@"\\"), "请选择本机绝对路径");
-            root = LocalPath(root);
-            if (review) root = LocalPath(Locations.ReviewRoot(source,root));
+            Require(Path.IsPathFullyQualified(root) && !root.StartsWith("//") && !root.StartsWith(@"\\"), "请选择本机绝对路径");
+            root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+            Require(root.Length>3 && !root.StartsWith(@"\\") && !root.AsSpan(3).Contains(':'),"请选择本机绝对路径");
+            if (source=="Codex" && Path.GetFileName(root).Equals(".codex",StringComparison.OrdinalIgnoreCase)
+                && !Path.Exists(root))root=Path.Combine(root,"sessions");
+            if(Locations.WaitingParent(source,root) is string parent)Locations.CheckLocal(parent);
+            else
+            {
+                root=LocalPath(root);
+                if(review)root=LocalPath(Locations.ReviewRoot(source,root));
+            }
             Require(!Under(root, home) && !Under(home, root) && !Under(root,DatabaseFolder) && !Under(DatabaseFolder,root), "日志与账本目录必须分开");
         }
         bool change = !root.Equals(s.Root, StringComparison.OrdinalIgnoreCase);
@@ -64,6 +72,8 @@ public sealed partial class Ledger
             SelectVersion(s with {CheckedAt=0,AutoGroup=false,ManualGroups=[],GroupNotice=null},null,Now);
             s=Get(source);
         }
-        Put(source, s with { Visible = visible, Paused = paused, Status = root == "" ? "未启用" : paused ? "已暂停" : s.Paused || change ? "待采集" : s.Status });
+        Put(source, s with { Visible = visible, Paused = paused,
+            Status = root == "" ? "未启用" : paused ? "已暂停" :
+                Locations.Waiting(source,root) ? "等待首次对话" : s.Paused || change ? "待采集" : s.Status });
     });
 }

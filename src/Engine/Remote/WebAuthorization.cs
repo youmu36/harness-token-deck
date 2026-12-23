@@ -3,6 +3,7 @@ namespace Deck;
 
 public sealed partial class Ledger
 {
+    // This authorization never enters the balance scheduler.
     public const string WebKind="sub2api 网页";
     public Binding? WebAccount(string provider)
     {

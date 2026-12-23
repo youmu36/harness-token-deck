@@ -41,9 +41,19 @@ public static class Locations
         return path;
     }
 
-    internal static bool Waiting(string source, string root) =>
-        source == "Codex" && Path.GetFileName(root).Equals("sessions", StringComparison.OrdinalIgnoreCase)
-        && !Path.Exists(root) && Directory.Exists(Path.GetDirectoryName(root));
+    // Explicit setup may precede Codex's first launch. Only the conventional two
+    // missing path components are allowed. Auto-discovery still needs a real home.
+    internal static string? WaitingParent(string source,string root)
+    {
+        if(source!="Codex" || !Path.GetFileName(root).Equals("sessions",StringComparison.OrdinalIgnoreCase)
+            || Path.Exists(root) || Path.GetDirectoryName(root) is not string profile)return null;
+        if(Directory.Exists(profile))return profile;
+        if(Path.Exists(profile) || !Path.GetFileName(profile).Equals(".codex",StringComparison.OrdinalIgnoreCase))return null;
+        var parent=Path.GetDirectoryName(profile);
+        return Directory.Exists(parent)?parent:null;
+    }
+
+    internal static bool Waiting(string source,string root)=>WaitingParent(source,root)!=null;
 
     static string ConfigRoot(Source s)
     {
@@ -75,10 +85,10 @@ public static class Locations
         try
         {
             var parent=ConfigRoot(source);
-            if(source.Name=="WorkBuddy" || source.Name is "Zcode" or "Claude Code" && provider==null)
+            if(!SourceCatalog.For(source.Name).Automatic || source.Name is "Zcode" or "Claude Code" && provider==null)
                 return new(null,0,true,Reason:"缺少可核对的会话配置");
             var config = new ConfigurationSnapshot(parent, env);
-            var issue = source.Name == "Codex" ? config.ReadCodex(source,provider) : config.ReadJson(source,provider);
+            var issue = source.Name == "Codex" ? config.ReadCodex(provider) : config.ReadJson(source,provider);
             return issue == null ? config.Match(compare) : new(null,config.Changed,true,Reason:issue);
         }
         catch { return new(null,0,true,Reason:"无法读取配置或配置不唯一"); }

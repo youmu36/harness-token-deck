@@ -84,7 +84,7 @@ internal partial class Shell
                     dialog.Remember.IsChecked=true;
                 }
             }
-            catch(Exception ex) when(ex is IOException or CryptographicException or InvalidDataException or JsonException)
+            catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or CryptographicException or InvalidDataException or JsonException)
             { /* A missing grant must not prevent manual login. */ }
         }
         loginWindow=dialog;

@@ -3,6 +3,7 @@ namespace Deck;
 
 public sealed partial class Ledger
 {
+    // Wallet cards need charges and paid totals. An opened wallet needs pending entries instead.
     public object WalletPage(string? selected,CancellationToken cancel)
     {
         if(selected!=null)

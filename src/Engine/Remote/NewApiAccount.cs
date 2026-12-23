@@ -38,7 +38,7 @@ public sealed partial class RemoteClient
         return grant;
     }
 
-    // Each request uses an isolated cookie jar. Never put credentials on HttpClient.DefaultRequestHeaders.
+    // Each login uses an isolated cookie jar. Never put credentials on HttpClient.DefaultRequestHeaders.
     async Task<JsonElement> NewPost(string origin,string path,object body,CookieContainer jar,CancellationToken cancel)
     {
         using var timeout=TimeoutFor(cancel);
@@ -113,6 +113,11 @@ public sealed partial class RemoteClient
             data.TryGetProperty("require_verification",out var challenge) && challenge.ValueKind==JsonValueKind.True)
         {
             var flow=Text(data,"flow_token");
+            if(data.TryGetProperty("methods",out var methods) && methods.ValueKind==JsonValueKind.Array)
+                Require(methods.EnumerateArray().Any(x=>x.ValueKind==JsonValueKind.Object &&
+                    (!x.TryGetProperty("available",out var allowed) || allowed.ValueKind==JsonValueKind.True) &&
+                    (Text(x,"method")??Text(x,"type")) is "2fa" or "totp" or "two_factor"),
+                    "此站点要求其他验证方式，请使用访问令牌");
             cancel.ThrowIfCancellationRequested();
             progress?.Invoke("正在等待动态码…");
             var code=secondFactor()??throw new LoginCancelled();

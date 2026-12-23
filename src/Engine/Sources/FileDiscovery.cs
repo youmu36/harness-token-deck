@@ -16,9 +16,9 @@ internal static class FileDiscovery
     internal static FileStream Open(string path) => new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
     internal static List<string> Roots(string source,string root)
     {
-        var missing=Locations.Waiting(source,root);
-        Locations.CheckLocal(missing ? Path.GetDirectoryName(root)! : root);
-        List<string> dirs=missing ? [] : [root];
+        var existing=Locations.WaitingParent(source,root);
+        Locations.CheckLocal(existing??root);
+        List<string> dirs=existing!=null ? [] : [root];
         if(source=="Codex" && new DirectoryInfo(root).Name.Equals("sessions",StringComparison.OrdinalIgnoreCase) && Directory.GetParent(root) is {} parent)
         {
             var archive=Path.Combine(parent.FullName,"archived_sessions");

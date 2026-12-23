@@ -4,6 +4,27 @@ namespace Deck;
 
 internal partial class Shell
 {
+    async Task MarkerScenarios()
+    {
+        await CheckWarningMarkers();
+        await Capture("markers");
+        await web.ExecuteScriptAsync("document.querySelector('button[aria-label=深色模式]').click()");
+        await Task.Delay(320);
+        await CheckWarningMarkers();
+        await Capture("markers-dark");
+        await Click("供应商与钱包");
+        await Click("钱包");
+        await web.ExecuteScriptAsync("[...document.querySelectorAll('.account')].find(b=>b.textContent.includes('示例账户')).click()");
+        await Task.Delay(230);
+        await Click("远程观测流水");
+        await CheckRemoteConsumption();
+        await Click("日记账本");
+        await Click("远程账本");
+        await CheckDeviceDiary();
+        await Capture("markers-diary");
+        File.WriteAllText(Path.Combine(home,"smoke.txt"),"OK: minute markers, remote-only consumption, diary");
+    }
+
     async void Smoke(bool extended)
     {
         this.extended=extended;
@@ -16,6 +37,18 @@ internal partial class Shell
                 await Task.Delay(100);
                 if (view?.CoreWebView2 is not { } ready || await ready.ExecuteScriptAsync("!!document.querySelector('.monitor')") != "true") continue;
                 web=ready;
+                if(Option("--markers"))
+                {
+                    await MarkerScenarios();
+                    Exit(0);
+                    return;
+                }
+                if(Option("--memory"))
+                {
+                    await StartupResources();
+                    Exit(0);
+                    return;
+                }
                 try
                 {
                     await LayoutScenarios();

@@ -7,7 +7,7 @@ public record RemotePeriod(long From,decimal Opening,decimal? Debit,decimal Rece
 public record Reading(long At,decimal Balance,decimal? Used=null,decimal? Scale=null,long? AccountId=null,decimal? Recharged=null);
 public record Evidence(string Id,string Provider,string Binding,long From,long At,string Day,decimal Balance,decimal? Debit,decimal? Net,string? Kind=null,
     decimal? BalanceDelta=null,decimal? LocalEstimate=null,decimal? Candidate=null,string? Proof=null,decimal? Original=null,long Revision=0,
-    long? ObservedAt=null,decimal? VerifiedAmount=null,bool PaymentUnknown=false);
+    long? ObservedAt=null,decimal? VerifiedAmount=null,bool PaymentUnknown=false,bool? SuspectedOtherDevice=null);
 public record Marker(string Kind, decimal Credit=0,decimal? Paid=null,string? Unit=null,string? Link=null,string? Note=null);
 public record Funds(Evidence Observation, Marker? Mark);
 public record BalanceInfo(decimal Amount,string Source,Binding? Remote,int Pending,int SmallCount=0,decimal SmallTotal=0,string? WebSite=null);

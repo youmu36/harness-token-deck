@@ -67,7 +67,14 @@ public sealed partial class Ledger
                 {
                     var balanceChange=next.Balance-period.Opening-period.Receipts;
                     if(period.Debit>0 || period.Debit==null && balanceChange<0)
-                        ReportObservation(e with {From=period.From,Debit=period.Debit,Net=period.Debit==null?balanceChange:null},"静默汇总");
+                    {
+                        var summary=e with {From=period.From,Debit=period.Debit,
+                            Net=period.Debit==null?balanceChange:null};
+                        // Rounding an inferred credit up can create a residual without an actual drop.
+                        if(period.Debit==null && balanceChange+period.Rounding>=0)
+                            summary=summary with {SuspectedOtherDevice=false};
+                        ReportObservation(summary,"静默汇总");
+                    }
                     period=null;
                 }
             }
@@ -91,7 +98,9 @@ public sealed partial class Ledger
 
     void ReportObservation(Evidence e,string kind)
     {
-        Run("INSERT INTO remote_reports VALUES($0,$1,$2)",e.Id,e.Provider,Pack(e with {Kind=kind}));
+        var report=e with {Kind=kind};
+        if(kind=="静默汇总")report=WithDeviceHint(report);
+        Run("INSERT INTO remote_reports VALUES($0,$1,$2)",e.Id,e.Provider,Pack(report));
         if((long)One("PRAGMA user_version")!>=108)IndexReport(e);
     }
 }

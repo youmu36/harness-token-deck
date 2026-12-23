@@ -7,6 +7,7 @@ const props = defineProps<{ provider: Wallet['provider'] }>()
 const section = '日记账本',
   period = ref('')
 type Entry = {
+  suspectedOtherDevice: string
   other: string
   pending: string
   day: string
@@ -99,6 +100,9 @@ watch(
                 }}<small v-if="diaryRemote"
                   >{{ d.expense.source }} {{ d.expense.through ? date(d.expense.through).slice(-5) : '' }}</small
                 ><small v-else-if="d.missing">{{ d.missing }} 笔未计价</small>
+                <small v-if="diaryRemote && +d.suspectedOtherDevice > 0" class="warning">
+                  疑似其他设备消费 {{ money(d.suspectedOtherDevice, provider.currency, 10) }}
+                </small>
               </td>
               <template v-if="diaryRemote"
                 ><td>{{ money(d.refund, provider.currency) }}</td>

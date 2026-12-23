@@ -87,10 +87,20 @@ internal partial class Shell
         using var seed=new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(root,"deck.sqlite")};Pooling=False");
         seed.Open();
         using var insert=seed.CreateCommand();
-        insert.CommandText="INSERT INTO remote_reports VALUES('settled','demo',$report); INSERT INTO remote_days VALUES('settled','demo',$day)";
-        insert.Parameters.AddWithValue("$day",interval.Day);
-        insert.Parameters.AddWithValue("$report",JsonSerializer.Serialize(interval,Ledger.Json));
-        insert.ExecuteNonQuery();
+        // Both log sources share this provider. Exclude the last request from the interval.
+        insert.CommandText="SELECT max(at) FROM facts WHERE provider='demo'";
+        var last=(long)insert.ExecuteScalar()!;
+        var end=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var away=interval with {Id="away",From=last,At=end,Day=Rules.Day(end,480),Debit=.75m};
+        insert.CommandText="INSERT INTO remote_reports VALUES($id,'demo',$report); INSERT INTO remote_days VALUES($id,'demo',$day)";
+        foreach(var item in new[]{interval,away})
+        {
+            insert.Parameters.Clear();
+            insert.Parameters.AddWithValue("$id",item.Id);
+            insert.Parameters.AddWithValue("$day",item.Day);
+            insert.Parameters.AddWithValue("$report",JsonSerializer.Serialize(item,Ledger.Json));
+            insert.ExecuteNonQuery();
+        }
     }
     static void SeedLegacyReview(string root)
     {

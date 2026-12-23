@@ -17,7 +17,7 @@ public sealed partial class Ledger
     public Funds[] Observations(string provider,int page=0,CancellationToken cancel=default)
     {
         lock(gate) return StreamRows("SELECT data FROM remote_reports WHERE provider=$0 ORDER BY rowid DESC LIMIT 100 OFFSET $1",cancel,provider,Math.Max(page,0)*100L).ToArray()
-            .Select(r=>Unpack<Evidence>(r[0])).Select(e=>new Funds(e,MarkOf(e.Id))).ToArray();
+            .Select(r=>Unpack<Evidence>(r[0])).Select(e=>RemoteRow(e,MarkOf(e.Id),cancel)).ToArray();
     }
     Movement[] Candidates(Evidence e) => Rows("SELECT data FROM movements WHERE provider=$0 AND day BETWEEN $1 AND $2 ORDER BY rowid DESC",
         e.Provider,Day(e.From,Settings.Offset),Day(e.ObservedAt??e.At,Settings.Offset)).Select(row=>Unpack<Movement>(row[0]))

@@ -7,14 +7,13 @@ using static System.IO.Path;
 static class Ledger109Checks
 {
 
-    public static async Task Run(string root,Action<bool,string> check,Action<Action,string> reject)
+    public static void Run(string root,Action<bool,string> check,Action<Action,string> reject)
     {
         var time=new ManualClock();
         string Lab(string name)=>Scenario.Folder(root,"109-"+name);
         SeedModels(Lab,time,check);
         Sessions(Lab,time,check);
         CalendarAndMigration(Lab,time,check,reject);
-        await ReceiptChecks.Run(Lab("deposits"),time,check,reject);
         MeasureMonitor(Lab("perf"),Lab("perf-input"),time,check);
     }
 

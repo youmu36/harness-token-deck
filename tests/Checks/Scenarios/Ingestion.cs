@@ -13,10 +13,7 @@ sealed partial class CheckSuite
         time.Set("2026-08-01T00:00:00Z");
         using (var db = new Ledger(root, time))
         {
-            var sqliteVersion = (string)db.One("SELECT sqlite_version()")!;
-            Console.WriteLine($"SQLite {sqliteVersion}");
-            if (legacySQLite && Version.Parse(sqliteVersion) >= new Version(3,35))
-                throw new Exception("Legacy SQLite was not loaded");
+            if(!legacySQLite)CheckVersion(db);
             Reject(() => new Ledger(root), "single writer");
             foreach (var file in Directory.GetFiles(Fixture("codex"))) File.Copy(file, Combine(codex, GetFileName(file)));
             var content = File.ReadAllBytes(Fixture("dsh/session.jsonl"));

@@ -24,8 +24,7 @@ internal partial class Shell
             await Task.Delay(10000,request.Token);
             if(!hidden || closing || idleHost!=request || clock.State.Busy || jobs.Count>0 ||
                 view?.CoreWebView2?.IsSuspended!=true)return;
-            using var host=System.Diagnostics.Process.GetCurrentProcess();
-            K32EmptyWorkingSet(host.Handle);
+            ReleaseHostPages();
         }
         catch(Exception e) when(e is OperationCanceledException or System.ComponentModel.Win32Exception || ViewUnavailable(e)) { }
         finally
@@ -33,6 +32,30 @@ internal partial class Shell
             if(idleHost==request)idleHost=null;
             request.Dispose();
         }
+    }
+    static void ReleaseHostPages()
+    {
+        using var host=System.Diagnostics.Process.GetCurrentProcess();
+        K32EmptyWorkingSet(host.Handle);
+    }
+
+    // After first paint, let startup scans and interactive reads finish. Bound the
+    // wait to startup so that a long-running operation never starts periodic trims.
+    async Task ReleaseStartupPages(CancellationToken token)
+    {
+        try
+        {
+            for(int attempt=0;attempt<8;attempt++)
+            {
+                await Task.Delay(attempt==0?4000:1500,token);
+                await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                if(token.IsCancellationRequested || hidden || closing)return;
+                if(clock.State.Busy || jobs.Count!=0 || webReads.Count!=0 || loggingIn || importing!=null)continue;
+                ReleaseHostPages();
+                return;
+            }
+        }
+        catch(Exception e) when(e is OperationCanceledException or System.ComponentModel.Win32Exception or InvalidOperationException) { }
     }
     void ScheduleWebCleanup()
     {
@@ -47,6 +70,7 @@ internal partial class Shell
         if(painted || hidden || firstWindow.IsCancellationRequested || Option("--no-startup-trim"))return;
         painted=true;
         _=TrimOnce(firstWindow.Token);
+        _=ReleaseStartupPages(firstWindow.Token);
     }
     async Task TrimOnce(CancellationToken token,CancellationTokenSource? cleanup=null)
     {

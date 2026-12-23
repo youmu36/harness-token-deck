@@ -70,7 +70,7 @@ public sealed partial class Ledger
                     yield return row;
                 }
             }
-            Array rows=remote?Page().Select(r=>new Funds(Unpack<Evidence>(r[0]),r[1]==null?null:Unpack<Marker>(r[1]))).ToArray():
+            Array rows=remote?Page().Select(r=>RemoteRow(Unpack<Evidence>(r[0]),r[1]==null?null:Unpack<Marker>(r[1]),cancel)).ToArray():
                 Page().Select(r=>BranchLabel(Unpack<Movement>(r[0]))).ToArray();
             return new(rows,more);
         }

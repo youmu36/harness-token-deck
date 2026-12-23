@@ -14,6 +14,25 @@
 .monitor .bar:is(:hover, :focus-visible) i {
   filter: brightness(1.08);
 }
+/* Warning markers overlay the baseline without changing the hit-rate column. */
+.monitor .bar em {
+  position: absolute;
+  bottom: 0;
+  width: 72%;
+  max-width: 42px;
+  border-radius: 2px;
+  pointer-events: none;
+}
+.monitor .cache-bust {
+  height: 10px;
+  background: linear-gradient(#ff6680, #d31342 55%, #9a0b32);
+  box-shadow: 0 -1px 5px #ff3f68cc, 0 0 7px #d3134288;
+}
+.monitor .cache-loss {
+  height: 8px;
+  background: linear-gradient(#b8325c, #7d0f38 60%, #4d0621);
+  box-shadow: 0 -1px 4px #a3134188, 0 0 6px #6d0b2c66;
+}
 .metric .unit-line {
   display: flex;
   justify-content: space-between;

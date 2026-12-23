@@ -1,5 +1,6 @@
 [CmdletBinding()]
-param([switch]$Offline,[switch]$Long,[switch]$Package)
+param([switch]$Offline,[switch]$Long,[switch]$Package,[string]$Group)
+if ($Group -and ($Long -or $Package)) { throw '定向检查不能与长测或打包组合' }
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot)
 $version = (Get-Content -LiteralPath VERSION -Raw).Trim()
@@ -12,6 +13,11 @@ function Invoke-CheckedProcess {
 }
 $restore = @()
 if ($Offline) { $restore = @('--source',"$HOME/.nuget/packages",'-p:NuGetAudit=false') }
+if ($Group) {
+    Invoke-CheckedProcess $dotnet (@('restore','tests/Checks') + $restore)
+    Invoke-CheckedProcess $dotnet @('run','--project','tests/Checks','--no-restore','--','--group',$Group)
+    return
+}
 if (!(Test-Path src/Web/node_modules) -or !$Offline) {
     $npmArgs = @('--prefix','src/Web','ci','--no-fund','--no-audit')
     if ($Offline) { $npmArgs += '--offline' }

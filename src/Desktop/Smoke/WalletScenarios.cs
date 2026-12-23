@@ -4,6 +4,24 @@ namespace Deck;
 
 internal partial class Shell
 {
+    async Task CheckRemoteConsumption()
+    {
+        await Check("""
+            [...document.querySelectorAll('.movement')].filter(el=>el.innerText.includes('疑似其他设备消费')).length===1 &&
+            [...document.querySelectorAll('.movement')].some(el=>el.innerText.includes('远程消费 $0.75') && el.innerText.includes('疑似其他设备消费'))
+            """);
+        await web.ExecuteScriptAsync("document.querySelector('.ledger-scroll').scrollIntoView({block:'center'})");
+        await Task.Delay(120);
+        await Capture("remote-wallet");
+    }
+
+    async Task CheckDeviceDiary()
+    {
+        await Check("document.querySelector('tbody').innerText.includes('疑似其他设备消费 $0.75')");
+        await web.ExecuteScriptAsync("document.querySelector('tbody').scrollIntoView({block:'center'})");
+        await Task.Delay(120);
+    }
+
     async Task WalletScenarios()
     {
         await Check("document.body.innerText.includes('9,007,199,254,740,993.3123') && document.body.innerText.includes('¥68.001')");
@@ -74,6 +92,7 @@ internal partial class Shell
         await Check("document.querySelector('thead').innerText.includes('原始估算') && !!document.querySelector('[aria-label=账本月份]')");
         await Click("远程账本");
         await Check("document.querySelector('thead').innerText.includes('待核对') && !document.querySelector('thead').innerText.includes('原始估算') && localStorage.getItem('diaryView')==='remote'");
+        await CheckDeviceDiary();
         await Capture("diary-remote");
         await Click("本地资金流水");
         await Check("!document.querySelector('[aria-label=每页天数]')");
@@ -85,7 +104,7 @@ internal partial class Shell
         {
             await Click(pane);
             await Check("getComputedStyle(document.querySelector('.ledger-scroll')).overflowY==='auto' && document.querySelector('.ledger-scroll').clientHeight<=innerHeight*0.6");
-            if(pane=="远程观测流水")await Capture("remote-wallet");
+            if(pane=="远程观测流水")await CheckRemoteConsumption();
             if(pane=="本地消费校准")
             {
                 await Click("调整充值与赠送");

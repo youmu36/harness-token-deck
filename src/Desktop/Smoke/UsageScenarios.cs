@@ -4,12 +4,26 @@ namespace Deck;
 
 internal partial class Shell
 {
+    Task CheckWarningMarkers()=>
+        Check("""
+            ['缓存击穿','大量未命中'].every((text,index)=>{
+              const bar=document.querySelector('.bar[aria-label*='+text+']');
+              const marker=bar.querySelector(index?'.cache-loss':'.cache-bust');
+              const column=bar.querySelector('i');
+              const normal=document.querySelector('.bar:not(:has(em)) i');
+              return marker.offsetHeight===(index?8:10) && (!index||column.offsetHeight>marker.offsetHeight) &&
+                Math.abs(marker.getBoundingClientRect().bottom-bar.getBoundingClientRect().bottom)<1 &&
+                getComputedStyle(column).backgroundImage===getComputedStyle(normal).backgroundImage &&
+                getComputedStyle(marker).backgroundImage!==getComputedStyle(column).backgroundImage;
+            })
+            """);
     async Task UsageScenarios()
     {
         await Check("document.querySelectorAll('.unit-line span').length===4 && !!document.querySelector('.balance-card') && document.querySelector('.trigger').textContent.includes('开始')");
         await Check("document.querySelector('[aria-label=当前价格组]').innerText.includes('0.8×')");
         await PriceSwitch(false);
-        await Check("!!document.querySelector('.bar[aria-label*=缓存击穿] i') && !!document.querySelector('.bar[aria-label*=大量未命中] i') && !document.querySelector('.trigger').innerText.includes('会话命中率') && document.querySelector('.trigger').innerText.includes('估算成本')");
+        await Check("!document.querySelector('.trigger').innerText.includes('会话命中率') && document.querySelector('.trigger').innerText.includes('估算成本')");
+        await CheckWarningMarkers();
         await Check("document.querySelector('.trigger').innerText.includes('TPS')&&!/上分钟|分钟均速/.test(document.body.innerText)");
         await web.ExecuteScriptAsync("document.querySelector('.trigger').click()");
         await Task.Delay(130);

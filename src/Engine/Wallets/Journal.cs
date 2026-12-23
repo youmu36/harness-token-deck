@@ -3,7 +3,7 @@ namespace Deck;
 
 public record ActualInput(long From,long Until,decimal Actual);
 public record Charge(decimal? Amount,string Source,long? Through=null);
-public record DiaryEntry(string Day, decimal? Estimate, Charge Expense,long Missing,decimal Income,decimal Gift,decimal Change,decimal Refund,decimal? Local,decimal Pending=0,decimal Other=0);
+public record DiaryEntry(string Day, decimal? Estimate, Charge Expense,long Missing,decimal Income,decimal Gift,decimal Change,decimal Refund,decimal? Local,decimal Pending=0,decimal Other=0,decimal SuspectedOtherDevice=0);
 
 public sealed partial class Ledger
 {
@@ -146,7 +146,7 @@ public sealed partial class Ledger
 
     DiaryEntry? RemoteDay(string provider,string day,CancellationToken cancel)
     {
-        decimal income=0,gift=0,pending=0,other=0,refund=0;
+        decimal income=0,gift=0,pending=0,other=0,refund=0,suspected=0;
         decimal? closed=null;
         bool estimated=false,found=false;
         foreach(var row in StreamRows("""
@@ -158,7 +158,9 @@ public sealed partial class Ledger
             if(e.Kind=="静默汇总")
             {
                 estimated|=e.Debit==null;
-                closed=(closed??0)+(e.Debit??-e.Net??0);
+                var spent=e.Debit??-e.Net??0;
+                closed=(closed??0)+spent;
+                if(WithDeviceHint(e,cancel).SuspectedOtherDevice==true)suspected+=spent;
                 found=true;
             }
             else if(e.Kind is "远程到账" or "历史净增加" && e.Net is decimal amount)
@@ -188,6 +190,6 @@ public sealed partial class Ledger
         var actual=Expense(provider,day,day,null,0,cancel);
         if(actual.Amount==null && !found)return null;
         if(actual.Amount==null)actual=new(closed,closed==null?"暂无结算":estimated?"含余额推算":"已结区间");
-        return new(day,null,actual,0,income,gift,0,refund,null,pending,other);
+        return new(day,null,actual,0,income,gift,0,refund,null,pending,other,suspected);
     }
 }

@@ -7,7 +7,11 @@ const emit=defineEmits<{open:[id:string]}>()
 <template>
    <div class="spread wrap movement" :key="o.id">
     <div><small>{{date(o.at,true)}}</small><b>{{o.kind}}</b> · 余额 {{money(o.balance,currency)}}</div>
-    <span v-if="o.kind==='静默汇总'">自 {{date(o.from,true)}} · {{o.debit==null?'扣除到账后净变动 '+money(o.net,currency):'远程消费 '+money(o.debit,currency)}}</span>
+    <span v-if="o.kind==='静默汇总'">
+      自 {{date(o.from,true)}} · 远程消费 {{money(o.debit ?? o.net?.replace(/^-/,''),currency,10)}}
+      <small v-if="o.debit==null">按扣除到账后的余额净减少推算</small>
+      <small v-if="o.suspectedOtherDevice" class="warning">疑似其他设备消费</small>
+    </span>
     <template v-if="['远程到账','历史净增加'].includes(o.kind)">
      <span>到账 {{money(o.net,currency,10)}} · {{m?.kind||'待核对'}}
         <small v-if="o.proof">{{o.proof}} {{o.verifiedAmount?' · 核实金额 '+o.verifiedAmount:''}}</small>

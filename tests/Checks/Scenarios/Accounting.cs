@@ -19,15 +19,13 @@ sealed partial class CheckSuite
     {
         using (var db = new Ledger(Make("retention"), time))
         {
-            time.Set("2026-12-16T00:00:00Z");
             var live = Make("live"); db.Configure("WorkBuddy",live,true,false,true);
             db.Create(new("x","X","USD"),10); db.Model("m","待分组",q);
             var v=db.Publish("x","v",1,["m"]); db.Switch("WorkBuddy",v.Id);
             var history = db.PublishedStats(new()); var analysis = db.PublishedStats(new(Analysis:true,IncludeToday:true));
             Assert(history.From=="2026-12-09" && history.To=="2026-12-15" && analysis.From=="2026-12-10" && analysis.To=="2026-12-16", "distinct analysis and history dates");
-            var src = db.Get("WorkBuddy");
             var at = db.Now;
-            void Insert(string id,long ms) => db.Commit(src,"fixture",new(new(),[new(id,"session","m",ms,new(900000,800000,0,100000),5000)],false,0),false,null);
+            void Insert(string id,long ms) => db.Live("WorkBuddy",new(id,"session","m",ms,new(900000,800000,0,100000),5000));
             db.Run("CREATE TEMP TRIGGER fail_checkpoint BEFORE INSERT ON checkpoints BEGIN SELECT RAISE(ABORT,'test'); END");
             Reject(()=>Insert("a",at),"checkpoint failure");
             Assert(db.WalletOf("x").Balance==10 && (long)db.One("SELECT count(*) FROM seen")! == 0, "fact, wallet and cursor rollback");
@@ -112,5 +110,70 @@ sealed partial class CheckSuite
         }
         using(var db = new Ledger(legacy,time))
             Assert((long)db.One("PRAGMA user_version")! == 109 && db.WalletOf("old").Balance==100,"101 upgrade preserves ledger");
+    }
+
+    void RemoteConsumption()
+    {
+        var clock=new ManualClock();
+        clock.Set("2026-12-20T09:00:00+08:00");
+        var path=Make("device-consumption");
+        const string source="Codex", provider="site";
+        using(var db=new Ledger(path,clock))
+        {
+            db.Create(new(provider,"Site","USD"),100);
+            var account=db.Bind(provider,"New API","https://example.invalid","1");
+            db.Configure(source,Make("device-input"),true,false,true);
+            db.Model("free","待分组",new("USD",1,new(0,0,0,0)));
+            db.Switch(source,db.Publish(provider,"group",1,["free"]).Id);
+            db.Scan();
+            db.Observe(account,new(db.Now,100,10));
+            clock.Step(10);db.Observe(account,new(db.Now,98,12));
+            Assert(db.Remote(provider)?.Period?.Debit==2 && db.Observations(provider).Length==1,
+                "remote decrease stays pending until a stable reading");
+        }
+        using var book=new Ledger(path,clock);
+        var binding=book.Remote(provider)!;
+        void Read(decimal balance,decimal? used)
+        {
+            clock.Step(30);
+            book.Observe(binding,new(book.Now,balance,used));
+        }
+        Evidence Latest()=>book.Observations(provider).First().Observation;
+        Read(98,12);Read(98,12);
+        var first=Latest();
+        var statement=(Funds[])book.Statement(provider,first.Day,true,0);
+        var day=book.DiaryMonth(provider,"2026-12",true).Single();
+        Assert(statement.Length==2 && statement[0].Observation is {Debit:2,SuspectedOtherDevice:true} &&
+            day is {SuspectedOtherDevice:2,Expense.Amount:2},"remote-only spend survives restart and posts exactly once");
+        Assert(book.WalletOf(provider) is {Balance:100,Spent:0} && book.Movements(provider).Length==0 &&
+            book.DiaryMonth(provider,"2026-12",false).Length==0,"remote-only spend never touches local ledger");
+        void Local(string key,string model,long at)=>book.Live(source,new(key,key,model,at,new(10,0,0,1)));
+        Local("late","free",first.At);
+        Assert(Latest().SuspectedOtherDevice==false &&
+            book.DiaryMonth(provider,"2026-12",true).Single() is {SuspectedOtherDevice:0,Expense.Amount:2},
+            "late free usage at right boundary retires hint without changing remote spend");
+        clock.Step(500);book.Scan();
+        Read(98,12);
+        Local("edge","free",book.Now);
+        Read(97,13);clock.Step(500);book.Scan();Read(97,13);
+        Assert(Latest() is {Debit:1,SuspectedOtherDevice:true},"left boundary belongs to the preceding remote period");
+        clock.Step(1);Local("missing","unpriced",book.Now);
+        Read(94,16);clock.Step(500);book.Scan();Read(94,16);
+        Assert(Latest() is {Debit:3,SuspectedOtherDevice:false},"simultaneous usage suppresses hint even without a price");
+        Read(94,1);
+        Assert(Latest() is {Debit:null,SuspectedOtherDevice:null},"counter reset is not consumption");
+        binding=book.Bind(provider,"sub2api","https://example.invalid",null);
+        Read(94,null);Read(93.5m,null);Read(93.5m,null);
+        Assert(Latest() is {Net:-.5m,Debit:null,SuspectedOtherDevice:true} &&
+            book.DiaryMonth(provider,"2026-12",true).Single() is {SuspectedOtherDevice:1.5m,Expense.Amount:6.5m},
+            "balance-only estimates are labelled and accumulated separately from exact consumption");
+        book.Switch(source,null);clock.Step(1);Local("unassigned","m",book.Now);
+        Read(92,null);Read(92,null);
+        Assert(Latest().SuspectedOtherDevice==false,"unknown local routing is not proof of other-device use");
+        Read(93.4m,null);Read(93.4m,null);
+        Assert(Latest().SuspectedOtherDevice!=true,"credit rounding alone is not a device signal");
+        clock.Step(10*86400);book.Summarize();book.Compact();
+        Assert(book.DiaryMonth(provider,"2026-12",true).Single().SuspectedOtherDevice==1.5m,
+            "retention cannot turn previous local activity into foreign spend");
     }
 }

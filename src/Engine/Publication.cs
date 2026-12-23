@@ -48,13 +48,13 @@ public sealed partial class Ledger
     {
         Run("""
             INSERT INTO speed_input VALUES($0,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
-            ON CONFLICT DO UPDATE SET day=CASE WHEN excluded.first<first THEN excluded.day ELSE day END,
+            ON CONFLICT(session,source,model,provider,group_id) DO UPDATE SET day=CASE WHEN excluded.first<first THEN excluded.day ELSE day END,
             first=min(first,excluded.first),last=max(last,excluded.last),output=output+excluded.output,ms=ms+excluded.ms,
             estimated=estimated+excluded.estimated,rough=rough+excluded.rough,missing=missing+excluded.missing
             """,args);
         Run("""
             INSERT INTO speed_dirty VALUES($0,$1+600000,$2)
-            ON CONFLICT DO UPDATE SET due=max(due,excluded.due),day=min(day,excluded.day)
+            ON CONFLICT(session) DO UPDATE SET due=max(due,excluded.due),day=min(day,excluded.day)
             """,args[0],args[7],args[6]);
     }
     void MergeSpeeds(string session,string retired)

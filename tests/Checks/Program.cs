@@ -5,6 +5,14 @@ using System.Text.Json;
 using ZstdSharp;
 using static System.IO.Path;
 
+// Optional compatibility lane. Only this test process redirects the Windows provider.
+if (args is ["--sqlite", var library])
+{
+    var handle = System.Runtime.InteropServices.NativeLibrary.Load(GetFullPath(library));
+    System.Runtime.InteropServices.NativeLibrary.SetDllImportResolver(
+        typeof(SQLitePCL.SQLite3Provider_winsqlite3).Assembly,
+        (name, _, _) => name is "winsqlite3" or "winsqlite3.dll" ? handle : IntPtr.Zero);
+}
 var dir = Combine(GetFullPath(".verify"), "case-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(dir);
 string Make(string name) => Directory.CreateDirectory(Combine(dir, name)).FullName;
@@ -44,6 +52,10 @@ var root = Make("ledger"); var codex = Make("codex"); var dsh = Make("dsh"); var
 time.Set("2026-08-01T00:00:00Z");
 using (var db = new Ledger(root, time))
 {
+    var sqliteVersion = (string)db.One("SELECT sqlite_version()")!;
+    Console.WriteLine($"SQLite {sqliteVersion}");
+    if (args.Length > 0 && Version.Parse(sqliteVersion) >= new Version(3,35))
+        throw new Exception("Legacy SQLite was not loaded");
     Reject(() => new Ledger(root), "single writer");
     foreach (var file in Directory.GetFiles(Fixture("codex"))) File.Copy(file, Combine(codex, GetFileName(file)));
     var content = File.ReadAllBytes(Fixture("dsh/session.jsonl"));

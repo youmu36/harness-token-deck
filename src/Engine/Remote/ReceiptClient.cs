@@ -1,3 +1,4 @@
+using static Deck.RemoteJson;
 using System.Text.Json;
 using System.Globalization;
 using static Deck.Rules;
@@ -9,9 +10,6 @@ public record ReceiptBatch(string Account,Deposit[] Items,string State);
 
 public sealed partial class RemoteClient
 {
-    static string? Text(JsonElement row,string name)=>row.TryGetProperty(name,out var v)&&v.ValueKind==JsonValueKind.String?v.GetString():null;
-    static decimal? Money(JsonElement row,string key)=>row.TryGetProperty(key,out var field)&&field.ValueKind==JsonValueKind.Number&&field.TryGetDecimal(out var n)?n:null;
-
     // A truncated page, wrong owner or inconsistent response is never a complete batch.
     async Task<List<JsonElement>> Orders(Binding b,string path,bool sub,CancellationToken cancel)
     {

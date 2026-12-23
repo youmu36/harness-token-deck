@@ -1,0 +1,106 @@
+using static Deck.Rules;
+using System.Globalization;
+using System.Text.Json;
+
+namespace Deck;
+
+public sealed partial class Ledger
+{
+    public void Annotate(string id, Marker mark,decimal? total=null,long? expected=null)=>Write(()=>
+    {
+        var receipt=Receipt(id);
+        Require(expected==null || receipt.Revision==expected,"到账记录已更新，请重新打开");
+        var amount=total??receipt.Net;
+        Require(amount>0 && (total==null || expected!=null),"请输入有效到账金额并重新核对");
+        var prior=MarkOf(id);
+        if(amount!=receipt.Net)
+        {
+            Require(prior?.Kind!="关联","请先解除关联，再更正到账金额");
+            var delta=amount!.Value-receipt.Net!.Value;
+            AdjustOpenReceipt(receipt,delta);
+            receipt=receipt with {Original=receipt.Original??receipt.Net,Net=amount};
+        }
+        receipt=receipt with {Revision=receipt.Revision+1};
+        Run("UPDATE remote_reports SET data=$0 WHERE id=$1",Pack(receipt),id);
+        Classify(receipt,mark);
+        Run("DELETE FROM config WHERE k=$0","small:"+id);
+    });
+    public Movement[] SmallReceipts(string provider)
+    {
+        lock(gate) return Rows("""
+            SELECT m.data FROM config c JOIN movements m ON m.id='remote:'||substr(c.k,7)
+            WHERE c.k LIKE 'small:%' AND c.v=$0 AND m.provider=$1 ORDER BY c.rowid DESC
+            """,Pack(provider),provider).Select(r=>Unpack<Movement>(r[0])).ToArray();
+    }
+    public void DismissSmall(string provider,string[] ids)=>Write(()=>
+    {
+        ActiveProvider(provider);
+        var candidates=SmallReceipts(provider).ToDictionary(m=>m.Id);
+        Require(ids.Length>0 && ids.Distinct().Count()==ids.Length);
+        foreach(var key in ids)
+        {
+            Require(candidates.ContainsKey(key),"记录已更改，请重新核对");
+            var id=key[7..];
+            var e=Receipt(id);
+            Require(e.Provider==provider && e.Net is >0 and <1 && MarkOf(id) is { Kind:"充值",Paid:null,Note:null,Link:null });
+            RemoveReceipt(candidates[key]);
+            Run("DELETE FROM config WHERE k=$0","mark:"+id);
+            Run("DELETE FROM remote_reports WHERE id=$0",id);
+            Run("DELETE FROM movements WHERE id=$0",key);
+            Run("DELETE FROM config WHERE k=$0","small:"+id);
+        }
+    });
+    void AdjustOpenReceipt(Evidence receipt,decimal delta)
+    {
+        if(Remote(receipt.Provider) is {Period:{} period} b && b.Id==receipt.Binding && (receipt.ObservedAt??receipt.At)>period.From)
+            Put("binding:"+b.Provider,b with {Period=period with {Receipts=period.Receipts+delta,Rounding=period.Rounding+delta}});
+    }
+    void RemoveReceipt(Movement old)
+    {
+        var w=WalletOf(old.Provider);
+        SaveWallet(old.Provider,w with {Credit=w.Credit-old.Credit,Gift=w.Gift-old.Gift,
+            Adjust=w.Adjust+(old.Synced?0:old.Credit+old.Gift)});
+    }
+    void Classify(Evidence e,Marker mark)
+    {
+        var id=e.Id;
+        var p=ActiveProvider(e.Provider);
+        Require(e.Net>0 && mark.Kind is "充值" or "赠送" or "混合" or "退款" or "其他" or "关联" && (mark.Note?.Length??0)<=256);
+        var amount=e.Net!.Value;
+        decimal credit=mark.Kind switch { "充值"=>amount, "混合"=>mark.Credit, _=>0 };
+        Require(credit>=0 && credit<=amount && mark.Paid is not <0);
+        Require(mark.Kind!="混合" || credit>0 && credit<amount,"混合标注需同时包含充值与赠送");
+        var key="remote:"+id;
+        var prior=One("SELECT data FROM movements WHERE id=$0",key) is string json?Unpack<Movement>(json):null;
+        if(prior!=null)RemoveReceipt(prior);
+        if(mark.Kind is "关联" or "退款" or "其他") Run("DELETE FROM movements WHERE id=$0",key);
+        Run("DELETE FROM config WHERE k=$0 OR v=$1 AND k LIKE 'link:%'","pending:"+id,Pack(id));
+        if(mark.Kind=="关联")
+        {
+            var linked=Find<Movement>("movements",Name(mark.Link));
+            Require(linked.Kind=="入账" && linked.Provider==p.Id && linked.Amount==amount &&
+                One("SELECT 1 FROM config WHERE k=$0","link:"+linked.Id)==null,"请选择同一钱包中金额相符且尚未关联的到账记录");
+            Put("link:"+linked.Id,id);
+            mark=mark with {Credit=0,Paid=null,Unit=null};
+        }
+        else
+        {
+            // The face value of an order or a redeemed code is not proof of a cash payment.
+            var unit=credit==0 || e.PaymentUnknown && mark.Paid==null?null:mark.Paid==null?p.Currency:Currency(mark.Unit??p.Currency);
+            mark=mark with {Credit=credit,Paid=credit>0?mark.Paid:null,Unit=unit,Link=null};
+            if(mark.Kind is "充值" or "混合" or "赠送")
+            {
+                var synced=prior?.Synced??true;
+                if(prior is {Synced:false} && prior.Amount!=amount)
+                {
+                    var legacy=WalletOf(p.Id);
+                    SaveWallet(p.Id,legacy with {Adjust=legacy.Adjust+amount-prior.Amount});
+                }
+                var w=WalletOf(p.Id);
+                SaveWallet(p.Id,w with {Credit=w.Credit+credit,Gift=w.Gift+amount-credit,Adjust=w.Adjust-(synced?0:amount)});
+                Move(new(key,p.Id,e.Day,"远程"+mark.Kind,amount,credit,mark.Paid,mark.Unit,mark.Note,e.At,Synced:synced));
+            }
+        }
+        Put("mark:"+id,mark);
+    }
+}

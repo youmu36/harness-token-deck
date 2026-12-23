@@ -1,3 +1,4 @@
+using static Deck.RemoteJson;
 using System.Net.Http.Json;
 using System.Text.Json;
 using static Deck.Rules;

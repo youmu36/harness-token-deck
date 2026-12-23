@@ -30,17 +30,14 @@ public sealed partial class Ledger
         long count=0,missing=0;
         bool unsettled=false;
         if(!expired)
-            foreach(var r in StreamRows("""
-                SELECT day,amount,settled FROM facts WHERE provider=$0 AND branch IS NOT NULL AND at>$1 AND at<=$2
-                ORDER BY at,id
-                """,cancel,e.Provider,e.From,e.At))
+            foreach(var r in IntervalCharges(e.Provider,e.From,e.At,cancel))
             {
                 count++;
-                if(r[1] is not string amount){missing++;continue;}
-                var day=(string)r[0]!;
+                if(r.Amount is not decimal amount){missing++;continue;}
+                var day=r.Day;
                 if(string.CompareOrdinal(day,DayAgo(6))<0)expired=true;
-                days[day]=days.GetValueOrDefault(day)+decimal.Parse(amount,CultureInfo.InvariantCulture);
-                unsettled|=(long)r[2]! ==0;
+                days[day]=days.GetValueOrDefault(day)+amount;
+                unsettled|=!r.Settled;
             }
         var old=One("SELECT data FROM calibrations WHERE id=$0",e.Id) is string a?Unpack<Allocation>(a):null;
         var estimate=days.Values.Sum();

@@ -10,7 +10,7 @@ public sealed record WebPrices(string Owner,SiteRatio[] Groups,SiteToken[] Token
     {
         Require(site.Kind==Ledger.WebKind && site.Provider==link.Provider && site.Id==link.Binding && Owner==site.User,
             "网页账户已变化，请重新登录");
-        return RemoteClient.VerifyRatio(link,Tokens.SingleOrDefault(t=>t.Id==link.TokenId),Groups);
+        return FactorRules.VerifyRatio(link,Tokens.SingleOrDefault(t=>t.Id==link.TokenId),Groups);
     }
 }
 
@@ -24,7 +24,7 @@ public sealed class SubKeys(string site,string? expectedOwner,long? selected=nul
     int pages;
     public int NextPage=>ids.Count<total?pages+1:0;
     public static SiteRatio[] ReadGroups(JsonElement available,JsonElement rates)=>
-        RemoteClient.ParseSubGroups(available.GetProperty("data"),rates.GetProperty("data"));
+        FactorRules.ParseSubGroups(available.GetProperty("data"),rates.GetProperty("data"));
     public static bool SameOrigin(string site,string url)=>Uri.TryCreate(url,UriKind.Absolute,out var uri) &&
         uri.Scheme=="https" && uri.UserInfo=="" && uri.GetLeftPart(UriPartial.Authority)==site;
     public bool Accepts(string url)
@@ -48,7 +48,7 @@ public sealed class SubKeys(string site,string? expectedOwner,long? selected=nul
         var number=row.GetProperty("id").GetInt64();
         Require(number>0 && (selected==null || number==selected),"密钥编号不符，请重新关联");
         Require(ids.Add(number),"密钥列表发生变化，请重新读取");
-        if(RemoteClient.SubGroupId(row) is long gid)tokens.Add((RemoteClient.MaskedToken(row,""),gid));
+        if(FactorRules.SubGroupId(row) is long gid)tokens.Add((FactorRules.MaskedToken(row,""),gid));
     }
 
     public WebPrices? Add(string url,JsonElement response)
@@ -80,7 +80,7 @@ public sealed class SubKeys(string site,string? expectedOwner,long? selected=nul
                 break;
         }
         if(owner==null || ids.Count!=total || groups.ValueKind==JsonValueKind.Undefined || rates.ValueKind==JsonValueKind.Undefined)return null;
-        var prices=RemoteClient.ParseSubGroups(groups,rates);
+        var prices=FactorRules.ParseSubGroups(groups,rates);
         var lookup=prices.ToDictionary(g=>g.Id!.Value);
         return new(owner,prices,tokens.Where(t=>lookup.ContainsKey(t.Group))
             .Select(t=>t.Token with {Group=lookup[t.Group].Group}).ToArray());

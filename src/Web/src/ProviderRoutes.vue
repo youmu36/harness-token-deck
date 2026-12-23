@@ -1,18 +1,18 @@
 <script setup lang="ts">
 import Icon from './Icon.vue'
-import {ref,watch} from 'vue'
-import {call,save,groupPrice,label,hidden,current,date} from './store'
+import {useRead} from './useRead'
+import {computed,ref,watch} from 'vue'
+import {save,groupPrice,label,hidden,current,date} from './store'
 import {ask} from './confirm'
 import Sheet from './Sheet.vue'
 type Route={reference:number|null;tag:string;groupId:string|null;matched:string|null;notice:string|null;modified:number;since:number;until:number|null;previous:{group:string;since:number;until:number}|null}
 const props=defineProps<{name:string;notice:string|null}>()
-const open=ref(false),rows=ref<Route[]>([])
-let request=0
-watch([open,()=>props.name,()=>current.value?.revision,hidden],async()=>{
- const seq=++request
- if(hidden.value||!open.value){rows.value=[];return}
- const data=await call<Route[]>('routes',{name:props.name})
- if(seq===request)rows.value=data
+const query=useRead<Route[]>('routes')
+const rows=computed(()=>query.data.value??[])
+const open=ref(false)
+watch([open,()=>props.name,()=>current.value?.revision,hidden],()=>{
+ if(hidden.value||!open.value){query.cancel();return}
+ return query.read({name:props.name})
 },{immediate:true})
 async function confirmKey(row:Route){
  if(await ask('确认「'+row.tag+'」的请求密钥编号 '+row.reference+' 对应「'+label(groupPrice(row.matched!))+'」？此后可用于同一来源的匹配和手选纠错。'))

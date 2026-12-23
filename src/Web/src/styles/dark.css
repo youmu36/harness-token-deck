@@ -1,0 +1,31 @@
+.dark main {
+  background: linear-gradient(125deg, #d7b55c08, transparent 32%, #67659308);
+}
+.dark button.primary {
+  background: linear-gradient(115deg, #ffe498, #d5a736);
+  border-color: #f5d074;
+  box-shadow:
+    inset 0 1px #fff8,
+    0 1px 9px #d6af4118;
+}
+.dark .metric,
+.dark .wallet-summary {
+  border-color: #715924;
+  background: linear-gradient(120deg, #201b11, #16130f 85%);
+  box-shadow:
+    inset 0 1px #ffdf8810,
+    0 4px 16px #0003;
+}
+.dark .metric strong,
+.dark .wallet-summary h1,
+.dark .wallet-summary b {
+  color: #f7d574;
+}
+.dark .metric svg {
+  color: var(--accent);
+  background: var(--soft);
+}
+.dark nav button.selected {
+  background: linear-gradient(105deg, #493715, #2d2412);
+  box-shadow: inset 2px 0 #d8ad41;
+}

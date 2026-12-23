@@ -1,13 +1,14 @@
 <script setup lang="ts">
+import {defineAsyncComponent} from 'vue'
 import {ask} from './confirm'
 import {computed,reactive,ref,shallowRef,onUnmounted} from 'vue'
-import {type Wallet,type Model,type Quote,type PriceGroup,catalog,call,refresh,toast,save,date,walletId,state,error,loginState} from './store'
-import FactorSettings from './FactorSettings.vue'
-import GroupModels from './GroupModels.vue'
-import Remote from './Remote.vue'
+import {type SupplierAccount,type Model,type Quote,type PriceGroup,catalog,call,refresh,toast,save,date,walletId,state,error,loginState} from './store'
 import Sheet from './Sheet.vue'
 import Icon from './Icon.vue'
-const props=defineProps<{account:Wallet}>()
+const FactorSettings=defineAsyncComponent(()=>import('./FactorSettings.vue'))
+const GroupModels=defineAsyncComponent(()=>import('./GroupModels.vue'))
+const AccountConnection=defineAsyncComponent(()=>import('./AccountConnection.vue'))
+const props=defineProps<{account:SupplierAccount}>()
 const provider=computed(()=>props.account.provider)
 const {id,currency}=provider.value
 const ownLogin=computed(()=>loginState.busy&&loginState.provider===id)
@@ -97,7 +98,7 @@ async function transition(status:string,g?:PriceGroup){
  </table></div>
  <div class="empty" v-else>{{archived?'暂无已归档的分组':'还没有价格组。创建分组即可在本地计价，API Key 选填。'}}</div>
 </section>
-<Remote v-else-if="pane==='远程账户'" :account="account" setup-mode/>
+<AccountConnection v-else-if="pane==='远程账户'" :account="account"/>
 <Sheet v-if="profileOpen" title="管理供应商" @close="profileOpen=false">
 <form class="stack" @submit.prevent="saveProfile">
  <label>供应商名称<input required maxlength="256" v-model.trim="profileName"/></label>

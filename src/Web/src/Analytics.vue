@@ -11,13 +11,14 @@ const view=()=>({models:table(),time:table(),hours:table(),showModels:false,show
 const pages=reactive({history:view(),analysis:view()})
 </script>
 <script setup lang="ts">
-import SessionDetails from './SessionDetails.vue'
-import Trends from './Trends.vue'
-import ModelComparison from './ModelComparison.vue'
+import {defineAsyncComponent} from 'vue'
 import Metrics from './Metrics.vue'
 import ReportTable,{type Detail} from './ReportTable.vue'
 import ReportToolbar from './ReportToolbar.vue'
 import Bars from './Bars.vue'
+const SessionDetails=defineAsyncComponent(()=>import('./SessionDetails.vue'))
+const Trends=defineAsyncComponent(()=>import('./Trends.vue'))
+const ModelComparison=defineAsyncComponent(()=>import('./ModelComparison.vue'))
 const isAnalysis=computed(()=>statTab.value==='数据分析')
 const f=computed({get:()=>isAnalysis.value?analysis.value:history.value,set:value=>{if(isAnalysis.value)analysis.value=value;else history.value=value}})
 const ui=computed(()=>isAnalysis.value?pages.analysis:pages.history)

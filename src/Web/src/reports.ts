@@ -1,5 +1,7 @@
-import {computed,onUnmounted,ref,shallowRef,watch} from 'vue'
-import {call,date,error,hidden,state,type Report} from './store'
+import {computed,onUnmounted,ref,watch} from 'vue'
+import {date,hidden,state,type Report} from './store'
+export {useRead} from './useRead'
+export {sumMoney,compareMoney} from './format'
 
 export const defaults=()=>({source:null as string|null,provider:null as string|null,groupId:null as string|null,model:null as string|null,
  mode:'7',month:'',includeToday:false,categories:[] as string[]})
@@ -53,46 +55,4 @@ export class Budget<T>{
   while(this.recent.size&&(this.recent.size>=this.count||total()>524288))this.recent.delete(this.recent.keys().next().value!)
   this.recent.set(key,{size,data})
  }
-}
-let nextScope=0
-// Each mounted consumer owns a cancellation lane. Only its latest request may publish a result or error.
-export function useRead<T>(method:string){
- const scope=method+'-'+(++nextScope),data=shallowRef<T>(),loading=ref(false)
- let serial=0
- function cancel(release=true){
-  serial++
-  if(loading.value)void call('cancelRead',{method,scope})
-  loading.value=false
-  if(release)data.value=undefined
- }
- watch(hidden,v=>{if(v)cancel()},{flush:'sync'})
- onUnmounted(()=>cancel())
- async function read(args:object,accept:(r:T)=>boolean=()=>true){
-  const n=++serial
-  loading.value=true
-  try{
-   const result=await call<T>(method,args,scope)
-   if(n===serial&&!hidden.value&&accept(result))data.value=result
-  }catch(e){if(n===serial&&!hidden.value&&e instanceof Error&&e.name!=='AbortError')error.value=e.message}
-  finally{if(n===serial)loading.value=false}
- }
- return {data,loading,cancel,read}
-}
-
-// The desktop sends decimal amounts as strings. Keep that precision until the chart scales to pixels.
-export function sumMoney(values:string[],divisor=1){
- const scale=28
- let sum=0n
- for(const v of values){
-  const [integer,fraction='']=v.split('.')
-  sum+=BigInt(integer+fraction.padEnd(scale,'0'))
- }
- const result=sum/BigInt(divisor)
- const digits=(result<0n?-result:result).toString().padStart(scale+1,'0')
- return (result<0n?'-':'')+digits.slice(0,-scale)+'.'+digits.slice(-scale)
-}
-export function compareMoney(a:string,b:string){
- const [x,ax='']=a.split('.'),[y,by='']=b.split('.'),n=Math.max(ax.length,by.length)
- const left=BigInt(x+ax.padEnd(n,'0')),right=BigInt(y+by.padEnd(n,'0'))
- return left===right?0:left>right?1:-1
 }

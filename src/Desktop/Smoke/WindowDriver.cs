@@ -38,7 +38,8 @@ internal partial class Shell
     }
     async Task Click(string label)
     {
-        await web.ExecuteScriptAsync($"[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='{label}').click()");
+        var name = JsonSerializer.Serialize(label);
+        await Check($"(() => {{ const button=[...document.querySelectorAll('button')].find(x=>!x.disabled && x.textContent.trim()==={name}); if (!button) return false; button.click(); return true; }})()");
         await Task.Delay(190);
     }
     int monitors=0,fullReads=0,usageReads=0,balanceReads=0,analysisReads=0,sessionReads=0;

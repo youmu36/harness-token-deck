@@ -1,0 +1,31 @@
+.monitor .bar i {
+  border-radius: 2px 2px 0 0;
+  background: linear-gradient(#8fc9f3 55%, #62aadf);
+  box-shadow:
+    inset 0 1px #7ab8e266,
+    0 0 5px #8ec8f422;
+}
+.dark .monitor .bar i {
+  background: linear-gradient(#fff6c855, transparent 34%), linear-gradient(#f6de8d, #d4b45a 42%, #c9a227);
+  box-shadow:
+    0 -6px 14px #f6de8d88,
+    0 0 10px #f6de8d73;
+}
+.monitor .bar:is(:hover, :focus-visible) i {
+  filter: brightness(1.08);
+}
+.metric .unit-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: end;
+  gap: 3px;
+  flex-wrap: wrap;
+}
+.metric .unit-line span {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.monitor .chart {
+  height: 164px;
+  margin-top: 18px;
+}

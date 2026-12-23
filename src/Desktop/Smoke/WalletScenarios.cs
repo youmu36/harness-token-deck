@@ -29,25 +29,22 @@ internal partial class Shell
         await web.ExecuteScriptAsync("document.querySelector('.flow-settings input').click()");
         await Task.Delay(140);
         await Click("本地资金流水");
-        await web.ExecuteScriptAsync("[...document.querySelectorAll('button')].find(x=>x.textContent==='更正与校准').click()");
-        await Task.Delay(100);
+        await Click("更正与校准");
         await Check("['0.1','0.2','68.001'].every((n,i)=>document.querySelectorAll('form input')[i].value===n)");
         await web.ExecuteScriptAsync("document.querySelector('dialog button[aria-label=关闭]').click()");
         await Task.Delay(100);
-        await web.ExecuteScriptAsync("[...document.querySelectorAll('button')].find(x=>x.textContent==='校准余额').click()");
-        await Task.Delay(120);
+        await Click("校准余额");
         await web.ExecuteScriptAsync("""
 
             const field=document.querySelector('[placeholder="目标余额"]');
             field.value='9007199254740993.3123456790';field.dispatchEvent(new Event('input'));
-            [...document.querySelectorAll('button')].find(x=>x.textContent==='校准本地余额').click()
+            [...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='校准本地余额').click()
             """);
         await Task.Delay(400);
         await Confirm("调整 0.0000000001");
         if (ledger.Wallets().Accounts.Single(x=>x.Provider.Id=="exact").Wallet.Balance!=9007199254740993.3123456790m)
             throw new Exception("decimal round-trip");
-        await web.ExecuteScriptAsync("[...document.querySelectorAll('button')].find(x=>x.textContent==='更正账目').click()");
-        await Task.Delay(160);
+        await Click("更正账目");
         await Check("document.querySelector('dialog input[type=checkbox]').checked");
         await web.ExecuteScriptAsync("""
             const costField=document.querySelector('dialog input[inputmode=decimal]');
@@ -60,8 +57,7 @@ internal partial class Shell
         await Task.Delay(180);
         await web.ExecuteScriptAsync("[...document.querySelectorAll('.account')].find(b=>b.textContent.includes('示例账户')).click()");
         await Task.Delay(220);
-        await web.ExecuteScriptAsync("[...document.querySelectorAll('button')].find(b=>b.textContent==='更正与校准').click()");
-        await Task.Delay(220);
+        await Click("更正与校准");
         await Check("document.querySelector('dialog select').value==='充值' && document.querySelector('dialog [aria-label=到账金额]').value==='55'");
         await Capture("correct-deposit");
         await web.ExecuteScriptAsync("""
@@ -73,8 +69,7 @@ internal partial class Shell
         await Task.Delay(300);
         await Confirm("55.25");
         await Check("document.body.innerText.includes('远程赠送') && document.body.innerText.includes('$55.25') && !document.querySelector('dialog')");
-        await web.ExecuteScriptAsync("[...document.querySelectorAll('button')].find(b=>b.textContent==='日记账本').click()");
-        await Task.Delay(220);
+        await Click("日记账本");
         await Check("!!document.querySelector('table') && document.body.innerText.includes('$55')");
         await Check("document.querySelector('thead').innerText.includes('原始估算') && !!document.querySelector('[aria-label=账本月份]')");
         await Click("远程账本");

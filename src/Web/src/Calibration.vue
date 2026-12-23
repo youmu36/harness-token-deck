@@ -1,19 +1,17 @@
 <script setup lang="ts">
 import {ask} from './confirm'
-import {ref,watch} from 'vue'
-import {revision,call,save,money,date,type Wallet} from './store'
+import {useRead} from './useRead'
+import {computed,ref,watch} from 'vue'
+import {hidden,revision,call,save,money,date,type Wallet} from './store'
 import Sheet from './Sheet.vue'
 type Line={id:string;from:number;until:number;remote:string;exact:boolean;estimate:string;effective:string;difference:string;balance:string;count:number;missing:number;revision:string|null;expired:boolean;unsettled:boolean}
 const props=defineProps<{account:Wallet}>()
 const {id:provider,currency}=props.account.provider
-const page=ref(0),rows=ref<Line[]>([]),selected=ref<Line>(),target=ref(''),reviewed=ref(false)
-let request=0
-async function reload(){
- const id=++request
- const result=await call<Line[]>('comparisons',{provider,page:page.value})
- if(id===request)rows.value=result
-}
-watch([revision,page],reload,{immediate:true})
+const query=useRead<Line[]>('comparisons')
+const rows=computed(()=>query.data.value??[])
+const page=ref(0),selected=ref<Line>(),target=ref(''),reviewed=ref(false)
+function reload(){if(!hidden.value)return query.read({provider,page:page.value})}
+watch([revision,page,hidden],reload,{immediate:true})
 function edit(r:Line){
  selected.value=r;target.value=r.exact?r.remote:'';reviewed.value=false
 }

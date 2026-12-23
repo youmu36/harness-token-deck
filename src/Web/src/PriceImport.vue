@@ -8,7 +8,7 @@ type Change={company:string;name:string;category:string;before:Quote|null;after:
 type Result={added:number;filled:number;updated:number;skipped:number}
 type Plan={id:string;invalid:number;rows:Change[]}
 const props=defineProps<{fixed?:string}>()
-const accounts=computed(()=>wallets.value.filter(w=>w.provider.state==='active'&&['New API','sub2api 账户'].includes(w.available.remote?.kind||'')&&(!props.fixed||w.provider.id===props.fixed)))
+const accounts=computed(()=>wallets.value.filter(w=>w.provider.state==='active'&&['New API','sub2api 账户'].includes(w.available?.remote?.kind||'')&&(!props.fixed||w.provider.id===props.fixed)))
 const shown=ref(false),provider=ref(''),address=ref(''),busy=ref(''),query=ref(''),filter=ref('全部')
 const plan=shallowRef<Plan>(),checked=ref(new Set<number>())
 const account=computed(()=>accounts.value.find(w=>w.provider.id===provider.value))
@@ -96,7 +96,7 @@ function price(value?:string|null){
    <div class="row wrap">
     <label v-if="accounts.length" class="source">已绑定账户
      <select :disabled="!!busy||!!address" v-model="provider" @change="invalidate" aria-label="报价来源">
-      <option v-for="a in accounts" :value="a.provider.id" :key="a.provider.id">{{a.provider.name}} · {{a.available.remote!.kind}}</option>
+      <option v-for="a in accounts" :value="a.provider.id" :key="a.provider.id">{{a.provider.name}} · {{a.available!.remote!.kind}}</option>
      </select>
     </label>
     <label class="grow">中转站网址{{accounts.length?'（可选）':''}}

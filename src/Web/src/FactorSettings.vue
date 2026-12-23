@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import {computed,ref,onUnmounted} from 'vue'
-import {type Wallet,type PriceGroup,call,catalog,save,date,error} from './store'
+import {type SupplierAccount,type PriceGroup,call,catalog,save,date,error} from './store'
 import Sheet from './Sheet.vue'
 type SitePrices={nonce:string;groups:{group:string;factor:string}[];tokens:{id:number;alias:string;mask:string;group:string}[]}
-const props=defineProps<{account:Wallet;group:PriceGroup}>()
+const props=defineProps<{account:SupplierAccount;group:PriceGroup}>()
 const emit=defineEmits<{close:[];bind:[]}>()
 const provider=props.account.provider
 const account=computed(()=>props.account.available.remote)

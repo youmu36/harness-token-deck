@@ -7,12 +7,13 @@ const query=ref(''),groupName=ref(''),todo=ref('')
 const draft=reactive({name:'',category:'待分组',quote:{currency:'USD',unit:1000000,prices:blank(),final:false} as Quote})
 </script>
 <script setup lang="ts">
+import {defineAsyncComponent} from 'vue'
 import {ask} from './confirm'
 import Icon from './Icon.vue'
-import Reprice from './Reprice.vue'
 import Sheet from './Sheet.vue'
 import QuoteFields from './QuoteFields.vue'
 import PriceImport from './PriceImport.vue'
+const Reprice=defineAsyncComponent(()=>import('./Reprice.vue'))
 const editing=ref(false),existing=ref(false),bulk=ref(false),opened=ref(''),rename=ref(''),newName=ref('')
 let sequence=0
 const preview=shallowRef<{line:number;name:string;category:string;quote:Quote|null;error:string|null}[]>([])

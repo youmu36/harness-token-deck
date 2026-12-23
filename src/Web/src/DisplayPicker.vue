@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import {computed,ref,nextTick,watch} from 'vue'
-import {money,wallet,type Wallet} from './store'
+import {money,wallet,type BalanceCard} from './store'
 import Icon from './Icon.vue'
-const props=defineProps<{items:Wallet[];selected?:string}>()
+const props=defineProps<{items:BalanceCard[];selected?:string}>()
 const emit=defineEmits<{select:[id:string]}>()
 const current=computed(()=>props.items.find(w=>w.provider.id===props.selected)??props.items[0])
 const multiple=computed(()=>props.items.length>1)
 const open=ref(false),trigger=ref<HTMLButtonElement>(),panel=ref<HTMLElement>()
-function amount(w:Wallet){return money(w.available.amount,w.provider.currency,2)}
+function amount(w:BalanceCard){return money(w.available.amount,w.provider.currency,2)}
 function close(){open.value=false;trigger.value?.focus()}
 function choose(id:string){emit('select',id);close()}
 async function toggle(){

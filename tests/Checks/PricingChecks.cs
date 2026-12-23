@@ -72,7 +72,7 @@ static class PricingChecks
         db.Configure("WorkBuddy",Directory.CreateDirectory(Path.Combine(root,"pricing-source")).FullName,true,false,true);
         void Add(string id,string session,long input,long read,long output)
         {
-            db.Commit(db.Get("WorkBuddy"),"demo",new(new(),[new(id,session,"test",db.Now,new(input,read,0,output),1000)],false,0),false,null);
+            db.Live("WorkBuddy",new(id,session,"test",db.Now,new(input,read,0,output),1000),"demo");
         }
         long start=db.Now;
         Add("a","one",100,50,10);

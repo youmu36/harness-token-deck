@@ -2,7 +2,7 @@ using Deck;
 using System.Net;
 using System.Text.Json;
 
-static class NewApiChecks
+static class AccountLoginChecks
 {
     const string Site="https://new.invalid";
     const string Login="fixture-account";
@@ -10,6 +10,7 @@ static class NewApiChecks
 
     public static async Task Run(Action<bool,string> check)
     {
+        await SubAccountTimeouts(check);
         var server=new SiteHandler();
         using var http=new HttpClient(server);
         string saved="";
@@ -29,6 +30,9 @@ static class NewApiChecks
         await Reject(()=>SignIn(),"New API refuses automated challenge");
         check(server.Logins==0,"no password submitted when verification is required");
         server.Captcha=false;
+        saved=(await SignIn(false)).Grant;
+        check((await client.Query(account,default)).Balance==3 && client.RememberedLogin(account,Site)==null,
+            "password-only login works without saving the password");
         server.TwoFactor=true;
         await Reject(()=>client.SignInNewApi(Site,Login,Password,true,()=>null,default),"cancel New API OTP");
         var initial=await SignIn(false);
@@ -56,7 +60,7 @@ static class NewApiChecks
             client.RememberedLogin(account,Site)==(Login,Password),"modern access refresh rotates once, preserves opt-in");
         server.Deny=true;
         await Reject(()=>client.Query(account,default),"expired interactive session asks for explicit re-login");
-        check(server.Logins==5 && saves==1,"background reads never replay password");
+        check(server.Logins==6 && saves==1,"background reads never replay password");
     }
 
     sealed class SiteHandler : HttpMessageHandler
@@ -89,8 +93,9 @@ static class NewApiChecks
                     body.GetProperty("password").GetString()==Password)
                 {
                     Logins++;
-                    if(Modern)return Reply(new{require_verification=true,flow_token="challenge"});
-                    if(TwoFactor)return Reply(new{require_2fa=true},"session=pending; Path=/");
+                    if(Modern)return Reply(new{require_verification=true,flow_token="challenge",methods=new[]{new{method="2fa",available=true}}});
+                    return TwoFactor ? Reply(new{require_2fa=true},"session=pending; Path=/")
+                        : Reply(new{id=17},"session=verified; Path=/");
                 }
                 if(path=="/api/user/auth/refresh" && cookie=="new_api_refresh=initial")
                 {
@@ -116,5 +121,51 @@ static class NewApiChecks
                 _=>throw new Exception("unexpected request "+path)
             };
         }
+    }
+    sealed class Endpoint(Func<string,string> respond):HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancel)
+        {
+            var path=request.RequestUri!.AbsolutePath;
+            if(request.RequestUri.Host!="example.invalid")throw new Exception("unexpected host");
+            return Task.FromResult(new HttpResponseMessage {Content=new StringContent(respond(path))});
+        }
+    }
+
+    static async Task SubAccountTimeouts(Action<bool,string> check)
+    {
+        const string host="https://example.invalid",email="sample@example.invalid";
+        int posts=0;
+        var fail="public";
+        using var http=new HttpClient(new Endpoint(path=>{
+            if(path.Contains("login"))posts++;
+            if(path.EndsWith(fail,StringComparison.Ordinal))throw new TaskCanceledException();
+            if(fail=="me" && path.EndsWith("login",StringComparison.Ordinal))
+                return """{"code":0,"data":{"user":{"id":1},"access_token":"fixture"}}""";
+            return path.EndsWith("public",StringComparison.Ordinal)?"""{"code":0,"data":{}}""":
+                """{"code":0,"data":{"temp_token":"temporary","requires_2fa":true}}""";
+        }));
+        var client=new RemoteClient(http,_=>throw new Exception());
+        async Task<bool> Timeout(string stage)
+        {
+            try{await client.SignIn(host,email,"sample",()=>"123456",default);return false;}
+            catch(InvalidDataException ex){return ex.Message.Contains(stage+"超时")&&ex.Message.Contains("重试");}
+        }
+        check(!RemoteClient.ValidEmail("@bad")&&!RemoteClient.ValidEmail("A <a@x>")&&RemoteClient.ValidEmail(email),"local email validation");
+        check(await Timeout("读取站点设置")&&posts==0,"settings timeout before submitting password");
+        fail="login";
+        check(await Timeout("登录账户")&&posts==1,"login timeout never replays password");
+        fail="2fa";
+        check(await Timeout("核对动态码")&&posts==3,"2FA timeout never replays code");
+        try{await client.SignIn(host,email,"sample",()=>null,default);throw new Exception("cancel");}
+        catch(RemoteClient.LoginCancelled){check(posts==4,"2FA explicitly cancelled without second POST");}
+        try{await client.SignIn(host,email,"sample",()=>"12345x",default);throw new Exception("invalid OTP");}
+        catch(InvalidDataException){check(posts==5,"six digits only");}
+        fail="me";
+        check(await Timeout("核对账户")&&posts==6,"owner timeout has a distinct stage without replay");
+        fail="2fa";
+        using var stop=new CancellationTokenSource();
+        try{await client.SignIn(host,email,"sample",()=>{stop.Cancel();return "123456";},stop.Token);throw new Exception("cancel");}
+        catch(OperationCanceledException){check(posts==7,"external cancellation must not post a code or become a timeout");}
     }
 }

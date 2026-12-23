@@ -8,7 +8,7 @@ static class FeedbackChecks
 {
     public static void Run(string root,ManualClock time,Action<bool,string> check,Action<Action,string> reject)
     {
-        string Lab(string name)=>Directory.CreateDirectory(Combine(root,name)).FullName;
+        string Lab(string name)=>Scenario.Folder(root,name);
         time.Set("2026-12-17T10:00:00+08:00");
         var path=Lab("speed-replay");
         using(var db=new Ledger(path,time))
@@ -16,8 +16,8 @@ static class FeedbackChecks
             db.Configure("Claude Code",Lab("speed-input"),true,false,true);
             void Add(string id,int output,long? duration,string session="timed")
             {
-                db.Commit(db.Get("Claude Code"),"fixture",new(new(),[
-                    new(id,session,"m",db.Now,new(500,100,0,output),duration)],false,0),false,null);
+                db.Live("Claude Code",
+                    new(id,session,"m",db.Now,new(500,100,0,output),duration));
             }
             SessionInfo Read()=>db.ReadMonitor("Claude Code",null).Sessions.First(s=>s.Model=="m"&&s.Serial==1);
             time.Step(12); Add("one",1000,10000);

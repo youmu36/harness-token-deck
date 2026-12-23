@@ -24,4 +24,12 @@ jobs:
       - run: npm run build --prefix src/Web
       - run: dotnet build "Harness Token Deck.slnx"
       - run: dotnet run --no-build --project tests/Checks
+      - name: Run ledger checks on SQLite 3.34.0
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP python-3.9.2-embed-amd64.zip
+          $legacy = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP legacy-sqlite)
+          Invoke-WebRequest 'https://www.python.org/ftp/python/3.9.2/python-3.9.2-embed-amd64.zip' -OutFile $archive
+          tar.exe -xf $archive -C $legacy.FullName sqlite3.dll
+          dotnet run --no-build --project tests/Checks -- --sqlite (Join-Path $legacy.FullName sqlite3.dll)
       - run: python -X utf8 tools/lint-docs.py

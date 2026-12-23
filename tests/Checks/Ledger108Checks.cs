@@ -7,7 +7,7 @@ static class Ledger108Checks
     public static void Run(string root,ManualClock time,Action<bool,string> check,Action<Action,string> reject)
     {
         const string source="Codex";
-        string Lab(string name)=>Directory.CreateDirectory(Combine(root,"108-"+name)).FullName;
+        string Lab(string name)=>Scenario.Folder(root,"108-"+name);
         (Edition A,Edition B) Setup(Ledger db)
         {
             db.Configure(source,Lab("logs"),true,false,true);
@@ -19,8 +19,8 @@ static class Ledger108Checks
             return (a,b);
         }
         void Add(Ledger db,string key,string raw,long tokens=1000,long? at=null,long? started=null,string? tag=null)=>
-            db.Commit(db.Get(source),"sample",new(new(),[new Usage(key,raw,"m",at??db.Now,new(tokens,0,0,0),Started:started)
-                {ProviderTag=tag}],false,0),false,null);
+            db.Live(source,new Usage(key,raw,"m",at??db.Now,new(tokens,0,0,0),Started:started)
+                {ProviderTag=tag},"sample");
         time.Set("2026-12-15T23:50:00+08:00");
         var path=Lab("routing");
         string first,second;
@@ -78,12 +78,7 @@ static class Ledger108Checks
                 "late first request, tied starts and start before midnight");
             var binding=db.Bind("a","sub2api","https://example.invalid",null);
             db.Observe(binding,new(db.Now,20));time.Step(2);db.Observe(binding,new(db.Now,25));
-            db.Run("""
-                DROP TABLE remote_days; DROP TABLE branch_archive; DROP TABLE receipt_sources; DROP TABLE session_numbers; DROP TABLE manual_routes;
-                CREATE TABLE session_slots(session TEXT PRIMARY KEY,slot INTEGER NOT NULL) WITHOUT ROWID;
-                INSERT INTO session_slots SELECT DISTINCT session,1 FROM branches;
-                PRAGMA user_version=107;
-                """);
+            Scenario.Downgrade(db,107);
         }
         using(var db=new Ledger(old,time))
         {

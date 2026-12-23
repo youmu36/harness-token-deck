@@ -23,10 +23,11 @@ sealed partial class CheckSuite(bool legacySQLite)
     }
     readonly ManualClock time = new ManualClock();
     readonly Quote q = new Quote("USD", 1000000, new(2, .2m, 1, 10));
-    string files => Combine(dir,"range");
 
     public async Task Run()
     {
+        Directory.CreateDirectory(dir);
+        CostAndMetrics();
         await Scheduling();
         Collection();
         Retention();
@@ -36,7 +37,6 @@ sealed partial class CheckSuite(bool legacySQLite)
         await RemoteBalances();
         await RemoteFactors();
         Upgrade();
-        Directory.CreateDirectory(dir);
         Continuity.Run(dir,time,q,Assert,Reject);
         await PricingChecks.Run(dir,time,q,Assert,Reject);
         FieldChecks.Run(dir,time,Assert,Reject);
@@ -46,10 +46,10 @@ sealed partial class CheckSuite(bool legacySQLite)
         CodexTimingChecks.Run(dir,Assert);
         FirstConversationChecks.Run(dir,Assert,Reject);
         StatisticsChecks.Run(dir,Assert);
-        await NewApiChecks.Run(Assert);
+        await AccountLoginChecks.Run(Assert);
         TrayChecks.Run(dir,time,Assert);
         await OptimizationChecks.Run(dir,time,Assert,Reject);
-        ReleaseChecks.Run(dir,time,Assert,Reject);
+        new ReleaseChecks(dir,time,Assert,Reject).Run();
         Ledger108Checks.Run(dir,time,Assert,Reject);
         await Ledger109Checks.Run(dir,Assert,Reject);
         WebFactorChecks.Run(Make("web-factors"),Assert,Reject);

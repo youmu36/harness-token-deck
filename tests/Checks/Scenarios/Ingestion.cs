@@ -67,7 +67,7 @@ sealed partial class CheckSuite
             db.Create(new("a","A","USD"),100); db.Create(new("a","A","USD"),100); db.Create(new("b","B","USD"),20);
             db.Model("gpt-t", "待分组", q); var a = db.Publish("a","main",1,["gpt-t"]); var b = db.Publish("b","main",2,["gpt-t"]);
             db.Switch("Codex",a.Id);
-            void Add(string id,string raw="test") => db.Commit(db.Get("Codex"),"test",new(new(),[new(id,raw,"gpt-t",db.Now,new(1000000,0,0,0))],false,0),false,null);
+            void Add(string id,string raw="test") => db.Live("Codex",new(id,raw,"gpt-t",db.Now,new(1000000,0,0,0)),"test");
             Add("1"); time.Step(479); Add("2"); time.Step(480); Add("3"); time.Step(3599); Add("4"); time.Step(3600); Add("5");
             var branches = db.Branches("Codex").Where(x=>x.Model=="gpt-t").ToArray();
             Assert(branches.Length == 4 && branches[0].Number == 1 && branches[1].Number == 3 && branches[3].Number == 1, "8/60 minute boundaries");
@@ -90,6 +90,66 @@ sealed partial class CheckSuite
             using var copy = new Ledger(restore,time); Assert(copy.All.All(s=>s.Paused && !s.Reviewed) && copy.WalletOf("a").Balance == 190,"independent restore");
             Reject(()=>copy.Configure("Codex",codex,true,false),"cannot bypass review");
             Reject(()=>Ledger.Restore(Combine(z,"db.sqlite"),Combine(dir,"wrong")),"reject foreign database");
+        }
+    }
+
+    void ParserReplay()
+    {
+        var parserLab=Make("parser");
+        var streamPath=Combine(parserLab,"frames.jsonl.zstd");
+        using(var codec = new Compressor())
+        {
+            var frames=System.Text.Encoding.UTF8.GetBytes("""
+                {"type":"session","id":"d"}
+                {"type":"request/header","data":{"header":{"config":{"model":"m"}}}}
+                {"type":"step/turn","data":{"turn":1,"step":2},"time":500}
+                {"type":"assistant/attempt","data":{"turn":1,"step":2,"stream":[{"type":"chunk","chunk":{"type":"reasoning-delta","text":"a"},"time":1000}]}}
+                """+"\n");
+            var end=System.Text.Encoding.UTF8.GetBytes("""
+                {"type":"assistant/message","time":6000,"data":{"turn":1,"step":2,"stream":[{"type":"text-chunks","time0":2000,"dt":[500],"texts":["a","b"]}],"usage":{"inputTokens":10,"outputTokens":30}}}
+                """);
+            File.WriteAllBytes(streamPath,[..codec.Wrap(frames),..codec.Wrap(end)]);
+        }
+        var dshFile=Reader.Discover("DeepSeek Harness",parserLab,default).Single();
+        Assert(Reader.Read("DeepSeek Harness",dshFile,new(),default).Items.Single().Duration==1500,"DSH consecutive frames, latest attempt and packed stream timing");
+        var mixed=Combine(parserLab,"mixed.jsonl");
+        var lines=File.ReadAllLines(Fixture("codex/desktop.jsonl"));
+        File.WriteAllLines(mixed,[lines[0],lines[1],lines[3].Replace("\"info\":{","\"info\":{\"last_token_usage\":{\"input_tokens\":100,\"cached_input_tokens\":40,\"output_tokens\":10},"),lines[2],lines[2].Replace("turn-1","mismatch")]);
+        var mixedBatch=Reader.Read("Codex",Reader.Discover("Codex",parserLab,default).Single(),new(),default);
+        Assert(mixedBatch.Items.Select(x=>x.Key).Distinct().Count()==1,"Codex legacy followed by native, unrelated turn ignored");
+    }
+
+    void ImportRecovery()
+    {
+        var resume=Make("resume"); var files=Make("range");
+        var rangePath=Combine(files,"r.jsonl");
+        string Line(int n,long at)=>JsonSerializer.Serialize(new {sessionId="s",id="w"+n,requestModelId="m",timestamp=at,providerData=new {rawUsage=new {prompt_tokens=30,completion_tokens=20}}});
+        File.WriteAllLines(rangePath,Enumerable.Range(0,503).Select(n=>Line(n,1788220800000+n)));
+        using(var db=new Ledger(resume,time))
+        {
+            db.Configure("WorkBuddy",files,true,false,true);
+            var p=db.Plan("WorkBuddy",from:1788220800001,until:1788220800502);
+            db.Run("CREATE TEMP TRIGGER abort_import BEFORE INSERT ON facts WHEN (SELECT COUNT(*) FROM facts)>=499 BEGIN SELECT RAISE(ABORT,'stop'); END");
+            Reject(()=>db.Import(p.Id),"interrupt after first import batch");
+            Assert(db.PendingImport("WorkBuddy")?.Count==499,"only committed history checkpoints persist");
+            File.AppendAllText(rangePath,Line(900,time.GetUtcNow().ToUnixTimeMilliseconds())+"\n");
+        }
+        using(var db=new Ledger(resume,time))
+        {
+            var plan=db.PendingImport("WorkBuddy")!;
+            Assert(db.Import(plan.Id)==501 && db.PendingImport("WorkBuddy")==null && db.Branches("WorkBuddy").Length==0,"restart frozen half-open backfill without branches");
+            db.Scan();db.Scan();
+            Assert(db.Usage("WorkBuddy",false,null,false).Total.Count==1,"live tail retained across import");
+        }
+        using(var db=new Ledger(Make("unordered"),time))
+        {
+            db.Configure("Codex",files,true,false,true);
+            var at=db.Now;
+            time.Step(800);
+            foreach(var delta in new[]{800,0,400})
+                db.Commit(db.Get("Codex"),delta.ToString(),new(new(),[new("r"+delta,"s","m",at+delta*1000,new(10,3,0,1))],false,0),false,null);
+            Assert(db.ReadMonitor("Codex",null).Sessions.Single().Serial==1 && db.Branches("Codex").Single().Serial==1,"late branch merge preserves session number");
+            Assert(db.Branches("Codex").Single().First==at && db.Usage("Codex",false,null,false).Total.Count==3,"out-of-order bridge joins both branches");
         }
     }
 }

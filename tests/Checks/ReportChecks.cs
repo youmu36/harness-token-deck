@@ -6,53 +6,6 @@ using static System.IO.Path;
 
 static class ReportChecks
 {
-    sealed class Endpoint(Func<string,string> respond):HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancel)
-        {
-            var path=request.RequestUri!.AbsolutePath;
-            if(request.RequestUri.Host!="example.invalid")throw new Exception("unexpected host");
-            return Task.FromResult(new HttpResponseMessage {Content=new StringContent(respond(path))});
-        }
-    }
-
-    static async Task Login(Action<bool,string> check)
-    {
-        const string host="https://example.invalid",email="sample@example.invalid";
-        int posts=0;
-        var fail="public";
-        using var http=new HttpClient(new Endpoint(path=>{
-            if(path.Contains("login"))posts++;
-            if(path.EndsWith(fail,StringComparison.Ordinal))throw new TaskCanceledException();
-            if(fail=="me" && path.EndsWith("login",StringComparison.Ordinal))
-                return """{"code":0,"data":{"user":{"id":1},"access_token":"fixture"}}""";
-            return path.EndsWith("public",StringComparison.Ordinal)?"""{"code":0,"data":{}}""":
-                """{"code":0,"data":{"temp_token":"temporary","requires_2fa":true}}""";
-        }));
-        var client=new RemoteClient(http,_=>throw new Exception());
-        async Task<bool> Timeout(string stage)
-        {
-            try{await client.SignIn(host,email,"sample",()=>"123456",default);return false;}
-            catch(InvalidDataException ex){return ex.Message.Contains(stage+"超时")&&ex.Message.Contains("重试");}
-        }
-        check(!RemoteClient.ValidEmail("@bad")&&!RemoteClient.ValidEmail("A <a@x>")&&RemoteClient.ValidEmail(email),"local email validation");
-        check(await Timeout("读取站点设置")&&posts==0,"settings timeout before submitting password");
-        fail="login";
-        check(await Timeout("登录账户")&&posts==1,"login timeout never replays password");
-        fail="2fa";
-        check(await Timeout("核对动态码")&&posts==3,"2FA timeout never replays code");
-        try{await client.SignIn(host,email,"sample",()=>null,default);throw new Exception("cancel");}
-        catch(RemoteClient.LoginCancelled){check(posts==4,"2FA explicitly cancelled without second POST");}
-        try{await client.SignIn(host,email,"sample",()=>"12345x",default);throw new Exception("invalid OTP");}
-        catch(InvalidDataException){check(posts==5,"six digits only");}
-        fail="me";
-        check(await Timeout("核对账户")&&posts==6,"owner timeout has a distinct stage without replay");
-        fail="2fa";
-        using var stop=new CancellationTokenSource();
-        try{await client.SignIn(host,email,"sample",()=>{stop.Cancel();return "123456";},stop.Token);throw new Exception("cancel");}
-        catch(OperationCanceledException){check(posts==7,"external cancellation must not post a code or become a timeout");}
-    }
-
     static void Evidence(string root,ManualClock time,Action<bool,string> check)
     {
         using var db=new Ledger(Combine(root,"evidence"),time);
@@ -69,8 +22,7 @@ static class ReportChecks
         check(db.Stats(f) is {From:"2026-12-01",To:"2026-11-30",Periods.Count:0,Total.Count:0} &&
             db.ModelsReport(f,true,null).Rows.Count==0 && db.Candidates(f,false,default).Length==0,
             "first day of month has no completed days or phantom candidates");
-        void Add(string id,long at)=>db.Commit(db.Get(source),id,new(new(),
-            [new(id,id,"m",at,new(500000,0,0,0))],false,0),false,null);
+        void Add(string id,long at)=>db.Live(source,new(id,id,"m",at,new(500000,0,0,0)),id);
         time.Step(20);Add("first",db.Now);
         db.ChangeState("p",old.GroupId,"deleted");
         time.Step(10);
@@ -144,7 +96,6 @@ static class ReportChecks
     }
     public static async Task Run(string root,ManualClock time,Action<bool,string> check,Action<Action,string> reject)
     {
-        await Login(check);
         Evidence(root,time,check);
         await ConcurrentReads(root,time,check);
         time.Set("2026-12-15T12:00:00+08:00");
@@ -163,7 +114,7 @@ static class ReportChecks
         var items=names.Select((model,i)=>new Usage("req-"+i,"s"+i,model,db.Now,new(50000+i,0,0,10),1000)).ToList();
         db.Commit(db.Get(source),"a",new(new(),items,false,0),false,null);
         time.Step(1);db.Switch(source,b.Id);
-        db.Commit(db.Get(source),"b",new(new(),[new("miss","other","missing",db.Now,new(100000,30000,0,15),1000)],false,0),false,null);
+        db.Live(source,new("miss","other","missing",db.Now,new(100000,30000,0,15),1000),"b");
         time.Step(86400);db.Summarize();
         Filter f=new(Analysis:true,Topic:"成本",Overview:true);
         var cost=db.Stats(f);
@@ -232,8 +183,16 @@ static class ReportChecks
             "opened wallet skips month totals and preserves pending amounts");
         db.Publish("usd","线路",2,names);
         reject(()=>db.GroupEditor(a.Id,default),"editor rejects an obsolete edition");
+        ReadBoundaries(input,source,db.Now,check);
+        MonitorCapacity(db,source,time,check);
+        DirectoryOverflow(db,source,root,check);
+        StatementPages(db,check);
+    }
+
+    static void ReadBoundaries(string input,string source,long timestamp,Action<bool,string> check)
+    {
         var path=Combine(input,"large.jsonl");
-        string line=JsonSerializer.Serialize(new{id="sample",sessionId="s",timestamp=db.Now,requestModelId="m",
+        string line=JsonSerializer.Serialize(new{id="sample",sessionId="s",timestamp,requestModelId="m",
             providerData=new{rawUsage=new{prompt_tokens=10,completion_tokens=5}}});
         File.WriteAllText(path,"\uFEFF"+line+"\n"+new string('x',8388609)+"\n"+new string(' ',72000)+line);
         var batch=Reader.Read(source,Reader.Freeze(path),new(),default);
@@ -245,6 +204,9 @@ static class ReportChecks
         File.WriteAllText(path,line+"\n");
         var rewrite=Reader.Read(source,Reader.Freeze(path),rest.Cursor,default);
         check(rewrite.Items.Count==1&&rewrite.Bytes==new FileInfo(path).Length,"truncation resets byte cursor");
+    }
+    static void MonitorCapacity(Ledger db,string source,ManualClock time,Action<bool,string> check)
+    {
         var monitor=Enumerable.Range(0,1100).Select(i=>new Usage("extra-"+i,"extra-"+i,"m-00",db.Now,new(100,40,0,10),1000)).ToList();
         db.Commit(db.Get(source),"load",new(new(),monitor,false,0),false,null);
         var cold=db.ReadMonitor(source,null);var keep=cold.Sessions.Last();
@@ -256,6 +218,9 @@ static class ReportChecks
             "bounded monitor cache keeps selection and all activity labels");
         time.Step(301);db.Scan(true);
         check(db.MonitorStats.Sessions==0,"idle monitor summary release");
+    }
+    static void DirectoryOverflow(Ledger db,string source,string root,Action<bool,string> check)
+    {
         var tree=Directory.CreateDirectory(Combine(root,"directory")).FullName;
         db.Configure("Claude Code",tree,true,false,true);
         for(int i=0;i<4200;i++)File.WriteAllText(Combine(tree,$"{i:0000}.jsonl"),"");
@@ -274,6 +239,9 @@ static class ReportChecks
             "directory larger than notification capacity drains without skipping paths");
         db.Scan(true);
         check(db.LastScan("Claude Code") is {Full:true,Files:4200,Parsed:0,Bytes:0},"verified stamps avoid rereading large directory");
+    }
+    static void StatementPages(Ledger db,Action<bool,string> check)
+    {
         const string day="2026-12-16";
         db.Run("BEGIN");
         for(int i=0;i<2001;i++){

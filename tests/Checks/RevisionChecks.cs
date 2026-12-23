@@ -5,7 +5,7 @@ static class RevisionChecks
 {
     public static void Run(string root,ManualClock time,Action<bool,string> check,Action<Action,string> reject)
     {
-        string Lab(string name)=>Directory.CreateDirectory(Combine(root,name)).FullName;
+        string Lab(string name)=>Scenario.Folder(root,name);
         var accumulated=new Speed();
         var completedHour=new Speed();
         completedHour.Add(600,null,null,60000);
@@ -22,8 +22,7 @@ static class RevisionChecks
             db.Run("INSERT INTO movements VALUES('remote:original','p',$0,$1)",day,
                 Ledger.Pack(new Movement("remote:original","p",day,"远程混合",10,7,Unit:"USD")));
             db.Run("INSERT INTO config VALUES('mark:original',$0)",Ledger.Pack(new Marker("混合",7,Unit:"USD")));
-            Scenario.Downgrade(db);
-            db.Run("DROP TABLE import_files; DROP TABLE reprice_members; DROP TABLE file_stamps; DROP TABLE calibrations; DROP INDEX provider_time; PRAGMA user_version=104");
+            Scenario.Downgrade(db,104);
         }
         using(var db=new Ledger(prior,time))
         {

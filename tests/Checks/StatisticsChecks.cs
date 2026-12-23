@@ -16,8 +16,8 @@ static class StatisticsChecks
         void Add(string key,long? hit)
         {
             time.Step(1);
-            db.Commit(db.Get("Codex"),"hidden-path",new(new(),[
-                new(key,"hidden-session","m",db.Now,new(10,hit,0,5),200)],false,0),false,null);
+            db.Live("Codex",
+                new(key,"hidden-session","m",db.Now,new(10,hit,0,5),200),"hidden-path");
         }
         Add("hidden-key",2);
         check(db.StatisticsFor(date)==null,"unpublished contributions never leak into daily snapshots");
@@ -36,6 +36,15 @@ static class StatisticsChecks
         var data=Ledger.Pack(next);
         check(!data.Contains("private-") && !data.Contains("hidden-") && !data.Contains(version.Id) &&
             Ledger.Pack(db.StatisticsFor(date))==data, "stable numeric export excludes identities and credentials");
+        var branch=db.Branches("Codex").Single();
+        var replacement=db.Publish("private-provider","new-rate",2,["m"]);
+        var preview=db.Preview(new("Codex",replacement.Id,[branch.Id]));
+        db.Confirm(preview.Id);
+        db.Summarize();
+        var repriced=db.StatisticsFor(date)!;
+        check(repriced.Revision>next.Revision && repriced.Rows.Single() is {Requests:2,Input:20} updated &&
+            updated.Cost["USD"]==4.68m && next.Rows.Single().Cost["USD"]==2.34m,
+            "repricing replaces daily costs without adding usage or mutating an older snapshot");
         using var stop=new CancellationTokenSource();
         stop.Cancel();
         try { db.StatisticsFor(date,stop.Token);throw new Exception("expected cancellation"); }

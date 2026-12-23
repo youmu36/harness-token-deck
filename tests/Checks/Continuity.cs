@@ -8,28 +8,10 @@ static class Continuity
 {
     public static void Run(string root, ManualClock time, Quote quote, Action<bool,string> check, Action<Action,string> reject)
     {
-        string Make(string name)=>Directory.CreateDirectory(Combine(root,name)).FullName;
+        string Make(string name)=>Scenario.Folder(root,name);
         time.Set("2026-12-01T12:00:00+08:00");
-        var home=Make("isolated-profile");
-        var sources=new Dictionary<string,string>{
-            ["Claude Code"]=".claude/projects",["Codex"]=".codex/sessions",["WorkBuddy"]=".workbuddy/projects",
-            ["DeepSeek Harness"]=".dsh/sessions",["Zcode"]=".zcode/cli/db/db.sqlite"};
-        foreach(var (name,relative) in sources)
-        {
-            string file=GetFullPath(Combine(home,relative));
-            Directory.CreateDirectory(name=="Zcode"?GetDirectoryName(file)!:file);
-            if(name=="Zcode")
-            {
-                using var source=new SqliteConnection($"Data Source={file};Pooling=False");
-                source.Open();using var create=source.CreateCommand();
-                create.CommandText="CREATE TABLE model_usage(id TEXT)";create.ExecuteNonQuery();
-            }
-            check(Locations.Locate(name,home,_=>null)==file,"locate "+name);
-        }
         var alternate=Make("override");
-        check(Locations.Locate("Codex",home,_=>alternate)==null,"invalid override does not pick an unrelated log");
-        var logs=Directory.CreateDirectory(Combine(alternate,"sessions")).FullName;
-        check(Locations.Locate("Codex",home,s=>s=="CODEX_HOME"?alternate:null)==logs,"CODEX_HOME overrides user profile");
+        var logs=Make("override/sessions");
         var path=Make("groups");
         using(var db=new Ledger(path,time))
         {
@@ -46,7 +28,7 @@ static class Continuity
             db.Link("p","common","fixed");
             db.Automatic("Codex",true);
             check(db.Get("Codex").Version==v.Id && db.MatchCandidates().Length==1,"unique group selected from active provider settings");
-            void Add(string id)=>db.Commit(db.Get("Codex"),"x",new(new(),[new(id,"s","m",db.Now,new(1000000,0,0,0))],false,0),false,null);
+            void Add(string id)=>db.Live("Codex",new(id,"s","m",db.Now,new(1000000,0,0,0)),"x");
             time.Step(1);Add("one");
             check(db.WalletOf("p").Balance==78,"auto-selected group debits once");
             time.Step(1);input="unknown";db.ConfigurationStamp=_=>"changed";db.Scan();Add("two");
@@ -80,7 +62,37 @@ static class Continuity
         }
         using(var db=new Ledger(path,time))
             check(db.Movements("p").Length==3 && db.WalletOf("p").TotalSpent==14,"archived ledger survives reopening");
-        using(var db=new Ledger(Make("income"),time))
+        JournalContinuity(root,time,check,reject);
+        TestLogChanges(root,time,check);
+        PendingZcode(root,time,check);
+        CheckConcurrentBalances();
+        Upgrade102(root,time,quote,check);
+        void CheckConcurrentBalances()
+        {
+            using var db=new Ledger(Make("sleep"),time);
+            using var hold=new ManualResetEventSlim();
+            using var active=new CountdownEvent(2);
+            int calls=0;
+            var clock=new BalanceClock(db,time,async(_,cancel)=>{
+                if(Interlocked.Increment(ref calls)<=2)active.Signal();
+                await Task.Run(()=>hold.Wait(cancel),cancel);
+                return new Reading(0,2);
+            });
+            foreach(var id in new[]{"one","two"})
+            {
+                db.Create(new(id,id,"USD"));db.Bind(id,"sub2api","https://example.invalid",null);
+                _=clock.Refresh(id);_=clock.Refresh(id);
+            }
+            try { check(active.Wait(TimeSpan.FromSeconds(5)) && calls==2,"parallel accounts, single flight per binding"); }
+            finally {hold.Set();clock.Wait().GetAwaiter().GetResult();}
+            time.Step(7200);clock.Tick();clock.Wait().GetAwaiter().GetResult();clock.Tick();
+            check(calls==4,"simulated sleep skips missed remote polling cycles");
+            clock.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        }
+    }
+    static void JournalContinuity(string root,ManualClock time,Action<bool,string> check,Action<Action,string> reject)
+    {
+        using(var db=new Ledger(Scenario.Folder(root,"income"),time))
         {
             db.Create(new("p","Example","USD"),20);
             var binding=db.Bind("p","sub2api","https://example.invalid",null);
@@ -111,7 +123,7 @@ static class Continuity
             try {db.Diary("p",0,cancel.Token);throw new Exception("cancellation ignored");}
             catch(OperationCanceledException) {check(true,"cancel journal read");}
         }
-        using(var db=new Ledger(Make("cross-day"),time))
+        using(var db=new Ledger(Scenario.Folder(root,"cross-day"),time))
         {
             db.Create(new("p","example","USD"));
             var start=DateTimeOffset.Parse("2026-12-01T00:00:00+08:00").ToUnixTimeMilliseconds();
@@ -121,8 +133,10 @@ static class Continuity
             db.Reconcile("p",split,db.Now,9,true);
             check(db.Wallets().Accounts.Single() is {Today.Amount:null,ThisMonth.Amount:17},"do not split cross-day actuals");
         }
-        TestLogChanges(root,time,check);
-        using(var db=new Ledger(Make("overflow"),time))
+    }
+    static void PendingZcode(string root,ManualClock time,Action<bool,string> check)
+    {
+        using(var db=new Ledger(Scenario.Folder(root,"overflow"),time))
         {
             var file=Combine(root,"late.sqlite");
             using var sqlite=new SqliteConnection($"Data Source={file};Pooling=False");sqlite.Open();
@@ -149,30 +163,10 @@ static class Continuity
             }
             check(!behind && keys.Count==2300 && cursor.Overflow==0,"Zcode late overflow drains and stops replaying");
         }
-        CheckConcurrentBalances();
-        void CheckConcurrentBalances()
-        {
-            using var db=new Ledger(Make("sleep"),time);
-            using var hold=new ManualResetEventSlim();
-            using var active=new CountdownEvent(2);
-            int calls=0;
-            var clock=new BalanceClock(db,time,async(_,cancel)=>{
-                if(Interlocked.Increment(ref calls)<=2)active.Signal();
-                await Task.Run(()=>hold.Wait(cancel),cancel);
-                return new Reading(0,2);
-            });
-            foreach(var id in new[]{"one","two"})
-            {
-                db.Create(new(id,id,"USD"));db.Bind(id,"sub2api","https://example.invalid",null);
-                _=clock.Refresh(id);_=clock.Refresh(id);
-            }
-            try { check(active.Wait(TimeSpan.FromSeconds(5)) && calls==2,"parallel accounts, single flight per binding"); }
-            finally {hold.Set();clock.Wait().GetAwaiter().GetResult();}
-            time.Step(7200);clock.Tick();clock.Wait().GetAwaiter().GetResult();clock.Tick();
-            check(calls==4,"simulated sleep skips missed remote polling cycles");
-            clock.DisposeAsync().AsTask().GetAwaiter().GetResult();
-        }
-        var previous=Make("upgrade102");
+    }
+    static void Upgrade102(string root,ManualClock time,Quote quote,Action<bool,string> check)
+    {
+        var previous=Scenario.Folder(root,"upgrade102");
         using(var db=new Ledger(previous,time))
         {
             db.Create(new("p","example","USD"));
@@ -182,8 +176,7 @@ static class Continuity
             db.Switch("Codex",updated.Id);
             var entry=db.Reconcile("p",db.Now-5000,db.Now,10,true);
             db.Run("INSERT INTO config VALUES($0,$1)","actual:"+entry.Id,JsonSerializer.Serialize(entry,Ledger.Json));
-            Scenario.Downgrade(db);
-            db.Run("DROP TABLE import_files; DROP TABLE reprice_members; DROP TABLE file_stamps; DROP TABLE calibrations; DROP INDEX provider_time; DROP TABLE price_history; DROP TABLE remote_reports; DROP INDEX branch_pending; DROP INDEX last_activity; DROP TABLE codex_pairs; DROP TABLE actuals; DROP TABLE price_groups; DROP INDEX evidence_page; DROP INDEX evidence_period; DROP INDEX movement_page; PRAGMA user_version=102;");
+            Scenario.Downgrade(db,102);
         }
         using(var db=new Ledger(previous,time))
             check(db.Reconciliations("p").Length==1 && (long)db.One("SELECT count(*) FROM price_groups")! == 1 && db.Version(db.Get("Codex").Version!).Number==2,"upgrade 102 retains price timeline and reconciliations");
@@ -210,19 +203,6 @@ static class Continuity
             check(db.Usage("Codex",false,null,false).Total.Count==2,"equal native counts remain distinct");
             Add(db,native with {Key="other",Response=null});
             check(db.Usage("Codex",false,null,false).Total.Count==2,"late snapshot pairs once");
-        }
-        using(var db=new Ledger(Combine(root,"rotation-lab"),time))
-        {
-            db.Configure("WorkBuddy",folder,true,false,true);
-            string Sample(int n)=>JsonSerializer.Serialize(new {id=n.ToString("D4"),sessionId="s",timestamp=stamp,requestModelId="m",
-                providerData=new {rawUsage=new {prompt_tokens=10,completion_tokens=5}}})+"\n";
-            for(int n=0;n<256;n++) File.WriteAllText(Combine(folder,n+".jsonl"),Sample(n));
-            for(int n=0;n<9;n++)db.Scan();
-            check(db.Usage("WorkBuddy",false,null,false).Total.Count==256 && !db.Get("WorkBuddy").Behind,"rotate through directory and drain backlog");
-            string item=Combine(folder,"0.jsonl");
-            File.WriteAllText(item,Sample(300));File.SetLastWriteTimeUtc(item,DateTime.UtcNow.AddSeconds(1));db.Scan();
-            File.WriteAllText(item,"");db.Scan();File.WriteAllText(item,Sample(301));db.Scan();
-            check(db.Usage("WorkBuddy",false,null,false).Total.Count==258,"same-size rewrite and truncate resume");
         }
     }
 }

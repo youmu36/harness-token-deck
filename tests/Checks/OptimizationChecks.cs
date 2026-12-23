@@ -5,13 +5,21 @@ using static System.IO.Path;
 
 static class OptimizationChecks
 {
+    const string source="WorkBuddy";
+
     public static async Task Run(string root,ManualClock time,Action<bool,string> check,Action<Action,string> reject)
     {
-        string Lab(string n)=>Directory.CreateDirectory(Combine(root,n)).FullName;
         time.Set("2026-12-17T12:00:00+08:00");
-        const string source="WorkBuddy";
-        var input=Lab("watch-input");
-        var dbPath=Lab("watch-test");
+        await CheckWatcher(root,time,check);
+        CheckPreviewAndKeys(root,time,check,reject);
+        await CheckRouting(root,time,check);
+        await CheckTimers(root,check);
+    }
+
+    static async Task CheckWatcher(string root,ManualClock time,Action<bool,string> check)
+    {
+        var input=Scenario.Folder(root,"watch-input");
+        var dbPath=Scenario.Folder(root,"watch-test");
         string Line(int n,long at,string tag="edge")=>JsonSerializer.Serialize(new {id=n.ToString("D5"),sessionId="s"+n,timestamp=at,
             requestModelId="m",provider_id=tag,providerData=new {rawUsage=new {prompt_tokens=10,completion_tokens=5}}})+"\n";
         string file=Combine(input,"0.jsonl");
@@ -50,26 +58,34 @@ static class OptimizationChecks
             check(db.Usage(source,false,null,false).Total.Count==3,"paused watchers do not consume logs");
             db.Configure(source,input,true,false);db.Scan();
             check(db.LastScan(source) is {Full:true,Parsed:1},"resume reconciles changes while paused");
+            // Reuse this tree for both an in-place rewrite and a truncation after the backlog drained.
+            File.WriteAllText(file,Line(5,db.Now)+Line(6,db.Now)+Line(7,db.Now));
+            File.SetLastWriteTimeUtc(file,DateTime.UtcNow.AddSeconds(1));db.Scan(true);
+            File.WriteAllText(file,"");db.Scan(true);File.WriteAllText(file,Line(8,db.Now));db.Scan(true);
+            check(db.Usage(source,false,null,false).Total.Count==8,"same-size rewrite and truncate resume");
             var draft=db.Plan(source);
             check((long)db.One("SELECT count(*) FROM import_files")! ==1000,"import freezes paths separately from progress");
             db.DiscardImport(draft.Id);
             check(db.One("SELECT 1 FROM import_files")==null,"dismissed import releases disk manifest");
-            Scenario.Downgrade(db);
-            db.Run("DROP TABLE file_stamps; DROP TABLE import_files; DROP TABLE reprice_members; PRAGMA user_version=105;");
+            Scenario.Downgrade(db,105);
         }
         using(var db=new Ledger(dbPath,time))
         {
             db.Scan();
-            check(db.LastScan(source) is {Full:true,Parsed:0} && db.Usage(source,false,null,false).Total.Count==4,
+            check(db.LastScan(source) is {Full:true,Parsed:0} && db.Usage(source,false,null,false).Total.Count==8,
                 "105 upgrade rebuilds disk stamp index without replay");
-            var sessions=Lab("watch-codex/sessions");
+            var sessions=Scenario.Folder(root,"watch-codex/sessions");
             db.Configure("Codex",sessions,true,false,true);db.Scan();
-            var archive=Lab("watch-codex/archived_sessions");
+            var archive=Scenario.Folder(root,"watch-codex/archived_sessions");
             File.WriteAllText(Combine(archive,"old.jsonl"),"");db.Scan();
             check(db.LastScan("Codex") is {Full:true,Parsed:1},"archive created after launch included");
         }
-        var book=Lab("opt-cache");
-        var dir=Lab("opt-cache-input");
+    }
+
+    static void CheckPreviewAndKeys(string root,ManualClock time,Action<bool,string> check,Action<Action,string> reject)
+    {
+        var book=Scenario.Folder(root,"opt-cache");
+        var dir=Scenario.Folder(root,"opt-cache-input");
         var quote=new Quote("USD",1000,new(1,1,1,10));
         string previewId,second,first;
         using(var db=new Ledger(book,time))
@@ -81,7 +97,7 @@ static class OptimizationChecks
             var h=db.Publish("p","new",2,["m"]);
             first=g.Id;second=h.Id;
             db.Switch(source,g.Id);
-            void Add(string id,long at)=>db.Commit(db.Get(source),"fixture",new(new(),[new(id,"session","m",at,new(10,2,0,10),1000)],false,0),false,null);
+            void Add(string id,long at)=>db.Live(source,new(id,"session","m",at,new(10,2,0,10),1000));
             Add("1",db.Now);
             time.Step(60);
             var a=db.ReadMonitor(source,null);
@@ -126,8 +142,9 @@ static class OptimizationChecks
             db.SetGroupKey(old,new("alpha","••••"));
             db.Link("p",db.Version(first).Group,"a");db.Link("p",db.Version(second).Group,"b",tokenId:2);
             check(db.MatchKey("one",null,_=>"one").Conflict,"duplicate full keys never pick first");
-            check(db.MatchKey("one","https://else.invalid",x=>x=="alpha"?"one":"two").GroupId==old,"address is irrelevant");
-            check(db.MatchKey("one","https://example.invalid",x=>x=="alpha"?"one":"two").GroupId==old,"equal masks cannot override exact full key");
+            foreach(var address in new[]{origin,"https://else.invalid"})
+                check(db.MatchKey("one",address,x=>x=="alpha"?"one":"two").GroupId==old,
+                    "full-key match independent of address and identical masks at "+address);
             reject(()=>db.Bind("p","New API","https://example.invalid","1",keyGroup:old,expectedFile:"alpha"),"account endpoints reject group key");
             reject(()=>db.Bind("p","sub2api","https://else.invalid",null,keyGroup:old,expectedFile:"alpha"),"reuse cannot change domain");
             reject(()=>db.Bind("p","sub2api","https://else.invalid",null,keyGroup:old,expectedFile:"alpha",confirmedSite:origin),"stale domain approval rejected");
@@ -144,13 +161,11 @@ static class OptimizationChecks
             db.ChangeState("p",old,"archived");
             check(db.Remote("p")==null,"archive stops group-backed balance checks");
         }
-        await CheckRouting(root,time,check);
-        await CheckTimers(root,check);
     }
 
     static async Task CheckRouting(string root,ManualClock time,Action<bool,string> check)
     {
-        var logs=Directory.CreateDirectory(Combine(root,"opt-codex","sessions")).FullName;
+        var logs=Scenario.Folder(root,"opt-codex/sessions");
         var config=Combine(root,"opt-codex","config.toml");
         var auth=Combine(root,"opt-codex","auth.json");
         var src=new Source("Codex",logs);
@@ -176,8 +191,8 @@ static class OptimizationChecks
         db.Identify=_=>key;db.IdentifyProvider=(_,_)=>key;
         db.Link("p","first","a");db.Link("p","second","b",tokenId:2);
         db.Automatic(src.Name,true);
-        void Add(string id,long at,long? start,string? tag=null)=>db.Commit(db.Get(src.Name),"log",new(new(),[
-            new Usage(id,id,"m",at,new(1000,0,0,0),Started:start){ProviderTag=tag}],false,0),false,null);
+        void Add(string id,long at,long? start,string? tag=null)=>db.Live(src.Name,
+            new Usage(id,id,"m",at,new(1000,0,0,0),Started:start){ProviderTag=tag},"log");
         time.Step(10);Add("1",db.Now,db.Now-1000);
         db.Scan();time.Step(10);
         key=new(h.GroupId,db.Now-3000);
@@ -186,13 +201,13 @@ static class OptimizationChecks
         check(db.WalletOf("p").Spent==3,"changed default rejects cross-key, late and future requests");
         check(db.Routes(src.Name).Single().Previous is {} previous && previous.Group==g.GroupId && previous.Until==key.Modified,
             "key rotation retains the last interval without raw configuration");
-        db.Commit(db.Get(src.Name),"log",new(new(),[new Usage("concurrent","1","m",db.Now,new(1000,0,0,0),Started:db.Now-1000)],false,0),false,null);
+        db.Live(src.Name,new Usage("concurrent","1","m",db.Now,new(1000,0,0,0),Started:db.Now-1000),"log");
         check(db.WalletOf("p").Spent==3 && db.Routes(src.Name).Single().Notice!=null,"active session across a key swap is ambiguous");
         db.Scan();time.Step(1);db.BindRoute(src.Name,"edge",g.GroupId,null);
         db.IdentifyProvider=(_,_)=>new(null,0);
         Add("missing",db.Now,null,"edge");
         check(db.WalletOf("p").Spent==3 && db.Routes(src.Name).Single(r=>r.Tag=="edge").Notice!=null,"legacy mapping cannot price without a key");
-        var firstDir=Directory.CreateDirectory(Combine(root,"dedup")).FullName;
+        var firstDir=Scenario.Folder(root,"dedup");
         db.Configure("WorkBuddy",firstDir,true,false,true);
         db.Configure("Claude Code",firstDir,true,false,true);
         db.Switch("WorkBuddy",g.Id);db.Switch("Claude Code",h.Id);
@@ -267,7 +282,6 @@ static class OptimizationChecks
         b.Start();f.Start();
         time.Step(60);
         check(time.Timers.Count==0,"unbound clocks allocate no timers");
-        check(time.Timers.All(t=>t.Due==null && t.Calls==0),"unbound clocks do not wake at all");
         db.Create(new("p","P","USD"));
         db.Bind("p","New API","https://example.invalid","1");
         await b.Wait();

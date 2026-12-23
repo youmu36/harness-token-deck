@@ -11,6 +11,17 @@ static class FirstConversationChecks
         time.Set("2026-12-23T12:00:00Z");
         const string source = "Codex";
         var profile = Combine(root,"new-profile");
+        Directory.CreateDirectory(profile);
+        using(var pending=new Ledger(Combine(root,"manual-before-codex"),time))
+        {
+            check(Locations.Locate(source,profile,_=>null)==null,"do not automatically enable absent installations");
+            var expected=Combine(profile,".codex");
+            pending.Configure(source,expected,true,false,true);
+            pending.Scan();
+            check(!Directory.Exists(expected) && pending.Get(source).Status=="等待首次对话",
+                "manual registration before Codex creates the profile does not write to it");
+            pending.Configure(source,Combine(expected,"sessions"),true,true);
+        }
         var home = Directory.CreateDirectory(Combine(profile,".codex")).FullName;
         var sessions = Combine(home,"sessions");
         var book = Combine(root,"first-book");
@@ -19,8 +30,12 @@ static class FirstConversationChecks
             "empty Codex home is located without creating a directory");
         check(Locations.Locate(source,profile,_ => "relative")==null, "invalid override does not fall back");
         var alternate = Directory.CreateDirectory(Combine(root,"custom-profile")).FullName;
+        check(Locations.Locate(source,profile,_=>alternate)==null,"empty unrelated override cannot silently enable collection");
         File.WriteAllText(Combine(alternate,"config.toml"),"");
         check(Locations.Locate(source,profile,_ => alternate)==Combine(alternate,"sessions"),"custom Codex profile before first session");
+        Directory.CreateDirectory(Combine(alternate,"sessions"));
+        check(Locations.Locate(source,profile,s=>s=="CODEX_HOME"?alternate:null)==Combine(alternate,"sessions"),
+            "CODEX_HOME overrides user profile");
         using (var db = new Ledger(book,time))
         {
             reject(()=>db.Configure(source,Combine(home,"typo"),true,false,true),"reject arbitrary missing paths");
@@ -48,7 +63,7 @@ static class FirstConversationChecks
                 ..Turn(-5000,"old"),..Turn(-100,"cross"),..Turn(1000,"first"),..Turn(2000,"second")]);
             db.Run("CREATE TEMP TRIGGER fail BEFORE INSERT ON speed_dirty BEGIN SELECT RAISE(ABORT,'test'); END");
             db.Scan();
-            check(db.Get(source).Behind && db.One("SELECT 1 FROM seen UNION ALL SELECT 1 FROM checkpoints UNION ALL SELECT 1 FROM facts UNION ALL SELECT 1 FROM buckets UNION ALL SELECT 1 FROM speed_input")==null,
+            check(db.Get(source).Behind && db.One("SELECT 1 FROM seen UNION ALL SELECT 1 FROM checkpoints UNION ALL SELECT 1 FROM facts UNION ALL SELECT 1 FROM buckets UNION ALL SELECT 1 FROM file_stamps UNION ALL SELECT 1 FROM speed_input")==null,
                 "speed failure rolls back live facts, stamps, totals and cursor");
             job=db.Plan(source).Id;
             reject(()=>db.Import(job),"failed historical write is resumable");

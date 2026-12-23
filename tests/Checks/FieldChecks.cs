@@ -5,7 +5,7 @@ static class FieldChecks
 {
     public static void Run(string root,ManualClock time,Action<bool,string> check,Action<Action,string> reject)
     {
-        string Lab(string name)=>Directory.CreateDirectory(Path.Combine(root,name)).FullName;
+        string Lab(string name)=>Scenario.Folder(root,name);
         time.Set("2026-12-13T23:50:00+08:00");
         var q=new Quote("USD",1000000,new(2,.2m,0,10),Threshold:272000,Above:new(4,1,0,20),
             Peak:new(1,.1m,0,5),Weekdays:[1,7],Hours:[9,23]);
@@ -34,8 +34,7 @@ static class FieldChecks
             db.Switch("Codex",group.Id);
             var binding=db.Bind("p","New API","https://example.invalid","42");
             void Read(decimal b,decimal used)=>db.Observe(binding,new(db.Now,b,used,500000));
-            void Add(string key,string session)=>db.Commit(db.Get("Codex"),"fixture",new(new(),
-                [new(key,session,"a",db.Now,new(1000000,0,0,0))],false,0),false,null);
+            void Add(string key,string session)=>db.Live("Codex",new(key,session,"a",db.Now,new(1000000,0,0,0)));
             Read(20,10);Add("one","s");time.Step(60);
             Read(19.9m,10.069274m);time.Step(30);Read(19.9m,10.1m);
             check(db.Wallets().Accounts.Single().Credit==0 && db.Movements("p").Length==0 && db.Observations("p").Length==1,
@@ -111,7 +110,7 @@ static class FieldChecks
             check(db.Movements("p").Single() is {Amount:-1005,Day:"2026-12-15"} &&
                 db.Diary("p",0,default).Select(d=>d.Estimate).SequenceEqual(new decimal?[]{405,600}),
                 "1005 events across midnight settle once, diary retains original days");
-            db.Commit(db.Get("Codex"),"fixture",new(new(),[new("late","continuous","m",start+1500,new(1,0,0,0))],false,0),false,null);
+            db.Live("Codex",new("late","continuous","m",start+1500,new(1,0,0,0)));
             db.Scan();
             check(db.Movements("p").Single().Amount==-1006 && db.WalletOf("p").Balance==-1006,"late usage amends the same branch without another debit");
         }
@@ -137,8 +136,7 @@ static class FieldChecks
             db.Publish("p","original",2,["m"]);
             db.Run("UPDATE config SET v=$0 WHERE k='Codex'",Ledger.Pack(source));
             db.Run("INSERT INTO config VALUES('ratio:legacy',$0)",Ledger.Pack(new FactorLink("p","original","public","temporary",true)));
-            Scenario.Downgrade(db);
-            db.Run("DROP TABLE import_files; DROP TABLE reprice_members; DROP TABLE file_stamps; DROP TABLE calibrations; DROP INDEX provider_time; DROP TABLE price_history; DROP TABLE remote_reports; DROP INDEX branch_pending; DROP INDEX last_activity; PRAGMA user_version=103");
+            Scenario.Downgrade(db,103);
         }
         using(var db=new Ledger(legacy,time))
         {

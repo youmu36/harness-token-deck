@@ -35,6 +35,13 @@ Invoke-CheckedProcess $dotnet @('publish','src/Desktop','-c','Release','-r','win
 Copy-Item -LiteralPath LICENSE,README.md,VERSION,THIRD_PARTY_NOTICES.md,licenses -Destination (Join-Path $payload 'app') -Recurse
 [IO.File]::WriteAllText((Join-Path $payload 'app\build.txt'),$name.Substring($name.Length-15))
 if (Get-ChildItem $payload -Recurse -Force | Where-Object Name -Match '^(deck\.sqlite.*|WebProfile|.*\.(log|protected|deck))$') { throw '包内存在运行数据' }
+# The UI uses relative, dynamically imported chunks. Verify the entire dist tree.
+$sourceUi = (Resolve-Path 'src/Web/dist').Path
+foreach ($asset in Get-ChildItem -LiteralPath $sourceUi -File -Recurse) {
+    $relative = [IO.Path]::GetRelativePath($sourceUi,$asset.FullName)
+    $published = Get-Item -LiteralPath (Join-Path $payload 'app/ui' $relative)
+    if ($asset.Length -ne $published.Length) { throw "前端资源未完整发布 $relative" }
+}
 $archive = Join-Path $lab "$name.zip"
 [IO.Compression.ZipFile]::CreateFromDirectory($payload,$archive)
 $unpacked = Join-Path $lab 'unpacked'

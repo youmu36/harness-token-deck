@@ -2,23 +2,34 @@ using Deck;
 using Deck.Sources;
 using System.Text.Json;
 using static System.IO.Path;
-static class ReleaseChecks
+sealed class ReleaseChecks(string root,ManualClock time,Action<bool,string> check,Action<Action,string> reject)
 {
-    public static void Run(string root,ManualClock time,Action<bool,string> check,Action<Action,string> reject)
+    public void Run()
     {
-        string Folder(string name)=>Directory.CreateDirectory(Combine(root,"release-"+name)).FullName;
+        RestartAndSettlement();
+        AutomaticRouting();
+        VerifiedCorrection();
+        PublicationRecovery();
+        Upgrade106();
+        ProviderIdentity();
+    }
+
+    string Folder(string name)=>Scenario.Folder(root,"release-"+name);
+    const string source="Codex";
+    void Setup(Ledger db)
+    {
+        db.Configure(source,Folder("logs"),true,false,true);
+        db.Create(new("p","P","USD"),100);
+        db.Model("m","待分组",new("USD",1000,new(1,1,1,1)));
+        db.Switch(source,db.Publish("p","A",1,["m"]).Id);
+    }
+    void Add(Ledger db,string key,string session,long? at=null,long output=100,long ms=1000,string? tag=null)
+        =>db.Live(source,new Usage(key,session,"m",at??db.Now,new(1000-output,0,0,output),ms)
+            {ProviderTag=tag},"sample");
+
+    void RestartAndSettlement()
+    {
         time.Set("2026-12-10T20:00:00+08:00");
-        const string source="Codex";
-        void Setup(Ledger db)
-        {
-            db.Configure(source,Folder("logs"),true,false,true);
-            db.Create(new("p","P","USD"),100);
-            db.Model("m","待分组",new("USD",1000,new(1,1,1,1)));
-            db.Switch(source,db.Publish("p","A",1,["m"]).Id);
-        }
-        void Add(Ledger db,string key,string session,long? at=null,long output=100,long ms=1000,string? tag=null)
-            =>db.Commit(db.Get(source),"sample",new(new(),[new Usage(key,session,"m",at??db.Now,new(1000-output,0,0,output),ms)
-                {ProviderTag=tag}],false,0),false,null);
         var path=Folder("slots");
         long last;
         string first,second;
@@ -47,6 +58,10 @@ static class ReleaseChecks
             check(db.Movements("p").Length==3 && db.Movements("p").Single(x=>x.At==last).Amount==-1 &&
                 db.WalletOf("p").Balance==97,"after 40 days post once at last request, no second debit");
         }
+    }
+
+    void AutomaticRouting()
+    {
         time.Set("2026-12-15T10:00:00+08:00");
         using(var db=new Ledger(Folder("auto"),time,f=>f=="duplicate"?"a":f))
         {
@@ -114,6 +129,10 @@ static class ReleaseChecks
             db.Configure(source,Folder("logs"),true,true);
             check(db.MatcherCount==0 && !db.Get(source).AutoGroup,"pause releases matcher");
         }
+    }
+
+    void VerifiedCorrection()
+    {
         using(var db=new Ledger(Folder("manual-conflict"),time))
         {
             Setup(db);
@@ -125,8 +144,8 @@ static class ReleaseChecks
             void Referenced(string id)
             {
                 time.Step(1);
-                db.Commit(db.Get(source),"sample",new(new(),[new Usage(id,"s","m",db.Now,new(1000,0,0,0),1000)
-                    {Credential=new("edge",21),ProviderTag="edge"}],false,0),false,null);
+                db.Live(source,new Usage(id,"s","m",db.Now,new(1000,0,0,0),1000)
+                    {Credential=new("edge",21),ProviderTag="edge"},"sample");
             }
             Referenced("matched");
             db.ConfirmReference(source,"edge",21,a.GroupId);
@@ -140,6 +159,10 @@ static class ReleaseChecks
             db.Confirm(plan.Id);
             check(db.WalletOf("p").Spent==4 && db.Suggestions(source).Length==0,"manual correction never touches unverified member");
         }
+    }
+
+    void PublicationRecovery()
+    {
         time.Set("2026-12-13T10:00:00+08:00");
         var publication=Folder("publication");
         using(var db=new Ledger(publication,time))
@@ -150,7 +173,7 @@ static class ReleaseChecks
             check(db.Stats(new()).Total.Count==0 && db.Stats(new(IncludeToday:true)).Total.Count==2,"default complete days and provisional snapshot");
             time.Step(86400);Add(db,"third","c",output:45);
             for(int i=0;i<30;i++)
-                db.Commit(db.Get(source),"test",new(new(),[new("item"+i,"items","sample"+i,db.Now,new(1,0,0,0))],false,0),false,null);
+                db.Live(source,new("item"+i,"items","sample"+i,db.Now,new(1,0,0,0)),"test");
             db.Run("CREATE TEMP TRIGGER abort_publish BEFORE INSERT ON published BEGIN SELECT RAISE(ABORT,'simulated'); END");
             reject(()=>db.Summarize(),"interrupt after staged batches");
             check(db.HasPending && db.Stats(new(IncludeToday:true)).Total.Count==2,"previous complete revision remains visible");
@@ -174,12 +197,16 @@ static class ReleaseChecks
             db.Summarize();
             check(db.Stats(new(Page:1,Revision:daily.Revision)) is {Page:0} newer && newer.Total.Cost["USD"]==5,"new revision resets page and replaces dimensions");
         }
+    }
+
+    void Upgrade106()
+    {
         using(var db=new Ledger(Folder("upgrade"),time))
         {
             Setup(db);Add(db,"one","session");db.Link("p","A","legacy");
             var link=db.Links().Single();
             db.Run("UPDATE config SET v=$0 WHERE k LIKE 'ratio:%'",Ledger.Pack(link with {TokenId=null,VerifiedFactor=null}));
-            Scenario.Downgrade(db);
+            Scenario.Downgrade(db,106);
         }
         using(var db=new Ledger(Folder("upgrade"),time))
         {
@@ -188,6 +215,10 @@ static class ReleaseChecks
                 db.WalletOf("p").Balance==99 && Directory.GetFiles(db.DatabaseFolder,"before-106-*.sqlite").Length==1,
                 "106 migration retains manual billing, removes group-only binding, creates rollback");
         }
+    }
+
+    void ProviderIdentity()
+    {
         var parser=new Parser();
         Usage? Parse(string src,string json)=>parser.Parse(src,JsonSerializer.Deserialize<JsonElement>(json));
         const string dsh="DeepSeek Harness";

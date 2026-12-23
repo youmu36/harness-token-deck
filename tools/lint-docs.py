@@ -14,9 +14,11 @@ def slug(title):
 
 
 def main():
-    pages = [*ROOT.glob('*.md'), *sorted((ROOT / 'Docs').rglob('*.md'))]
+    pages = [*ROOT.glob('*.md'), *sorted((ROOT / 'docs').rglob('*.md'))]
     texts = {p: p.read_text(encoding='utf-8-sig') for p in pages}
     anchors = {p: {slug(h) for h in HEADING.findall(text)} for p, text in texts.items()}
+    public = {p.resolve() for p in pages if p.parent == ROOT or
+              p == ROOT / 'docs/README.md' or p.parent == ROOT / 'docs/guide'}
     errors = []
     links = 0
     for page, text in texts.items():
@@ -29,6 +31,8 @@ def main():
             label = f'{page.relative_to(ROOT)} => {ref}'
             if not dest.is_relative_to(ROOT) or dest.is_relative_to(ROOT / '待手动清理'):
                 errors.append(f'{label}: outside active workspace')
+            elif page.resolve() in public and dest.is_relative_to(ROOT / 'docs') and dest not in public:
+                errors.append(f'{label}: public page links to private documentation')
             elif not dest.exists():
                 errors.append(f'{label}: missing target')
             elif tag and dest.suffix.lower() == '.md' and unquote(tag) not in anchors.get(dest, set()):
@@ -42,7 +46,7 @@ def main():
                 continue
             texts[path] = path.read_text(encoding='utf-8-sig')
     for path, text in texts.items():
-        if path == ROOT / 'Docs/Archive/rebuild plan.md':
+        if path == ROOT / 'docs/Archive/rebuild plan.md':
             continue  # Keep the original proposal verbatim.
         if any(line.endswith((' ', '\t')) for line in text.splitlines()):
             errors.append(f'{path.relative_to(ROOT)}: trailing whitespace')

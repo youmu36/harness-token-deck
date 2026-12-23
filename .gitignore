@@ -7,7 +7,15 @@
 /[Mm]ain/
 /[Rr]elease/
 /待手动清理/
-/docs/
+/docs/*
+!/docs/README.md
+!/docs/guide/
+/docs/guide/*
+!/docs/guide/collection.md
+!/docs/guide/accounting.md
+!/docs/guide/statistics.md
+!/docs/guide/desktop.md
+!/docs/guide/checks.md
 /AGENTS.md
 /.codex/
 /.vs/

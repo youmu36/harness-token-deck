@@ -1,0 +1,145 @@
+#if DEBUG
+using Microsoft.Web.WebView2.Core;
+namespace Deck;
+
+internal partial class Shell
+{
+    sealed class FixtureTime : TimeProvider
+    {
+        public DateTimeOffset Value = DateTimeOffset.UtcNow.AddHours(-2);
+        public override DateTimeOffset GetUtcNow() => Value;
+    }
+    void SeedReportPages()
+    {
+        const string source="Claude Code";
+        var folder=Path.Combine(home+"-source","reports");
+        Directory.CreateDirectory(folder);
+        var lines=Enumerable.Range(0,37).Select(i=>JsonSerializer.Serialize(new {
+            type="assistant",sessionId="past-"+i,timestamp=DateTimeOffset.UtcNow.AddDays(i%2==0?-3:-5).ToString("O"),
+            message=new {id="past-"+i,model="table-"+i.ToString("00")+(i==36?new string('x',180):""),
+                usage=new {input_tokens=200,cache_read_input_tokens=0,cache_creation_input_tokens=0,output_tokens=10}}
+        }));
+        File.WriteAllLines(Path.Combine(folder,"pages.jsonl"),lines);
+        var plan=ledger.Plan(source);
+        if(ledger.Import(plan.Id)!=37)throw new Exception("historical report fixture");
+        ledger.Summarize();
+    }
+
+    static void Seed(string root)
+    {
+        var time = new FixtureTime();
+        var folder = Directory.CreateDirectory(root + "-source").FullName;
+        using var db = new Ledger(root,time);
+        db.Configure("Claude Code",folder,true,false,true);
+        db.Create(new("demo","示例账户","USD"),50);
+        db.Create(new("exact","精度校验","USD"),9007199254740993.0123456789m);
+        db.Fund("test-pay","exact",.1m,.2m,68.001m,"CNY");
+        db.Model("claude-test", "Anthropic", new("USD",1000000,new(2,.2m,1,10)));
+        var v = db.Publish("demo","常用价格组",1,["claude-test"]); db.Switch("Claude Code",v.Id);
+        db.Publish("demo","常用价格组",.8m,["claude-test"]);
+        db.Publish("demo","高速通道",1.25m,["claude-test"]);
+        db.Publish("demo","日常对话",0.15m,["claude-test"]);
+        var temporary=db.Bind("demo","sub2api","https://example.invalid",null);
+        db.Observe(temporary,new(db.Now,10));db.Observe(temporary,new(db.Now+1000,65));
+        db.Unbind("demo");
+        db.Create(new("connected","倍率演示","USD"));
+        db.Bind("connected","New API","https://example.invalid","22");
+        db.SetGroupKey(db.Publish("connected","标准计费",1,[]).GroupId,new("fixture","••••"));
+        for(int i=0;i<24;i++)db.Fund("payment"+i,"connected",1,0,null,null);
+        time.Value = DateTimeOffset.UtcNow;
+        var lines = Enumerable.Range(1,59).Where(i => i%9!=0).Select(i => JsonSerializer.Serialize(new
+        {
+            type="assistant",sessionId="local",timestamp=time.Value.AddMinutes(-i).ToString("O"),
+            message=new { id="response-"+i,model="claude-test",usage=new { input_tokens=i==4?65000:i==7?55000:5000+(i%8)*1000,cache_read_input_tokens=i==4?3000:20000+i%13*5000,cache_creation_input_tokens=1000,output_tokens=2000 } }
+        }));
+        File.WriteAllLines(Path.Combine(folder,"usage.jsonl"),lines.Append(JsonSerializer.Serialize(new
+        {
+            type="assistant",sessionId="parallel",timestamp=time.Value.AddMinutes(-10).ToString("O"),
+            message=new { id="parallel",model="claude-test",usage=new { input_tokens=790,cache_read_input_tokens=210,output_tokens=87 } }
+        })));
+        db.Scan();
+        db.Configure("DeepSeek Harness",folder,true,false,true);
+        db.Switch("DeepSeek Harness",db.Get("Claude Code").Version);
+        var now=time.Value.ToUnixTimeMilliseconds();
+        File.WriteAllLines(Path.Combine(folder,"timed.jsonl"),[
+            """{"type":"session","id":"timed"}""",
+            """{"type":"model/selection","data":{"model":"claude-test"}}""",
+            JsonSerializer.Serialize(new{type="assistant/message",time=now,data=new{turn=1,step=1,
+                stream=new[]{new{type="text-chunks",time0=now-3000,dt=new[]{2000},texts=new[]{"a","b"}}},
+                usage=new{inputTokens=500,outputTokens=100,cacheReadTokens=800}}})]);
+        db.Scan();db.Summarize();
+    }
+    static void SeedCalibration(string root)
+    {
+        var time=new FixtureTime{Value=DateTimeOffset.UtcNow.AddMinutes(-100)};
+        using var db=new Ledger(root,time);
+        var from=db.Now;
+        time.Value=time.Value.AddMinutes(1);
+        File.WriteAllText(Path.Combine(root+"-source","calibration.jsonl"),JsonSerializer.Serialize(new {
+            type="assistant",sessionId="closed",timestamp=time.Value.ToString("O"),
+            message=new {id="calibration",model="claude-test",usage=new {input_tokens=20000,cache_read_input_tokens=80000,cache_creation_input_tokens=0,output_tokens=1000}}
+        })+"\n");
+        time.Value=time.Value.AddMinutes(10);
+        db.Scan();
+        // This closed interval predates the currently active branch in the same synthetic wallet.
+        var interval=new Evidence("settled","demo","old",from,db.Now,Rules.Day(db.Now,480),49,1,null,"静默汇总");
+        db.Dispose();
+        using var seed=new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(root,"deck.sqlite")};Pooling=False");
+        seed.Open();
+        using var insert=seed.CreateCommand();
+        insert.CommandText="INSERT INTO remote_reports VALUES('settled','demo',$report); INSERT INTO remote_days VALUES('settled','demo',$day)";
+        insert.Parameters.AddWithValue("$day",interval.Day);
+        insert.Parameters.AddWithValue("$report",JsonSerializer.Serialize(interval,Ledger.Json));
+        insert.ExecuteNonQuery();
+    }
+    static void SeedLegacyReview(string root)
+    {
+        // Add an unreviewed small receipt to the synthetic 103 fixture.
+        using var db=new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(root,"deck.sqlite")};Pooling=False");
+        db.Open();
+        using var cmd=db.CreateCommand();
+        var at=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()-60000;
+        string day=Rules.Day(at,480);
+        cmd.CommandText="""
+            DROP TABLE branch_archive; DROP TABLE receipt_sources; DROP TABLE session_numbers; DROP TABLE manual_routes; DROP TABLE remote_days;
+            DROP INDEX adjustment_day; DROP TABLE route_proof; DROP TABLE dirty; DROP TABLE staged;
+            DROP TABLE published; DROP TABLE progress; DROP TABLE speed_input; DROP TABLE speed_dirty;
+            DROP TABLE speed_daily; DROP TABLE speed_stage; DROP TABLE staged_sessions; DROP TABLE published_adjustment;
+            DROP TABLE import_files; DROP TABLE reprice_members; DROP TABLE file_stamps; DROP TABLE calibrations; DROP INDEX provider_time; DROP TABLE price_history;
+            INSERT INTO evidence SELECT id,provider,'demo',$day,data FROM remote_reports WHERE provider='demo';
+            DROP TABLE remote_reports;
+            DROP INDEX branch_pending;
+            DROP INDEX last_activity;
+            PRAGMA user_version=103;
+            INSERT INTO evidence VALUES('drift','connected','old',$day,$data);
+            INSERT INTO config VALUES('mark:drift',$mark);
+            INSERT INTO movements VALUES('remote:drift','connected',$day,$move);
+            """;
+        cmd.Parameters.AddWithValue("$day",day);
+        cmd.Parameters.AddWithValue("$data",JsonSerializer.Serialize(new Evidence("drift","connected","old",at-1000,at,day,10,.030726m,.030726m),Ledger.Json));
+        cmd.Parameters.AddWithValue("$mark",JsonSerializer.Serialize(new Marker("充值",.030726m,Unit:"USD"),Ledger.Json));
+        cmd.Parameters.AddWithValue("$move",JsonSerializer.Serialize(new Movement("remote:drift","connected",day,"远程充值",.030726m,.030726m,Unit:"USD",At:at),Ledger.Json));
+        cmd.ExecuteNonQuery();
+        if(Option("--long"))
+        {
+            var earlier=Rules.Day(at-3*86400000L,480);
+            using var transaction=db.BeginTransaction();
+            using var rows=db.CreateCommand();
+            rows.Transaction=transaction;
+            rows.CommandText="INSERT INTO movements VALUES($id,'connected',$day,$data)";
+            rows.Parameters.AddWithValue("$day",earlier);
+            var key=rows.Parameters.Add("$id",Microsoft.Data.Sqlite.SqliteType.Text);
+            var json=rows.Parameters.Add("$data",Microsoft.Data.Sqlite.SqliteType.Text);
+            for(int i=0;i<=2000;i++)
+            {
+                var item=new Movement("scroll-"+i,"connected",earlier,"测试",0,Note:"模拟流水-"+i.ToString("0000"));
+                key.Value=item.Id;json.Value=JsonSerializer.Serialize(item,Ledger.Json);
+                rows.ExecuteNonQuery();
+            }
+            transaction.Commit();
+        }
+        db.Close();
+        SeedCalibration(root);
+    }
+}
+#endif

@@ -89,7 +89,7 @@ internal partial class Shell
         }
         loginWindow=dialog;
 #if DEBUG
-        if(Option("--smoke") && site=="https://keys.invalid")SubmitFixture(dialog);
+        if(Option("--smoke") && site is "https://keys.invalid" or "https://new.invalid")SubmitFixture(dialog);
 #endif
         progress(newApi?"请在登录窗口填写用户名或邮箱和密码":"请在登录窗口填写邮箱和密码");
         (string? User,string Grant) result;

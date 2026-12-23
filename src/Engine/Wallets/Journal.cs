@@ -64,9 +64,6 @@ public sealed partial class Ledger
             Move(new(Id(),entry.Provider,Day(Now,Settings.Offset),"实扣退款核销",amount-expected,Note:entry.Day+" · "+entry.From,At:Now,Before:expected,After:amount));
         });
     }
-
-    long Midnight(string day) => new DateTimeOffset(DateTime.ParseExact(day,"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture),
-        TimeSpan.FromMinutes(Settings.Offset)).ToUnixTimeMilliseconds();
     Charge Expense(string provider,string from,string last,decimal? estimate,long missing,CancellationToken cancel=default)
     {
         long now=Now,start=Midnight(from), end=Math.Min(now,Midnight(last)+86400000);

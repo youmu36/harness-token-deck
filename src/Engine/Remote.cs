@@ -220,6 +220,8 @@ public sealed partial class Ledger
         }
         return total;
     }
+    void IndexReport(Evidence e)=>Run("INSERT INTO remote_days VALUES($0,$1,$2)",e.Id,e.Provider,e.Day);
+
     void ReportObservation(Evidence e,string kind)
     {
         Run("INSERT INTO remote_reports VALUES($0,$1,$2)",e.Id,e.Provider,Pack(e with {Kind=kind}));

@@ -1,0 +1,109 @@
+using static Deck.Rules;
+namespace Deck;
+
+public sealed partial class Ledger
+{
+    public object WalletPage(string? selected,CancellationToken cancel)
+    {
+        if(selected!=null)
+        {
+            lock(gate)
+            {
+                cancel.ThrowIfCancellationRequested();
+                var provider=Find<Provider>("providers",selected);
+                var wallet=WalletOf(selected);
+                var available=Balance(selected,wallet);
+                var (pendingSpend,pendingReceipt,pendingRemote)=PendingAmounts(selected,available,cancel);
+                var account=new {provider,wallet,available,pendingSpend,pendingReceipt,pendingRemote,wallet.Credit,wallet.TotalCredit,
+                    postedSpend=wallet.NetSpent-pendingSpend,postedTotal=wallet.TotalSpent-pendingSpend};
+                return new {accounts=new[]{account},overview=Array.Empty<Summary>()};
+            }
+        }
+        var page=ReadWallets(cancel,null,true);
+        return new {accounts=page.Accounts.Select(a=>new {a.Provider,a.Today,a.ThisMonth,wallet=new {a.Wallet.Missing},
+            available=new {a.Available.Amount,a.Available.Source,a.Available.Pending}}).ToArray(),page.Overview};
+    }
+    (decimal Spend,decimal Receipt,decimal? Remote) PendingAmounts(string id,BalanceInfo available,CancellationToken cancel)
+    {
+        // SQLite SUM would round decimal amounts to doubles.
+        var pending=StreamRows("""
+            SELECT amount FROM facts INDEXED BY pending WHERE provider=$0 AND settled=0
+            AND branch IS NOT NULL AND amount IS NOT NULL
+            """,cancel,id).Sum(x=>decimal.Parse((string)x[0]!,System.Globalization.CultureInfo.InvariantCulture));
+        var receipts=StreamRows("""
+            SELECT r.data FROM config c JOIN remote_reports r ON r.id=substr(c.k,9)
+            WHERE c.k LIKE 'pending:%' AND c.v=$0 AND r.provider=$1
+            """,cancel,Pack(id),id).Sum(x=>Unpack<Evidence>(x[0]).Net??0);
+        decimal? remote=available.Remote is {Period:{} period,Last:{} last}
+            ?period.Debit??Math.Max(0,period.Opening+period.Receipts-last.Balance):null;
+        return (pending,receipts,remote);
+    }
+    public WalletReport Wallets(CancellationToken cancel=default,string? selected=null)=>ReadWallets(cancel,selected,false);
+    WalletReport ReadWallets(CancellationToken cancel,string? selected,bool cards)
+    {
+        lock (gate)
+        {
+            var today = DayAgo(0); var first = today[..8] + "01";
+            var accounts = StreamRows("SELECT providers.data,wallets.data FROM providers JOIN wallets USING(id) WHERE $0 IS NULL OR id=$0",cancel,selected).Select(r =>
+            {
+                var provider = Unpack<Provider>(r[0]); var wallet = Unpack<Wallet>(r[1]);
+                var day = new Totals(); var month = new Totals(); var paid = new Dictionary<string, decimal>();
+                decimal dayCorrection=0,monthCorrection=0;
+                foreach (var x in StreamRows("SELECT data,day FROM buckets WHERE provider=$0 AND day BETWEEN $1 AND $2 AND history=0", cancel,provider.Id, first, today))
+                {
+                    var t = cards?ReportRow(x[0]):Unpack<Totals>(x[0]); month.Merge(t); if ((string)x[1]! == today) day.Merge(t);
+                }
+                foreach (var x in StreamRows("SELECT data FROM movements WHERE provider=$0 AND day BETWEEN $1 AND $2",cancel,provider.Id,first,today))
+                {
+                    var m = Unpack<Movement>(x[0]);
+                    if(m.Kind=="本地消费校准")
+                    {
+                        monthCorrection+=m.Amount;
+                        if(m.Day==today)dayCorrection+=m.Amount;
+                    }
+                    if (m.Unit != null) paid[m.Unit] = paid.GetValueOrDefault(m.Unit) + (m.Paid ?? m.Credit);
+                }
+                Charge For(Totals t,string start)
+                {
+                    var correction=start==today?dayCorrection:monthCorrection;
+                    var result=Expense(provider.Id,start,today,t.Cost.TryGetValue(provider.Currency,out var amount)?amount-correction:null,t.Unknown,cancel);
+                    return correction!=0 && result.Source=="本地估算"?result with {Source="本地校准"}:result;
+                }
+                var available=Balance(provider.Id,wallet,includeSmall:!cards);
+                var (pending,receipts,remotePending)=cards?default:PendingAmounts(provider.Id,available,cancel);
+                return new Account(provider,wallet,day,month,paid,available,wallet.Credit,wallet.TotalCredit,
+                    For(day,today),For(month,first),pending,receipts,remotePending);
+            }).ToArray();
+            if(selected!=null)return new(accounts,[]);
+            var units = accounts.SelectMany(a => a.Paid.Keys.Append(a.Provider.Currency)).Distinct();
+            // Archived wallets retain transactions, but their balances are no longer available.
+            var overview = units.Select(unit =>
+            {
+                var group = accounts.Where(a => a.Provider.Currency == unit).ToArray();
+                var paid = accounts.Where(a=>a.Paid.ContainsKey(unit)).ToArray();
+                var active=group.Where(a=>a.Provider.State=="active").ToArray();
+                static decimal? Total(Charge[] values)=>values.Any(v=>v.Amount!=null)?values.Sum(v=>v.Amount):null;
+                static string Basis(Charge[] values)
+                {
+                    var actual=values.Count(x=>x.Source=="实扣");
+                    return actual==0?"本地估算":actual==values.Count(x=>x.Amount!=null)?"实扣":"部分实扣";
+                }
+                var days=group.Select(a=>a.Today).ToArray();var months=group.Select(a=>a.ThisMonth).ToArray();
+                return new Summary(unit,active.Length==0?null:active.Sum(a=>a.Available.Amount),Total(days),Total(months),
+                    paid.Length==0?null:paid.Sum(a=>a.Paid[unit]),group.Sum(a=>a.Today.Source=="实扣"?0:a.Day.Unknown),
+                    group.Sum(a=>a.ThisMonth.Source=="实扣"?0:a.Month.Unknown),Basis(days),Basis(months));
+            }).ToArray();
+            return new(accounts,overview);
+        }
+    }
+    public Movement[] Receipts(string provider,int page,CancellationToken cancel=default)
+    {
+        lock(gate)return StreamRows("SELECT data FROM movements WHERE provider=$0 ORDER BY rowid DESC",cancel,provider)
+            .Select(r=>Unpack<Movement>(r[0])).Where(m=>m.Kind=="入账" || m.Id.StartsWith("remote:",StringComparison.Ordinal))
+            .Skip(Math.Max(page,0)*25).Take(25).ToArray();
+    }
+    public Movement[] Movements(string id, int page = 0,CancellationToken cancel=default)
+    {
+        lock (gate) return StreamRows("SELECT data FROM movements WHERE provider=$0 ORDER BY rowid DESC LIMIT 100 OFFSET $1", cancel, id, Math.Max(page, 0) * 100L).Select(x => BranchLabel(Unpack<Movement>(x[0]))).ToArray();
+    }
+}

@@ -31,49 +31,6 @@ public record SessionPage(string From,string To,int Page,bool More,SessionCost[]
 
 public sealed partial class Ledger
 {
-    const string Upgrade109="""
-        CREATE TABLE branch_archive(branch INTEGER,day TEXT,model TEXT,provider TEXT,version TEXT,requests INTEGER NOT NULL,data TEXT NOT NULL,
-            PRIMARY KEY(branch,day,model,provider,version)) WITHOUT ROWID;
-        CREATE INDEX archive_day ON branch_archive(day,branch);
-        CREATE TABLE receipt_sources(site TEXT,account TEXT,unit TEXT,reference TEXT,report TEXT NOT NULL,
-            PRIMARY KEY(site,account,unit,reference)) WITHOUT ROWID;
-        CREATE INDEX receipt_report ON receipt_sources(report);
-        PRAGMA user_version=109;
-        """;
-    void Migrate109()
-    {
-        Run(Upgrade109);
-        foreach(var group in new[]{"智谱","月之暗面","阿里巴巴","MiniMax"})
-            Run("INSERT OR IGNORE INTO categories VALUES($0,(SELECT count(*) FROM categories))",group);
-        // Normalize only unambiguous pool entries. Historical facts, summaries and editions keep
-        // their original names. Preserve the original spelling for indexed lookups and Codex pairing.
-        var old=Rows("SELECT name FROM models").Select(r=>(string)r[0]!).GroupBy(Rules.ModelId);
-        var aliases=new Dictionary<string,string>();
-        foreach(var family in old)
-        {
-            if(family.Count()!=1 || family.Key==family.First())continue;
-            aliases.Add(family.Key,family.First());
-            Run("UPDATE models SET name=$0 WHERE name=$1",family.Key,family.First());
-        }
-        if(aliases.Count>0)Put("model-spellings",aliases);
-    }
-    static BranchSlice CostSlice(Fact f)=>new(1,f.U.Tokens.Input+f.U.Tokens.Output,f.Amount==null?1:0,
-        f.Amount!=null?f.Currency:null,f.Amount??0,f.U.At,f.U.At);
-    void Archive(long branch,string day,string model,string provider,string version,BranchSlice slice)
-    {
-        var old=One("""
-            SELECT data FROM branch_archive WHERE branch=$0 AND day=$1 AND model=$2 AND provider=$3 AND version=$4
-            """,branch,day,model,provider,version);
-        if(old!=null)slice=slice.Add(Unpack<BranchSlice>(old));
-        Run("INSERT OR REPLACE INTO branch_archive VALUES($0,$1,$2,$3,$4,$5,$6)",branch,day,model,provider,version,slice.Count,Pack(slice));
-    }
-    void MergeArchive(long branch,long retired)
-    {
-        foreach(var r in Rows("SELECT day,model,provider,version,data FROM branch_archive WHERE branch=$0",retired))
-            Archive(branch,(string)r[0]!, (string)r[1]!, (string)r[2]!, (string)r[3]!,Unpack<BranchSlice>(r[4]));
-        Run("DELETE FROM branch_archive WHERE branch=$0",retired);
-    }
-
     readonly record struct RequestCount(long Count);
     // Select session ids first. Only deserialize facts and retained slices for the requested page.
     public SessionPage SessionCosts(Filter filter,CancellationToken cancel=default)

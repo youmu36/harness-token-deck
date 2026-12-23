@@ -27,9 +27,8 @@ public sealed partial class Ledger
         Run("UPDATE facts SET data=$0 WHERE id=$1",Pack(updated),fact);
         FlushBatch(batch);
         Dirty(f.Day,f.Source,f.U.Model,f.Provider??"",f.Version??"",f.Branch==null?1:0);
-        var args=new object?[]{f.Day,Rules.Local(f.U.At,f.Offset).Hour,f.Source,f.U.Model,f.Provider??"",f.Version??"",f.Branch==null?1:0};
-        const string where=" WHERE day=$0 AND hour=$1 AND source=$2 AND model=$3 AND provider=$4 AND version=$5 AND history=$6";
-        var bucket=Unpack<Totals>(One("SELECT data FROM buckets"+where,args));
+        var args=BucketId.For(f).Args;
+        var bucket=Unpack<Totals>(One("SELECT data FROM buckets"+BucketMatch,args));
         if(f.Classified)
         {
             bucket.Classify(f.U.Tokens,false,-1);
@@ -37,7 +36,7 @@ public sealed partial class Ledger
         }
         bucket.Compact++;
         if(f.Amount!=null && bucket.Priced!=null) bucket.Priced.Compact++;
-        Run("UPDATE buckets SET data=$7"+where,[..args,Pack(bucket)]);
+        Run("UPDATE buckets SET data=$7"+BucketMatch,[..args,Pack(bucket)]);
         // A late compact flag can change the analysis without adding a new request.
         charts.Remove(f.Source);
         var source=Get(f.Source);

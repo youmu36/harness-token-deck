@@ -87,9 +87,8 @@ public sealed partial class RemoteClient
         Require(profile.AccountId==grant.User,"登录与个人资料的账户身份不一致，未保存授权");
     }
 
-    async Task<string> Access(Binding account,string file,CancellationToken cancel)
+    async Task<string> Access(Binding account,string file,string raw,CancellationToken cancel)
     {
-        var raw=credential(file);
         if(account.Kind!="sub2api 账户" || !raw.StartsWith(Envelope,StringComparison.Ordinal))return raw.Trim();
         await renewal.WaitAsync(cancel);
         try

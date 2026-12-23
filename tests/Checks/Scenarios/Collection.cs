@@ -1,0 +1,95 @@
+using Deck;
+using Deck.Sources;
+using Microsoft.Data.Sqlite;
+using System.Text.Json;
+using ZstdSharp;
+using static System.IO.Path;
+
+sealed partial class CheckSuite
+{
+    void Collection()
+    {
+        var root = Make("ledger"); var codex = Make("codex"); var dsh = Make("dsh"); var claude = Make("claude"); var work = Make("work"); var z = Make("zcode");
+        time.Set("2026-08-01T00:00:00Z");
+        using (var db = new Ledger(root, time))
+        {
+            var sqliteVersion = (string)db.One("SELECT sqlite_version()")!;
+            Console.WriteLine($"SQLite {sqliteVersion}");
+            if (legacySQLite && Version.Parse(sqliteVersion) >= new Version(3,35))
+                throw new Exception("Legacy SQLite was not loaded");
+            Reject(() => new Ledger(root), "single writer");
+            foreach (var file in Directory.GetFiles(Fixture("codex"))) File.Copy(file, Combine(codex, GetFileName(file)));
+            var content = File.ReadAllBytes(Fixture("dsh/session.jsonl"));
+            using (var codec = new Compressor()) File.WriteAllBytes(Combine(dsh,"session.jsonl.zstd"), codec.Wrap(content).ToArray());
+            File.WriteAllText(Combine(claude,"x.jsonl"), """
+                {"type":"assistant","timestamp":"2026-09-01T00:00:20Z","sessionId":"s","message":{"id":"m","model":"claude-4","usage":{"input_tokens":10,"cache_read_input_tokens":80,"cache_creation_input_tokens":10,"output_tokens":20}}}
+                """ + "\n");
+            File.Copy(Combine(claude,"x.jsonl"), Combine(claude,"copy.jsonl"));
+            File.WriteAllText(Combine(work,"x.jsonl"), """
+                bad json
+                {"sessionId":"s","id":"w","requestModelId":"model","timestamp":1788220801000,"providerData":{"rawUsage":{"prompt_tokens":25,"completion_tokens":10}}}
+                """);
+            using var zdb = new SqliteConnection($"Data Source={Combine(z,"db.sqlite")};Pooling=False"); zdb.Open();
+            using var cmd = zdb.CreateCommand(); cmd.CommandText = File.ReadAllText(Fixture("zcode/schema-native.sql")); cmd.ExecuteNonQuery();
+            foreach (var j in JsonSerializer.Deserialize<JsonElement[]>(File.ReadAllText(Fixture("zcode/terminal-cases.json")))!)
+            {
+                var fields = j.EnumerateObject().Where(x => x.Name != "expected").ToList();
+                cmd.CommandText = $"INSERT INTO model_usage({string.Join(',',fields.Select(x=>x.Name))}) VALUES({string.Join(',',fields.Select(x=>"$"+x.Name))})";
+                cmd.Parameters.Clear(); foreach (var f in fields) cmd.Parameters.AddWithValue("$"+f.Name, f.Value.ValueKind == JsonValueKind.Null ? DBNull.Value : f.Value.ToString()); cmd.ExecuteNonQuery();
+            }
+            cmd.CommandText = "INSERT INTO model_usage(id,session_id,logical_request_id,model_id,status) VALUES('late','s','late','claude-test','running')"; cmd.ExecuteNonQuery();
+            foreach (var (s,path) in Rules.Sources.Zip(new[]{claude,codex,work,dsh,z})) db.Configure(s,path,s != "Codex",false,true);
+            time.Set("2026-09-01T00:02:00Z"); Console.WriteLine(db.Scan());
+            foreach (var s in db.All) Console.WriteLine(s.Name + " " + s.Status);
+            Assert(db.Usage("Codex",false,null,false).Total.Count == 5, "Codex native, replay, child and duplicate snapshots");
+            Assert(db.Usage("Claude Code",false,null,false).Total.Input == 100, "Claude cache and duplicate copies");
+            Assert(db.Usage("WorkBuddy",false,null,false).Total.Count == 0, "partial line");
+            var dshResult = db.PublishedStats(new(Source:"DeepSeek Harness",Mode:"month",Month:"2026-08",Hours:true,DetailDay:"2026-08-13")); Assert(dshResult.Total.Count == 2 && dshResult.Total.Total == 23312 && dshResult.Hours.Count == 1 && (long)db.One("SELECT count(*) FROM seen WHERE source='DeepSeek Harness'")! == 2, "compressed DSH");
+            Assert(db.Usage("Zcode",false,null,false).Total.Count == 3, "Zcode attempts");
+            cmd.CommandText = "UPDATE model_usage SET completed_at=1788220801000,raw_usage_json='{\"inputTokens\":20,\"cacheReadTokens\":80}',status='completed' WHERE id='late'"; cmd.ExecuteNonQuery();
+            File.AppendAllText(Combine(work,"x.jsonl"), "\n"); db.Configure("WorkBuddy",work,true,true); db.Scan();
+            Assert(db.Usage("WorkBuddy",false,null,false).Total.Count == 0 && db.Usage("Zcode",false,null,false).Models["claude-test"].Input == 100, "pause and pending to terminal");
+            db.Configure("WorkBuddy",work,true,false);
+            cmd.CommandText = """
+                UPDATE model_usage SET status='completed',raw_usage_json='{"inputTokens":100,"cacheReadTokens":40,"totalTokens":100}' WHERE id='unknown-terminal';
+                INSERT INTO model_usage(id,session_id,logical_request_id,model_id,status,completed_at,raw_usage_json) VALUES
+                ('msg','s','msg','m','completed',1788220802000,'{"format":"messages","inputTokens":20,"cacheReadTokens":80,"cacheWriteTokens":10}'),
+                ('all','s','all','grok','completed',1788220802000,'{"inputTokens":100,"cacheReadTokens":80,"totalTokens":100}');
+                """;
+            cmd.ExecuteNonQuery(); time.Step(60); db.Scan();
+            var zusage=db.Usage("Zcode",false,null,false);
+            Assert(zusage.Total.Count==7 && zusage.Models["grok"].Input==100 && zusage.Models["m"].Input==110,"Zcode quarantine recovery, Messages vs included cache");
+        }
+        using (var db = new Ledger(root, time))
+        {
+            db.Scan(); var w = db.Usage("WorkBuddy",false,null,false).Total;
+            Assert(w.Count == 1 && w.Rate == null && db.Usage("Codex",false,null,false).Total.Count == 5, "restart, missing cache, no replays");
+            db.Create(new("a","A","USD"),100); db.Create(new("a","A","USD"),100); db.Create(new("b","B","USD"),20);
+            db.Model("gpt-t", "待分组", q); var a = db.Publish("a","main",1,["gpt-t"]); var b = db.Publish("b","main",2,["gpt-t"]);
+            db.Switch("Codex",a.Id);
+            void Add(string id,string raw="test") => db.Commit(db.Get("Codex"),"test",new(new(),[new(id,raw,"gpt-t",db.Now,new(1000000,0,0,0))],false,0),false,null);
+            Add("1"); time.Step(479); Add("2"); time.Step(480); Add("3"); time.Step(3599); Add("4"); time.Step(3600); Add("5");
+            var branches = db.Branches("Codex").Where(x=>x.Model=="gpt-t").ToArray();
+            Assert(branches.Length == 4 && branches[0].Number == 1 && branches[1].Number == 3 && branches[3].Number == 1, "8/60 minute boundaries");
+            var preview = db.Preview(new("Codex",b.Id,[branches[0].Id])); time.Step(1); Add("6");
+            db.Run("CREATE TEMP TRIGGER abort_test BEFORE INSERT ON changes BEGIN SELECT RAISE(ABORT,'test'); END");
+            Reject(()=>db.Confirm(preview.Id),"injected rollback");
+            Assert(db.WalletOf("a").Balance == 88 && db.WalletOf("b").Balance == 20,"money rolled back");
+            db.Run("DROP TRIGGER abort_test"); db.Confirm(preview.Id); db.Confirm(preview.Id);
+            Assert(db.WalletOf("a").Balance == 90 && db.WalletOf("b").Balance == 16 && db.Get("Codex").Version == a.Id, "locked members, idempotent confirmation");
+            Assert(db.PublishedStats(new(Analysis:true,IncludeToday:true)).Total.Cost["USD"] == 14, "updated aggregate");
+            db.Fund("fund","a",100,0,68,"CNY"); db.Fund("fund","a",100,0,60,"CNY");
+            Assert(db.WalletOf("a").Balance == 190 && db.Movements("a").Single().Paid == 60, "payment edit");
+            time.Step(480); db.Scan(); db.Scan(); Assert(db.Movements("a").Length == 5 && db.WalletOf("a").Balance==190, "settlement does not double charge");
+            var planRoot = Make("past"); File.Copy(Combine(claude,"x.jsonl"), Combine(planRoot,"past.jsonl"));
+            db.Configure("Claude Code",planRoot,true,false,true);
+            var file = Combine(planRoot,"past.jsonl"); var line = File.ReadAllText(file).Replace("\"m\"","\"backfill\""); File.WriteAllText(file,line);
+            var plan = db.Plan("Claude Code"); File.AppendAllText(file,line.Replace("backfill","tail"));
+            Assert(db.Import(plan.Id,a.Id) == 1 && (long)db.One("SELECT count(*) FROM facts WHERE branch IS NULL")! == 1, "fixed backfill boundary");
+            var backup = Combine(dir,"copy.deck"); db.Backup(backup); var restore = Combine(dir,"restore"); Ledger.Restore(backup,restore);
+            using var copy = new Ledger(restore,time); Assert(copy.All.All(s=>s.Paused && !s.Reviewed) && copy.WalletOf("a").Balance == 190,"independent restore");
+            Reject(()=>copy.Configure("Codex",codex,true,false),"cannot bypass review");
+            Reject(()=>Ledger.Restore(Combine(z,"db.sqlite"),Combine(dir,"wrong")),"reject foreign database");
+        }
+    }
+}

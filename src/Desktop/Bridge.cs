@@ -228,9 +228,9 @@ internal partial class Shell
                 case "groupKey":
                     await Task.Yield();
                     answer=Connect(a.GetProperty("provider").GetString()!,"","",null,a.GetProperty("group").GetString());break;
-                case "subLogin" or "webLogin":
+                case "subLogin" or "webLogin" or "newApiLogin":
                     answer=await StartLogin(a.GetProperty("provider").GetString()!,a.GetProperty("host").GetString()!,
-                        method=="webLogin",a.GetProperty("request").GetInt32());break;
+                        method=="webLogin",a.GetProperty("request").GetInt32(),method=="newApiLogin");break;
                 case "cancelEmailLogin":
                     if(emailRequestId==a.GetProperty("request").GetInt32())emailRequest?.Cancel();
                     answer=true;break;

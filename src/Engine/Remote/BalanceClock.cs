@@ -154,7 +154,7 @@ public sealed class BalanceClock(Ledger ledger,TimeProvider time,Func<Binding,Ca
                 bool transient=ex is OperationCanceledException or TimeoutException ||
                     ex is HttpRequestException h && (h.StatusCode==null || (int)h.StatusCode>=500 || (int)h.StatusCode is 408 or 429);
                 retry=transient && interval>=3 && s.Attempts<3;
-                ledger.RemoteState(b,retry?"15 秒后重试":transient?"同步失败":"请检查绑定或站点格式",!retry);
+                ledger.RemoteState(b,retry?"15 秒后重试":transient?"同步失败":ex.Message==RemoteClient.NewLoginRequired?RemoteClient.NewLoginRequired:"请检查绑定或站点格式",!retry);
             }
             catch(OperationCanceledException){ }
             finally

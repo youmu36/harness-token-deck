@@ -33,13 +33,23 @@ internal partial class CredentialWindow : Window
             Note.Text="仅向上方站点提交一次。密码不保存。使用 Windows 当前用户保护返回的账户令牌，按需续期，用于读取余额、密钥列表、报价及分组倍率。"+(replacing?"更换后重新建立余额基线。":"");
             Submit.Content="登录并绑定";
         }
+        if(kind=="New API 登录")
+        {
+            Title="登录 New API 账户";
+            LoginFields.Visibility=Remember.Visibility=Visibility.Visible;
+            AccountLabel.Text="用户名或邮箱";
+            System.Windows.Automation.AutomationProperties.SetName(Email,AccountLabel.Text);
+            Label.Text="登录密码";
+            Note.Text="向上方站点登录并核对用户 ID。登录授权和勾选记住的密码由当前 Windows 用户保护。更换绑定后重新建立余额基线。";
+            Submit.Content="登录并绑定";
+        }
         if(kind=="动态码")
         {
             Title="双重验证";Label.Text="六位验证码";Submit.Content="验证";
             Note.Text="仅用于本次登录，不保留验证码。";
             Secret.MaxLength=6;
         }
-        Loaded+=(_,_)=>{if(kind=="登录")Email.Focus();else Secret.Focus();};
+        Loaded+=(_,_)=>{if(kind is "登录" or "New API 登录")Email.Focus();else Secret.Focus();};
     }
     void MoveDialog(object sender,MouseButtonEventArgs e){ if(e.LeftButton==MouseButtonState.Pressed)DragMove(); }
     void Changed(object sender,RoutedEventArgs e)
@@ -47,6 +57,7 @@ internal partial class CredentialWindow : Window
         using var secure=Secret.SecurePassword;
         Submit.IsEnabled=mode switch {
             "登录"=>secure.Length>0 && RemoteClient.ValidEmail(Email.Text.Trim()),
+            "New API 登录"=>secure.Length>0 && RemoteClient.ValidUsername(Email.Text.Trim()),
             "动态码"=>secure.Length==6 && Secret.Password.All(char.IsAsciiDigit),
             _=>secure.Length>0
         };

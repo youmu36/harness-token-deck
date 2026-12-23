@@ -14,11 +14,31 @@ public sealed partial class RemoteClient(HttpClient http,Func<string,string> cre
         if(authenticate)
         {
             var file=resolveFile!=null?resolveFile(account):account.KeyGroup==null?account.Id:throw new InvalidDataException("未确认分组授权");
-            var token=await Access(account,file,cancel);
+            var raw=credential(file);
+            if(raw.StartsWith(NewEnvelope,StringComparison.Ordinal))
+            {
+                try
+                {
+                    var grant=await CurrentNewGrant(account,file,raw,cancel);
+                    AuthorizeNew(request,grant);
+                    return await SendJson(request,cancel,limit);
+                }
+                catch(HttpRequestException ex) when(Unauthorized(ex))
+                {
+                    // Keep the binding available for an explicit, same-origin re-login.
+                    throw new InvalidDataException(NewLoginRequired);
+                }
+            }
+            var token=await Access(account,file,raw,cancel);
             if(token.StartsWith("Bearer ",StringComparison.OrdinalIgnoreCase)) token=token[7..].Trim();
             request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",token);
             if(account.Kind=="New API" && account.User!=null) request.Headers.Add("New-Api-User",account.User);
         }
+        return await SendJson(request,cancel,limit);
+    }
+
+    async Task<JsonElement> SendJson(HttpRequestMessage request,CancellationToken cancel,int limit)
+    {
         using var response=await http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,cancel);
         response.EnsureSuccessStatusCode();
         await response.Content.LoadIntoBufferAsync(limit,cancel);

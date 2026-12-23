@@ -70,7 +70,7 @@ public sealed partial class Ledger
         {
             var current=Remote(binding.Provider);
             Require(current!=null && current.Id==binding.Id && current.Kind==binding.Kind && current.Address==binding.Address &&
-                current.KeyGroup==binding.KeyGroup,"此远程授权已失效");
+                current.KeyGroup==binding.KeyGroup && current.User==binding.User,"此远程授权已失效");
             if(binding.KeyGroup==null)return binding.Id;
             Require(binding.Kind is "DeepSeek" or "sub2api");
             var p=ActiveProvider(binding.Provider);

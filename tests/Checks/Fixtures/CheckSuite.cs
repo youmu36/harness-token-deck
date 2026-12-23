@@ -1,14 +1,11 @@
 using Deck;
-using Deck.Sources;
 using Microsoft.Data.Sqlite;
-using System.Text.Json;
-using ZstdSharp;
 using static System.IO.Path;
 
 sealed partial class CheckSuite(bool legacySQLite)
 {
     readonly string dir = Combine(GetFullPath(".verify"), "case-" + Guid.NewGuid().ToString("N"));
-    string Make(string name) => Directory.CreateDirectory(Combine(dir, name)).FullName;
+    string Make(string name) => Scenario.Folder(dir,name);
     static string Fixture(string name) => Combine(AppContext.BaseDirectory, "fixtures", name);
     int checks;
     void Assert(bool result, string title)
@@ -21,28 +18,28 @@ sealed partial class CheckSuite(bool legacySQLite)
         try { action(); } catch (Exception e) when (e is InvalidDataException or IOException or SqliteException) { Assert(true, title); return; }
         throw new Exception("Not rejected: " + title);
     }
-    readonly ManualClock time = new ManualClock();
-    readonly Quote q = new Quote("USD", 1000000, new(2, .2m, 1, 10));
+    readonly ManualClock time = new();
+    readonly Quote q = Scenario.Standard;
 
     public async Task Run()
     {
-        Directory.CreateDirectory(dir);
         CostAndMetrics();
         await Scheduling();
         Collection();
         Retention();
         TimeBoundaries();
         ParserReplay();
+        ReadBoundaries();
         ImportRecovery();
         await RemoteBalances();
         await RemoteFactors();
         Upgrade();
         Continuity.Run(dir,time,q,Assert,Reject);
         await PricingChecks.Run(dir,time,q,Assert,Reject);
-        FieldChecks.Run(dir,time,Assert,Reject);
+        new FieldChecks(dir,time,Assert,Reject).Run();
         await ModelImportChecks.Run(dir,time,Assert,Reject);
-        RevisionChecks.Run(dir,time,Assert,Reject);
-        FeedbackChecks.Run(dir,time,Assert,Reject);
+        new RevisionChecks(dir,time,Assert,Reject).Run();
+        new FeedbackChecks(dir,time,Assert,Reject).Run();
         CodexTimingChecks.Run(dir,Assert);
         FirstConversationChecks.Run(dir,Assert,Reject);
         StatisticsChecks.Run(dir,Assert);
@@ -50,7 +47,7 @@ sealed partial class CheckSuite(bool legacySQLite)
         TrayChecks.Run(dir,time,Assert);
         await OptimizationChecks.Run(dir,time,Assert,Reject);
         new ReleaseChecks(dir,time,Assert,Reject).Run();
-        Ledger108Checks.Run(dir,time,Assert,Reject);
+        new Ledger108Checks(dir,time,Assert,Reject).Run();
         await Ledger109Checks.Run(dir,Assert,Reject);
         WebFactorChecks.Run(Make("web-factors"),Assert,Reject);
         await ReportChecks.Run(Make("reports"),time,Assert,Reject);

@@ -1,17 +1,32 @@
 using Deck;
 using static System.IO.Path;
 
-static class RevisionChecks
+sealed class RevisionChecks(string root,ManualClock time,Action<bool,string> check,Action<Action,string> reject)
 {
-    public static void Run(string root,ManualClock time,Action<bool,string> check,Action<Action,string> reject)
+    string Lab(string name)=>Scenario.Folder(root,name);
+
+    public void Run()
     {
-        string Lab(string name)=>Scenario.Folder(root,name);
+        MinuteWeights();
+        Upgrade104();
+        var path=Lab("minute");
+        var serial=TimingAndCalibration(path);
+        RestartAndRelocate(path,serial);
+    }
+
+    void MinuteWeights()
+    {
         var accumulated=new Speed();
         var completedHour=new Speed();
         completedHour.Add(600,null,null,60000);
         accumulated.Merge(completedHour);
         accumulated.Add(600,null,null,3660000);
         check(accumulated.Value==10 && accumulated.Count==2,"current minute preserves previous hours in speed denominator");
+    }
+
+    void Upgrade104()
+    {
+        time.Set("2026-12-01T09:00:00+08:00");
         var prior=Lab("version-104");
         using(var db=new Ledger(prior,time))
         {
@@ -32,7 +47,10 @@ static class RevisionChecks
         }
         using(var db=new Ledger(prior,time))
             check(db.WalletOf("p") is {Balance:25,Credit:8,Gift:2},"104 upgrade is idempotent");
-        var path=Lab("minute");
+    }
+
+    long TimingAndCalibration(string path)
+    {
         var logs=Lab("minute-source");
         time.Set("2026-12-01T23:57:00+08:00");
         long serial;
@@ -41,7 +59,7 @@ static class RevisionChecks
             db.Configure("Codex",logs,true,false,true);
             db.Create(new("p","test","USD"),50);
             db.Create(new("other","other","USD"));
-            db.Model("m","待分组",new("USD",1000000,new(2,.2m,1,10)));
+            db.Model("m","待分组",Scenario.Standard);
             var v=db.Publish("p","standard",1,["m"]);
             var load=new Tokens(900000,800000,0,100000);
             check(db.ModelsReport(new(Model:"m"),false,load).Rows.Single().Cost?.TokensPerUnit==1000000m/1.36m,"standard tokens per unit without TPS");
@@ -58,9 +76,7 @@ static class RevisionChecks
             time.Step(20);
             void Add(string id,long at,long output,long? duration=null,long? start=null)
             {
-                var source=db.Get("Codex");
-                db.Commit(source,"minute",new(new(),
-                    [new(id,"session","m",at,new(100,80,0,output),duration,Started:start)],false,0),false,null);
+                db.Live("Codex",new(id,"session","m",at,new(100,80,0,output),duration,Started:start),"minute");
                 db.Scan();
             }
             Add("r1",db.Now-1,600);Add("r2",db.Now,600);
@@ -103,6 +119,11 @@ static class RevisionChecks
             for(int i=0;i<20;i++){time.Step(1);db.Observe(b,new(db.Now,49,1));}
             check((long)db.One("SELECT count(*) FROM evidence")!<=2 && db.Observations("p").Length==2,"flat polling does not accumulate noise");
         }
+        return serial;
+    }
+
+    void RestartAndRelocate(string path,long serial)
+    {
         using(var db=new Ledger(path,time))
         {
             var report=db.ReadMonitor("Codex",null);

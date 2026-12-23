@@ -9,7 +9,7 @@ static class CodexTimingChecks
     {
         var time=new ManualClock();
         time.Set("2026-12-15T13:00:00+08:00");
-        var input=Directory.CreateDirectory(Combine(root,"timing-input")).FullName;
+        var input=Scenario.Folder(root,"timing-input");
         var path=Combine(input,"session.jsonl");
         var home=Combine(root,"timing-book");
         const string source="Codex";

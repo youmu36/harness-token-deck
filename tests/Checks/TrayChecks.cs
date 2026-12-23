@@ -12,7 +12,7 @@ static class TrayChecks
         using(var db=new Ledger(path,time))
         {
             const string source="Claude Code";
-            db.Configure(source,Directory.CreateDirectory(Combine(root,"tray-input")).FullName,true,false,true);
+            db.Configure(source,Scenario.Folder(root,"tray-input"),true,false,true);
             db.Model("m","待分组",new("USD",1000,new(1,0,0,1)));
             var versions=new Dictionary<string,string>();
             foreach(string id in new[]{"A","B","C","D","local"})

@@ -8,7 +8,7 @@ static class StatisticsChecks
         time.Set("2026-12-23T01:00:00Z");
         var date=new DateOnly(2026,12,23);
         using var db=new Ledger(Path.Combine(root,"stats-book"),time);
-        db.Configure("Codex",Directory.CreateDirectory(Path.Combine(root,"stats-log")).FullName,true,false,true);
+        db.Configure("Codex",Scenario.Folder(root,"stats-log"),true,false,true);
         db.Create(new("private-provider","Private","USD"),10);
         db.Model("m","待分组",new("USD",1,new(.1m,.02m,0,.3m)));
         var version=db.Publish("private-provider","private-group",1,["m"]);

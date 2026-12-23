@@ -23,19 +23,24 @@ static class OptimizationChecks
         string Line(int n,long at,string tag="edge")=>JsonSerializer.Serialize(new {id=n.ToString("D5"),sessionId="s"+n,timestamp=at,
             requestModelId="m",provider_id=tag,providerData=new {rawUsage=new {prompt_tokens=10,completion_tokens=5}}})+"\n";
         string file=Combine(input,"0.jsonl");
+        const int records=256;
         using(var db=new Ledger(dbPath,time))
         {
             db.Configure(source,input,true,false,true);
-            for(int i=0;i<1000;i++)File.WriteAllText(Combine(input,i+".jsonl"),"");
+            // Mix populated and empty files. Draining the stamp queue alone cannot prove ingestion.
+            long Recorded()=>db.Usage(source,false,null,false).Total.Count;
+            for(int i=0;i<1000;i++)
+                File.WriteAllText(Combine(input,i+".jsonl"),i is >=1 and <=records ? Line(1000+i,db.Now) : "");
             db.Scan();
             check(db.LastScan(source) is {Full:true,Files:1000,Parsed:32,Behind:true},"bounded first directory scan");
             for(int i=0;i<31;i++)db.Scan();
-            check(!db.Get(source).Behind && (long)db.One("SELECT count(*) FROM file_stamps")! ==1000,"unchanged backlog retained until all 1000 stamps committed");
+            check(!db.Get(source).Behind && Recorded()==records && (long)db.One("SELECT count(*) FROM file_stamps")! ==1000,
+                "drain all 1000 stamps and ingest all 256 populated files exactly once");
             db.Scan();
             check(db.LastScan(source) is {Full:false,Files:0,Parsed:0,Bytes:0,Behind:false},"no candidate opened on quiet scan");
             File.WriteAllText(file,Line(1,db.Now));
             await Task.Delay(120);
-            check(db.Usage(source,false,null,false).Total.Count==0,"watcher cannot ingest before deadline");
+            check(Recorded()==records,"watcher cannot ingest before deadline");
             db.Scan();
             check(db.LastScan(source) is {Full:false,Files:1,Parsed:1,Bytes:>0},"one changed path in a 1000 file tree");
             var before=File.GetLastWriteTimeUtc(file);
@@ -45,24 +50,24 @@ static class OptimizationChecks
             File.Move(swap,file,true);
             await Task.Delay(100);
             db.Scan();
-            check(db.Usage(source,false,null,false).Total.Count==2,"same stamp and name replacement uses physical identity");
+            check(Recorded()==records+2,"same stamp and name replacement uses physical identity");
             File.AppendAllText(file,Line(3,db.Now));
             db.Scan(true);
-            check(db.LastScan(source) is {Full:true,Files:1000,Parsed:1} && db.Usage(source,false,null,false).Total.Count==3,
+            check(db.LastScan(source) is {Full:true,Files:1000,Parsed:1} && Recorded()==records+3,
                 "manual discovery verifies all identities without replay");
             time.Step(600);db.Scan();
             check(db.LastScan(source) is {Full:true,Files:1000,Parsed:0},"scheduled complete verification");
             db.Configure(source,input,true,true);
             File.AppendAllText(file,Line(4,db.Now));
             db.Scan();
-            check(db.Usage(source,false,null,false).Total.Count==3,"paused watchers do not consume logs");
+            check(Recorded()==records+3,"paused watchers do not consume logs");
             db.Configure(source,input,true,false);db.Scan();
             check(db.LastScan(source) is {Full:true,Parsed:1},"resume reconciles changes while paused");
             // Reuse this tree for both an in-place rewrite and a truncation after the backlog drained.
             File.WriteAllText(file,Line(5,db.Now)+Line(6,db.Now)+Line(7,db.Now));
             File.SetLastWriteTimeUtc(file,DateTime.UtcNow.AddSeconds(1));db.Scan(true);
             File.WriteAllText(file,"");db.Scan(true);File.WriteAllText(file,Line(8,db.Now));db.Scan(true);
-            check(db.Usage(source,false,null,false).Total.Count==8,"same-size rewrite and truncate resume");
+            check(Recorded()==records+8,"same-size rewrite and truncate resume");
             var draft=db.Plan(source);
             check((long)db.One("SELECT count(*) FROM import_files")! ==1000,"import freezes paths separately from progress");
             db.DiscardImport(draft.Id);
@@ -72,7 +77,7 @@ static class OptimizationChecks
         using(var db=new Ledger(dbPath,time))
         {
             db.Scan();
-            check(db.LastScan(source) is {Full:true,Parsed:0} && db.Usage(source,false,null,false).Total.Count==8,
+            check(db.LastScan(source) is {Full:true,Parsed:0} && db.Usage(source,false,null,false).Total.Count==records+8,
                 "105 upgrade rebuilds disk stamp index without replay");
             var sessions=Scenario.Folder(root,"watch-codex/sessions");
             db.Configure("Codex",sessions,true,false,true);db.Scan();
@@ -233,48 +238,10 @@ static class OptimizationChecks
         check(balances==1 && factors==2,"empty manual scan cannot repeat network queries");
     }
 
-    sealed class ScheduleTime:TimeProvider
-    {
-        DateTimeOffset current=DateTimeOffset.Parse("2026-12-17T12:00:20Z");
-        public override DateTimeOffset GetUtcNow()=>current;
-        public override long TimestampFrequency=>TimeSpan.TicksPerSecond;
-        public override long GetTimestamp()=>current.UtcTicks;
-        internal readonly List<Alarm> Timers=[];
-        public override ITimer CreateTimer(TimerCallback callback,object? state,TimeSpan dueTime,TimeSpan period)
-        {
-            var timer=new Alarm(this,callback,state);
-            Timers.Add(timer);
-            timer.Change(dueTime,period);
-            return timer;
-        }
-        public void Step(int seconds)
-        {
-            current=current.AddSeconds(seconds);
-            foreach(var timer in Timers)timer.Fire();
-        }
-        internal sealed class Alarm(ScheduleTime time,TimerCallback callback,object? state):ITimer
-        {
-            public DateTimeOffset? Due;
-            public TimeSpan Period;
-            public int Calls;
-            public bool Change(TimeSpan dueTime,TimeSpan period)
-            {
-                Period=period;
-                Due=dueTime==Timeout.InfiniteTimeSpan?null:time.GetUtcNow()+dueTime;
-                return true;
-            }
-            public void Fire()
-            {
-                if(Due==null || Due>time.GetUtcNow())return;
-                Change(Period,Period);Calls++;callback(state);
-            }
-            public void Dispose()=>Due=null;
-            public ValueTask DisposeAsync(){Dispose();return default;}
-        }
-    }
     static async Task CheckTimers(string root,Action<bool,string> check)
     {
-        var time=new ScheduleTime();
+        var time=new ManualClock();
+        time.Set("2026-12-17T12:00:20Z");
         using var db=new Ledger(Combine(root,"timer-plan"),time);
         int count=0;
         await using var b=new BalanceClock(db,time,(_,_)=>++count==1?Task.FromException<Reading>(new TimeoutException()):Task.FromResult(new Reading(0,10)));

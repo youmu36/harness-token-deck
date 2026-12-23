@@ -25,7 +25,7 @@ static class Ledger109Checks
         long now=time.GetUtcNow().ToUnixTimeMilliseconds();
         string Seed(string path,params object[] lines)
         {
-            var log=Combine(Directory.CreateDirectory(Combine(profile,path)).FullName,"test.jsonl");
+            var log=Combine(Scenario.Folder(profile,path),"test.jsonl");
             File.WriteAllLines(log,lines.Select(line=>JsonSerializer.Serialize(line)));
             File.SetLastWriteTimeUtc(log,time.GetUtcNow().AddMinutes(-1).UtcDateTime);
             return log;
@@ -37,7 +37,7 @@ static class Ledger109Checks
         var claude=Seed(".claude/projects",new{type="assistant",timestamp=now-1000,message=new{model="Claude_Sonnet-4",usage="do not read"}});
         var dsh=Seed(".dsh/sessions",new{type="request/header",time=now-1500,data=new{header=new{config=new{model="DeepSeek_V4"}}}});
         var work=Seed(".workbuddy/projects",new{timestamp=now-1000,requestModelId="Kimi K2"},new{timestamp=now-2000,requestModelId="Odd_Model"});
-        var zpath=Combine(Directory.CreateDirectory(Combine(profile,".zcode/cli/db")).FullName,"db.sqlite");
+        var zpath=Combine(Scenario.Folder(profile,".zcode/cli/db"),"db.sqlite");
         using(var z=new SqliteConnection($"Data Source={zpath};Pooling=false"))
         {
             z.Open();using var cmd=z.CreateCommand();
@@ -207,7 +207,7 @@ static class Ledger109Checks
         {
             time.Step(500);
             var events=Enumerable.Range(500*i,500).Select(k=>new Usage(k.ToString(),"single","Claude_X",at+k*1000,new(900,600,0,100))).ToList();
-            db.Commit(db.Get("Claude Code"),"fixture",new Batch(new(),events,false,0),false,null);
+            db.LiveBatch("Claude Code",events,"fixture");
         }
         time.Step(60);
         var sw=System.Diagnostics.Stopwatch.StartNew();

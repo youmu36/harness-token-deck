@@ -1,26 +1,33 @@
 using Deck;
-using Deck.Sources;
-using static System.IO.Path;
 
-static class Ledger108Checks
+sealed class Ledger108Checks(string root,ManualClock time,Action<bool,string> check,Action<Action,string> reject)
 {
-    public static void Run(string root,ManualClock time,Action<bool,string> check,Action<Action,string> reject)
+    public void Run()
     {
-        const string source="Codex";
-        string Lab(string name)=>Scenario.Folder(root,"108-"+name);
-        (Edition A,Edition B) Setup(Ledger db)
-        {
-            db.Configure(source,Lab("logs"),true,false,true);
-            db.Create(new("a","A","USD"),20);db.Create(new("b","B","USD"),30);
-            db.Model("m","待分组",new("USD",1000,new(1,1,1,1)));
-            var a=db.Publish("a","ordinary",1,["m"]);
-            var b=db.Publish("b","other",2,["m"]);
-            db.ManualGroups(source,[a.GroupId,b.GroupId]);
-            return (a,b);
-        }
-        void Add(Ledger db,string key,string raw,long tokens=1000,long? at=null,long? started=null,string? tag=null)=>
-            db.Live(source,new Usage(key,raw,"m",at??db.Now,new(tokens,0,0,0),Started:started)
-                {ProviderTag=tag},"sample");
+        ManualSessions();
+        Upgrade107();
+        AutomaticSessions();
+        JournalContinuity();
+    }
+
+    const string source="Codex";
+    string Lab(string name)=>Scenario.Folder(root,"108-"+name);
+    (Edition A,Edition B) Setup(Ledger db)
+    {
+        db.Configure(source,Lab("logs"),true,false,true);
+        db.Create(new("a","A","USD"),20);db.Create(new("b","B","USD"),30);
+        db.Model("m","待分组",new("USD",1000,new(1,1,1,1)));
+        var a=db.Publish("a","ordinary",1,["m"]);
+        var b=db.Publish("b","other",2,["m"]);
+        db.ManualGroups(source,[a.GroupId,b.GroupId]);
+        return (a,b);
+    }
+    void Add(Ledger db,string key,string raw,long tokens=1000,long? at=null,long? started=null,string? tag=null)=>
+        db.Live(source,new Usage(key,raw,"m",at??db.Now,new(tokens,0,0,0),Started:started)
+            {ProviderTag=tag},"sample");
+
+    void ManualSessions()
+    {
         time.Set("2026-12-15T23:50:00+08:00");
         var path=Lab("routing");
         string first,second;
@@ -64,6 +71,10 @@ static class Ledger108Checks
             reject(()=>db.AssignSession(source,first,b.GroupId),"cannot assign unchecked group");
             time.Step(3600);reject(()=>db.AssignSession(source,second,a.GroupId),"expired sessions cannot be reassigned");
         }
+    }
+
+    void Upgrade107()
+    {
         time.Set("2026-12-16T23:59:00+08:00");
         var old=Lab("number");
         using(var db=new Ledger(old,time))
@@ -86,10 +97,14 @@ static class Ledger108Checks
                 Directory.GetFiles(old,"before-107-*.sqlite").Length==1 && db.Diary("a",0,default,true).Single().Income==5 &&
                 db.WalletOf("a").Balance==21,"107 migration rebuilds daily numbers and remote day index without recharging");
         }
+    }
+
+    void AutomaticSessions()
+    {
         time.Set("2026-12-16T12:00:00+08:00");
         using(var db=new Ledger(Lab("automatic"),time))
         {
-            (a,b)=Setup(db);
+            var (a,b)=Setup(db);
             db.Link("a",a.Group,"red");db.Link("b",b.Group,"blue");
             db.IdentifyProvider=(_,tag)=>new(tag=="red"?a.GroupId:b.GroupId,0);
             db.Automatic(source,true);
@@ -103,10 +118,15 @@ static class Ledger108Checks
             db.Automatic(source,false);
             check(db.Get(source).Version==a.Id && db.Get(source).ManualGroups!.Length==2,"automatic off restores ordered manual groups");
         }
+    }
+
+    void JournalContinuity()
+    {
+        time.Set("2026-12-16T12:00:00+08:00");
         var wallet=Lab("receipts");
         using(var db=new Ledger(wallet,time))
         {
-            (a,b)=Setup(db);
+            var (_,b)=Setup(db);
             var balance=db.Bind("a","sub2api","https://example.invalid",null);
             db.Observe(balance,new(db.Now,10));
             Add(db,"before","old");

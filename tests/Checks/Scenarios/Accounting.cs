@@ -1,8 +1,5 @@
 using Deck;
-using Deck.Sources;
 using Microsoft.Data.Sqlite;
-using System.Text.Json;
-using ZstdSharp;
 using static System.IO.Path;
 
 sealed partial class CheckSuite
@@ -14,6 +11,8 @@ sealed partial class CheckSuite
         Assert(q.Cost(new(900000,800000,0,100000),1) == 1.36m, "standard workload");
         Assert((q with { Final = true }).Cost(new(1000000,0,300000,0),3) == 1.7m, "cache creation and final price");
         Assert(q.Cost(new(100,null,0,1),1) == null && q.Cost(new(100,0,0,1),0) == 0, "unknown vs free");
+        var tier = q with {Threshold=1000000,Above=new Rates(3,2,1,1),StartMinute=1380,EndMinute=120,Peak=new Rates(5,4,3,2)};
+        Assert(tier.Cost(new(1000000,0,0,0),1,120)==2 && tier.Cost(new(1000001,0,0,0),1,121)==3.000003m && tier.Cost(new(1000000,0,0,0),1,0)==5 && tier.Cost(new(1000000,0,0,0),1)==null,"strict tier and overnight pricing");
     }
 
     void Retention()
@@ -45,20 +44,6 @@ sealed partial class CheckSuite
             time.Step(23*86400); db.Scan(); Insert("a",at);
             var after = db.PublishedStats(f);
             Assert(after.Hours.Count==0 && after.Total.Total == before.Total && after.Total.Cost["USD"]==4.08m && after.Total.Components.Sum()==4.08m && after.Total.Tps==before.Tps && after.Total.Rate==before.Rate, "daily retention, preserved identity and weighted evidence");
-            var line = "{\"sessionId\":\"s\",\"id\":\"k\",\"requestModelId\":\"model\",\"timestamp\":1788220801000,\"providerData\":{\"rawUsage\":{\"prompt_tokens\":25,\"completion_tokens\":10}}}";
-            var path = Combine(live,"batch.jsonl"); File.WriteAllLines(path,Enumerable.Range(0,501).Select(i=>line.Replace("\"k\"",$"\"k{i}\"")));
-            var frozen = Reader.Discover("WorkBuddy",live,default).Single(); File.AppendAllText(path,line+"\n");
-            var batch = Reader.Read("WorkBuddy",frozen,new(),default);
-            var tail = Reader.Read("WorkBuddy",frozen,batch.Cursor,default);
-            Assert(batch.More && batch.Items.Count==500 && tail.Items.Count==1 && !tail.More,"bounded batch and fixed tail");
-            var plan=db.Plan("WorkBuddy");
-            try { db.Import(plan.Id,null,new CancellationToken(true)); throw new Exception("cancellation missing"); }
-            catch(OperationCanceledException){Assert(true,"cancel backfill");}
-            File.AppendAllText(path,"{\"sessionId\":"); var partial=Reader.Discover("WorkBuddy",live,default).Single();
-            var last=Reader.Read("WorkBuddy",partial,tail.Cursor,default);
-            Assert(last.Items.Count==1 && last.Cursor.Unchanged(partial) && last.Cursor.Position<partial.Length,"partial line does not use subsequent round budget");
-            var tier = q with {Threshold=1000000,Above=new Rates(3,2,1,1),StartMinute=1380,EndMinute=120,Peak=new Rates(5,4,3,2)};
-            Assert(tier.Cost(new(1000000,0,0,0),1,120)==2 && tier.Cost(new(1000001,0,0,0),1,121)==3.000003m && tier.Cost(new(1000000,0,0,0),1,0)==5 && tier.Cost(new(1000000,0,0,0),1)==null,"strict tier and overnight pricing");
         }
     }
 

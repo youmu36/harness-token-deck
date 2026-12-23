@@ -183,11 +183,11 @@ static class Continuity
     }
     static void TestLogChanges(string root,ManualClock time,Action<bool,string> check)
     {
-        var folder=Directory.CreateDirectory(Combine(root,"mixed-source")).FullName;
+        var folder=Scenario.Folder(root,"mixed-source");
         var path=Combine(root,"mixed-db");
         var stamp=time.GetUtcNow().ToUnixTimeMilliseconds();
         var native=new Usage("native","session","m",stamp,new(100,0,0,1)){Turn="t",Response="native"};
-        void Add(Ledger store,Usage u)=>store.Commit(store.Get("Codex"),u.Key,new(new(),[u],false,0),false,null);
+        void Add(Ledger store,Usage u)=>store.Live("Codex",u,u.Key);
         using(var db=new Ledger(path,time))
         {
             db.Configure("Codex",folder,true,false,true);

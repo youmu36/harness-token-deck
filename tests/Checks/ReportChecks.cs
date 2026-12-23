@@ -1,6 +1,5 @@
 using Deck;
 using Deck.Sources;
-using System.Text;
 using System.Text.Json;
 using static System.IO.Path;
 
@@ -10,12 +9,12 @@ static class ReportChecks
     {
         using var db=new Ledger(Combine(root,"evidence"),time);
         const string source="WorkBuddy";
-        var input=Directory.CreateDirectory(Combine(root,"evidence-input")).FullName;
+        var input=Scenario.Folder(root,"evidence-input");
         time.Set("2026-12-01T00:00:00+08:00");
         var first=db.Now;
         db.Configure(source,input,true,false,true);
         db.Create(new("p","test","USD"),100);
-        db.Model("m","OpenAI",new("USD",1000000,new(2,.2m,1,10)));
+        db.Model("m","OpenAI",Scenario.Standard);
         var old=db.Publish("p","同名组",1,["m"]);
         db.Switch(source,old.Id);
         Filter f=new(Analysis:true,Topic:"成本",Mode:"month",Overview:true);
@@ -62,10 +61,10 @@ static class ReportChecks
     {
         time.Set("2026-12-08T10:00:00+08:00");
         using var db=new Ledger(Combine(root,"concurrent"),time);
-        var dir=Directory.CreateDirectory(Combine(root,"concurrent-logs")).FullName;
+        var dir=Scenario.Folder(root,"concurrent-logs");
         db.Configure("Claude Code",dir,true,false,true);
         db.Create(new("a","A","USD"),100);
-        db.Model("m","OpenAI",new("USD",1000000,new(2,.2m,1,10)));
+        db.Model("m","OpenAI",Scenario.Standard);
         db.Switch("Claude Code",db.Publish("a","default",1,["m"]).Id);
         void Append(int n)=>File.AppendAllText(Combine(dir,"events.jsonl"),JsonSerializer.Serialize(new{
             type="assistant",sessionId="s",timestamp=time.GetUtcNow().ToString("O"),
@@ -99,20 +98,20 @@ static class ReportChecks
         Evidence(root,time,check);
         await ConcurrentReads(root,time,check);
         time.Set("2026-12-15T12:00:00+08:00");
-        var input=Directory.CreateDirectory(Combine(root,"inputs")).FullName;
+        var input=Scenario.Folder(root,"inputs");
         using var db=new Ledger(Combine(root,"book"),time);
         const string source="WorkBuddy";
         db.Configure(source,input,true,false,true);
         db.Create(new("usd","Local","USD"),1000);
         db.Create(new("cny","Other","CNY"),500);
         var names=Enumerable.Range(0,36).Select(i=>"m-"+i.ToString("00")).ToArray();
-        for(int i=0;i<names.Length;i++)db.Model(names[i],i%2==0?"OpenAI":"Anthropic",new("USD",1000000,new(2,.2m,1,10)));
+        for(int i=0;i<names.Length;i++)db.Model(names[i],i%2==0?"OpenAI":"Anthropic",Scenario.Standard);
         db.Model("missing","待分组",null);
         var a=db.Publish("usd","线路",1,names);
         var b=db.Publish("cny","线路",1,[]);
         db.Switch(source,a.Id);
         var items=names.Select((model,i)=>new Usage("req-"+i,"s"+i,model,db.Now,new(50000+i,0,0,10),1000)).ToList();
-        db.Commit(db.Get(source),"a",new(new(),items,false,0),false,null);
+        db.LiveBatch(source,items,"a");
         time.Step(1);db.Switch(source,b.Id);
         db.Live(source,new("miss","other","missing",db.Now,new(100000,30000,0,15),1000),"b");
         time.Step(86400);db.Summarize();
@@ -183,32 +182,15 @@ static class ReportChecks
             "opened wallet skips month totals and preserves pending amounts");
         db.Publish("usd","线路",2,names);
         reject(()=>db.GroupEditor(a.Id,default),"editor rejects an obsolete edition");
-        ReadBoundaries(input,source,db.Now,check);
         MonitorCapacity(db,source,time,check);
         DirectoryOverflow(db,source,root,check);
         StatementPages(db,check);
     }
 
-    static void ReadBoundaries(string input,string source,long timestamp,Action<bool,string> check)
-    {
-        var path=Combine(input,"large.jsonl");
-        string line=JsonSerializer.Serialize(new{id="sample",sessionId="s",timestamp,requestModelId="m",
-            providerData=new{rawUsage=new{prompt_tokens=10,completion_tokens=5}}});
-        File.WriteAllText(path,"\uFEFF"+line+"\n"+new string('x',8388609)+"\n"+new string(' ',72000)+line);
-        var batch=Reader.Read(source,Reader.Freeze(path),new(),default);
-        check(batch.Items.Count==1 && batch.Invalid==1 && batch.Cursor.Position<new FileInfo(path).Length,
-            "8 MiB limit, BOM and incomplete crossing line retain cursor");
-        File.AppendAllText(path,"\n");
-        var rest=Reader.Read(source,Reader.Freeze(path),batch.Cursor,default);
-        check(rest.Items.Count==1 && rest.Cursor.Position==new FileInfo(path).Length && rest.Bytes<80000,"append resumes at partial line");
-        File.WriteAllText(path,line+"\n");
-        var rewrite=Reader.Read(source,Reader.Freeze(path),rest.Cursor,default);
-        check(rewrite.Items.Count==1&&rewrite.Bytes==new FileInfo(path).Length,"truncation resets byte cursor");
-    }
     static void MonitorCapacity(Ledger db,string source,ManualClock time,Action<bool,string> check)
     {
         var monitor=Enumerable.Range(0,1100).Select(i=>new Usage("extra-"+i,"extra-"+i,"m-00",db.Now,new(100,40,0,10),1000)).ToList();
-        db.Commit(db.Get(source),"load",new(new(),monitor,false,0),false,null);
+        db.LiveBatch(source,monitor,"load");
         var cold=db.ReadMonitor(source,null);var keep=cold.Sessions.Last();
         db.ReadMonitor(source,keep.Session);
         var warm=db.ReadMonitor(source,keep.Session);
@@ -221,7 +203,7 @@ static class ReportChecks
     }
     static void DirectoryOverflow(Ledger db,string source,string root,Action<bool,string> check)
     {
-        var tree=Directory.CreateDirectory(Combine(root,"directory")).FullName;
+        var tree=Scenario.Folder(root,"directory");
         db.Configure("Claude Code",tree,true,false,true);
         for(int i=0;i<4200;i++)File.WriteAllText(Combine(tree,$"{i:0000}.jsonl"),"");
         var watch=System.Diagnostics.Stopwatch.StartNew();

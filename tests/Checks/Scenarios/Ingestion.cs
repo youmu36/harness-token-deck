@@ -119,8 +119,47 @@ sealed partial class CheckSuite
         Assert(mixedBatch.Items.Select(x=>x.Key).Distinct().Count()==1,"Codex legacy followed by native, unrelated turn ignored");
     }
 
+    void LargeLines(string input,string source,long timestamp)
+    {
+        var path=Combine(input,"large.jsonl");
+        string line=JsonSerializer.Serialize(new{id="sample",sessionId="s",timestamp,requestModelId="m",
+            providerData=new{rawUsage=new{prompt_tokens=10,completion_tokens=5}}});
+        File.WriteAllText(path,"\uFEFF"+line+"\n"+new string('x',8388609)+"\n"+new string(' ',72000)+line);
+        var batch=Reader.Read(source,Reader.Freeze(path),new(),default);
+        Assert(batch.Items.Count==1 && batch.Invalid==1 && batch.Cursor.Position<new FileInfo(path).Length,
+            "8 MiB limit, BOM and incomplete crossing line retain cursor");
+        File.AppendAllText(path,"\n");
+        var rest=Reader.Read(source,Reader.Freeze(path),batch.Cursor,default);
+        Assert(rest.Items.Count==1 && rest.Cursor.Position==new FileInfo(path).Length && rest.Bytes<80000,"append resumes at partial line");
+        File.WriteAllText(path,line+"\n");
+        var rewrite=Reader.Read(source,Reader.Freeze(path),rest.Cursor,default);
+        Assert(rewrite.Items.Count==1&&rewrite.Bytes==new FileInfo(path).Length,"truncation resets byte cursor");
+    }
+
+    void ReadBoundaries()
+    {
+        time.Set("2026-12-16T10:00:00+08:00");
+        var live=Make("batch-input");
+        using var db=new Ledger(Make("batch"),time);
+        db.Configure("WorkBuddy",live,true,false,true);
+        var line = "{\"sessionId\":\"s\",\"id\":\"k\",\"requestModelId\":\"model\",\"timestamp\":1788220801000,\"providerData\":{\"rawUsage\":{\"prompt_tokens\":25,\"completion_tokens\":10}}}";
+        var path = Combine(live,"batch.jsonl"); File.WriteAllLines(path,Enumerable.Range(0,501).Select(i=>line.Replace("\"k\"",$"\"k{i}\"")));
+        var frozen = Reader.Discover("WorkBuddy",live,default).Single(); File.AppendAllText(path,line+"\n");
+        var batch = Reader.Read("WorkBuddy",frozen,new(),default);
+        var tail = Reader.Read("WorkBuddy",frozen,batch.Cursor,default);
+        Assert(batch.More && batch.Items.Count==500 && tail.Items.Count==1 && !tail.More,"bounded batch and fixed tail");
+        var plan=db.Plan("WorkBuddy");
+        try { db.Import(plan.Id,null,new CancellationToken(true)); throw new Exception("cancellation missing"); }
+        catch(OperationCanceledException){Assert(true,"cancel backfill");}
+        File.AppendAllText(path,"{\"sessionId\":"); var partial=Reader.Discover("WorkBuddy",live,default).Single();
+        var last=Reader.Read("WorkBuddy",partial,tail.Cursor,default);
+        Assert(last.Items.Count==1 && last.Cursor.Unchanged(partial) && last.Cursor.Position<partial.Length,"partial line does not use subsequent round budget");
+        LargeLines(live,"WorkBuddy",db.Now);
+    }
+
     void ImportRecovery()
     {
+        time.Set("2026-12-16T10:30:00+08:00");
         var resume=Make("resume"); var files=Make("range");
         var rangePath=Combine(files,"r.jsonl");
         string Line(int n,long at)=>JsonSerializer.Serialize(new {sessionId="s",id="w"+n,requestModelId="m",timestamp=at,providerData=new {rawUsage=new {prompt_tokens=30,completion_tokens=20}}});
@@ -147,7 +186,7 @@ sealed partial class CheckSuite
             var at=db.Now;
             time.Step(800);
             foreach(var delta in new[]{800,0,400})
-                db.Commit(db.Get("Codex"),delta.ToString(),new(new(),[new("r"+delta,"s","m",at+delta*1000,new(10,3,0,1))],false,0),false,null);
+                db.Live("Codex",new("r"+delta,"s","m",at+delta*1000,new(10,3,0,1)),delta.ToString());
             Assert(db.ReadMonitor("Codex",null).Sessions.Single().Serial==1 && db.Branches("Codex").Single().Serial==1,"late branch merge preserves session number");
             Assert(db.Branches("Codex").Single().First==at && db.Usage("Codex",false,null,false).Total.Count==3,"out-of-order bridge joins both branches");
         }

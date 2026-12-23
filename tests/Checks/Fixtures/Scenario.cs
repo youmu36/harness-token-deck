@@ -29,8 +29,13 @@ static class Scenario
         db.Run($"PRAGMA user_version={version}");
     }
 
+    public static readonly Quote Standard = new("USD",1_000_000,new(2,.2m,1,10));
+
     public static void Live(this Ledger db,string source,Usage item,string path="fixture") =>
-        db.Commit(db.Get(source),path,new(new(),[item],false,0),false,null);
+        db.LiveBatch(source,[item],path);
+
+    public static void LiveBatch(this Ledger db,string source,List<Usage> items,string path="fixture") =>
+        db.Commit(db.Get(source),path,new(new(),items,false,0),false,null);
 
     public static string Folder(string root,string name)=>Directory.CreateDirectory(Path.Combine(root,name)).FullName;
 

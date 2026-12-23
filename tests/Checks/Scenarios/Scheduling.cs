@@ -1,8 +1,4 @@
 using Deck;
-using Deck.Sources;
-using Microsoft.Data.Sqlite;
-using System.Text.Json;
-using ZstdSharp;
 using static System.IO.Path;
 
 sealed partial class CheckSuite
@@ -18,14 +14,15 @@ sealed partial class CheckSuite
             time.Step(10); var r = clock.Request(); await clock.Completion; time.Step(.4);
             Assert(clock.Request().Deadline == r.Deadline && reads == 2, "manual debounce");
             time.Step(11.6); clock.Request(false); Assert(reads == 2, "cancel old deadline");
-            time.Step(18); signal.Reset(); var due = clock.Request(false); time.Step(2);
+            signal.Reset(); time.Step(18); var due = clock.State; time.Step(2);
             var duplicate = clock.Request(); signal.Set(); await clock.Completion;
-            Assert(reads == 3 && due == duplicate, "single flight");
+            Assert(due.Busy && reads == 3 && due == duplicate, "single flight at automatic deadline");
         }
     }
 
     async Task RemoteBalances()
     {
+        time.Set("2026-12-16T12:00:00+08:00");
         using(var db=new Ledger(Make("remote"),time))
         {
             db.Create(new("p","Provider","USD"),20);
@@ -78,6 +75,7 @@ sealed partial class CheckSuite
 
     async Task RemoteFactors()
     {
+        time.Set("2026-12-16T14:00:00+08:00");
         var files=Make("factor-source");
         using(var db=new Ledger(Make("ratios"),time))
         {

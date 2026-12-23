@@ -69,7 +69,7 @@ static class PricingChecks
         check(db.Version(db.Get("Codex").Version!).Factor==.3m && db.Links().Single().Remote=="custom","sub2api selected key and stale response isolation");
 
         time.Set("2026-12-02T13:01:30+08:00");
-        db.Configure("WorkBuddy",Directory.CreateDirectory(Path.Combine(root,"pricing-source")).FullName,true,false,true);
+        db.Configure("WorkBuddy",Scenario.Folder(root,"pricing-source"),true,false,true);
         void Add(string id,string session,long input,long read,long output)
         {
             db.Live("WorkBuddy",new(id,session,"test",db.Now,new(input,read,0,output),1000),"demo");

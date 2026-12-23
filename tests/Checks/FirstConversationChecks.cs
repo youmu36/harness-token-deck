@@ -22,14 +22,14 @@ static class FirstConversationChecks
                 "manual registration before Codex creates the profile does not write to it");
             pending.Configure(source,Combine(expected,"sessions"),true,true);
         }
-        var home = Directory.CreateDirectory(Combine(profile,".codex")).FullName;
+        var home = Scenario.Folder(profile,".codex");
         var sessions = Combine(home,"sessions");
         var book = Combine(root,"first-book");
         var since = time.GetUtcNow().ToUnixTimeMilliseconds();
         check(Locations.Locate(source,profile,_ => null)==sessions && !Directory.Exists(sessions),
             "empty Codex home is located without creating a directory");
         check(Locations.Locate(source,profile,_ => "relative")==null, "invalid override does not fall back");
-        var alternate = Directory.CreateDirectory(Combine(root,"custom-profile")).FullName;
+        var alternate = Scenario.Folder(root,"custom-profile");
         check(Locations.Locate(source,profile,_=>alternate)==null,"empty unrelated override cannot silently enable collection");
         File.WriteAllText(Combine(alternate,"config.toml"),"");
         check(Locations.Locate(source,profile,_ => alternate)==Combine(alternate,"sessions"),"custom Codex profile before first session");

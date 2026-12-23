@@ -4,11 +4,19 @@ using Microsoft.Data.Sqlite;
 using System.Text.Json;
 using static System.IO.Path;
 
-static class FeedbackChecks
+sealed class FeedbackChecks(string root,ManualClock time,Action<bool,string> check,Action<Action,string> reject)
 {
-    public static void Run(string root,ManualClock time,Action<bool,string> check,Action<Action,string> reject)
+    string Lab(string name)=>Scenario.Folder(root,name);
+    public void Run()
     {
-        string Lab(string name)=>Scenario.Folder(root,name);
+        SessionSpeeds();
+        CodexOutputBoundaries();
+        NamedProviders();
+        ParallelWallets();
+    }
+
+    void SessionSpeeds()
+    {
         time.Set("2026-12-17T10:00:00+08:00");
         var path=Lab("speed-replay");
         using(var db=new Ledger(path,time))
@@ -38,7 +46,10 @@ static class FeedbackChecks
         using(var db=new Ledger(path,time))
             check(db.ReadMonitor("Claude Code",null).Sessions.Single(s=>s.Serial==1) is {Tps:30,AverageTps:47.5m},
                 "cold replay uses original timestamps, preserves both values");
+    }
 
+    void CodexOutputBoundaries()
+    {
         var parser=new Parser();
         Usage? Parse(string type,long stamp,object payload)
         {
@@ -63,7 +74,10 @@ static class FeedbackChecks
         Parse("event_msg",now+271000,new{type="user_message",turn_id="t"});
         check(Parse("token_usage_record",now+272000,new{response_id="third",turn_id="t",usage})?.Duration==0,
             "interrupted timing excluded without losing usage");
+    }
 
+    void NamedProviders()
+    {
         time.Set("2026-12-17T12:00:00+08:00");
         string profile=Lab("profile/sessions");
         File.WriteAllText(Combine(root,"profile","config.toml"),
@@ -73,6 +87,10 @@ static class FeedbackChecks
             (key,address)=>key=="local-test" && address=="https://edge.invalid/v1"?"g":null,tag);
         check(Match("edge").GroupId=="g" && Match("other").GroupId==null && Match("missing").GroupId==null,
             "named Codex profile resolves without borrowing another provider");
+    }
+
+    void ParallelWallets()
+    {
         var book=Lab("parallel-book");
         string log=Combine(Lab("zcode/cli/db"),"db.sqlite");
         void Sql(string sql)

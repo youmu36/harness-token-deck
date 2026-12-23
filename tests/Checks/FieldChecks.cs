@@ -1,12 +1,20 @@
 using Deck;
 using System.Text.Json;
 
-static class FieldChecks
+sealed class FieldChecks(string root,ManualClock time,Action<bool,string> check,Action<Action,string> reject)
 {
-    public static void Run(string root,ManualClock time,Action<bool,string> check,Action<Action,string> reject)
+    string Lab(string name)=>Scenario.Folder(root,name);
+    public void Run()
     {
-        string Lab(string name)=>Scenario.Folder(root,name);
-        time.Set("2026-12-13T23:50:00+08:00");
+        var quote=TimeOfUseQuote();
+        PriceChangesAndRemoteBalances(quote);
+        BalanceOnly();
+        MidnightSettlement();
+        Upgrade103(quote);
+    }
+
+    Quote TimeOfUseQuote()
+    {
         var q=new Quote("USD",1000000,new(2,.2m,0,10),Threshold:272000,Above:new(4,1,0,20),
             Peak:new(1,.1m,0,5),Weekdays:[1,7],Hours:[9,23]);
         q.Validate();
@@ -19,6 +27,12 @@ static class FieldChecks
             q.Cost(new(1000000,0,0,0),1,600,weekday:7)==4 &&
             q.Cost(new(1000000,0,0,0),1,1380,weekday:1)==1 &&
             q.Cost(new(1000000,0,0,0),1,1380)==null,"peak hours non-contiguous, Sunday and Monday");
+        return q;
+    }
+
+    void PriceChangesAndRemoteBalances(Quote q)
+    {
+        time.Set("2026-12-13T23:50:00+08:00");
         var path=Lab("periods-new");
         using(var db=new Ledger(path,time))
         {
@@ -83,6 +97,10 @@ static class FieldChecks
             db.Confirm(plan.Id);
             check(db.Movements("p").Single(m=>m.Kind=="消费调整").Amount==-2.5m,"one repricing difference per branch");
         }
+    }
+
+    void BalanceOnly()
+    {
         using(var db=new Ledger(Lab("balance-only"),time))
         {
             db.Create(new("p","P","CNY"),30);
@@ -94,6 +112,10 @@ static class FieldChecks
             db.Fund("manual","p",.05m,0,null,null);
             check(db.Wallets().Accounts.Single().Credit==1.05m,"CNY automatic floor with manual small payment");
         }
+    }
+
+    void MidnightSettlement()
+    {
         time.Set("2026-12-14T23:59:00+08:00");
         using(var db=new Ledger(Lab("long-branch"),time))
         {
@@ -105,7 +127,7 @@ static class FieldChecks
             var start=db.Now;
             var batch=Enumerable.Range(0,1005).Select(i=>new Usage($"event-{i}","continuous","m",start+i*100,new(1,0,0,0))).ToList();
             time.Step(101);
-            db.Commit(db.Get("Codex"),"fixture",new(new(),batch,false,0),false,null);
+            db.LiveBatch("Codex",batch,"fixture");
             time.Step(480);db.Scan();db.Scan();
             check(db.Movements("p").Single() is {Amount:-1005,Day:"2026-12-15"} &&
                 db.Diary("p",0,default).Select(d=>d.Estimate).SequenceEqual(new decimal?[]{405,600}),
@@ -114,6 +136,10 @@ static class FieldChecks
             db.Scan();
             check(db.Movements("p").Single().Amount==-1006 && db.WalletOf("p").Balance==-1006,"late usage amends the same branch without another debit");
         }
+    }
+
+    void Upgrade103(Quote q)
+    {
         var legacy=Lab("upgrade-103");
         using(var db=new Ledger(legacy,time))
         {

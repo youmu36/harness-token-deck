@@ -23,6 +23,11 @@ sealed class ReleaseChecks(string root,ManualClock time,Action<bool,string> chec
         db.Model("m","待分组",new("USD",1000,new(1,1,1,1)));
         db.Switch(source,db.Publish("p","A",1,["m"]).Id);
     }
+    (Edition A, Edition B) SetupTwoGroups(Ledger db)
+    {
+        Setup(db);
+        return (db.Version(db.Get(source).Version!),db.Publish("p","B",2,["m"]));
+    }
     void Add(Ledger db,string key,string session,long? at=null,long output=100,long ms=1000,string? tag=null)
         =>db.Live(source,new Usage(key,session,"m",at??db.Now,new(1000-output,0,0,output),ms)
             {ProviderTag=tag},"sample");
@@ -65,9 +70,7 @@ sealed class ReleaseChecks(string root,ManualClock time,Action<bool,string> chec
         time.Set("2026-12-15T10:00:00+08:00");
         using(var db=new Ledger(Folder("auto"),time,f=>f=="duplicate"?"a":f))
         {
-            Setup(db);
-            var a=db.Version(db.Get(source).Version!);
-            var b=db.Publish("p","B",2,["m"]);
+            var (a,b)=SetupTwoGroups(db);
             var count=0;var probes=0;var stamp="first";
             db.Identify=_=>{count++;return new(a.GroupId,0);};
             db.IdentifyProvider=(_,_)=>{count++;return new(a.GroupId,0);};
@@ -135,9 +138,7 @@ sealed class ReleaseChecks(string root,ManualClock time,Action<bool,string> chec
     {
         using(var db=new Ledger(Folder("manual-conflict"),time))
         {
-            Setup(db);
-            var a=db.Version(db.Get(source).Version!);
-            var b=db.Publish("p","B",2,["m"]);
+            var (a,b)=SetupTwoGroups(db);
             db.Link("p","A","alpha",true,21);
             db.IdentifyProvider=(_,_)=>new(a.GroupId,0);
             db.Automatic(source,true);

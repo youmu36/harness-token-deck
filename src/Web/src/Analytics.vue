@@ -36,7 +36,7 @@ function exitDrill(){
  returnFocus=null
 }
 const summary=shallowRef<Range>(),comparisonLoading=ref(false),last=shallowRef<Range>()
-const {data:report,read,loading,cancel}=useRead<Report>('stats')
+const {data:report,read,loading,cancel}=useRead<Report>('stats',true)
 const stamped=computed(()=>comparing.value?summary.value:report.value||last.value)
 const evidence=useRead<Pick<Report,'actual'|'adjustments'|'revision'>>('accountEvidence')
 const cache=new Budget<Report>(2),details=new Budget<Detail>(4),version=ref(0)
@@ -51,8 +51,10 @@ function invalidate(){
 }
 function reload(){cancel(false);evidence.cancel();invalidate();request.value++}
 watch(scope,()=>{last.value=undefined;exitDrill()},{flush:'sync'})
-watch(hidden,v=>{if(v)returnFocus=null},{flush:'sync'})
-watch([scope,hidden],()=>{
+watch(hidden,v=>{
+ if(v){returnFocus=null;invalidate();evidence.cancel()}
+},{flush:'sync'})
+watch(scope,()=>{
  invalidate();cancel();evidence.cancel()
 },{flush:'sync'})
 watch([scope,isAnalysis],(_,previous)=>{

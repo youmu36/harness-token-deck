@@ -51,7 +51,7 @@ internal partial class Shell
                     break;
                 case "ratio" or "sitePrices" or "closeSelection" or "link":
                     answer=await FactorCommands(method,a);break;
-                case "groupKey" or "subLogin" or "webLogin" or "newApiLogin" or "cancelEmailLogin" or "webLogout" or "changeState" or "bind":
+                case "groupKey" or "subLogin" or "webLogin" or "newApiLogin" or "newApiWebLogin" or "cancelEmailLogin" or "webLogout" or "changeState" or "bind":
                     answer=await AccountCommands(method,a);break;
                 case "scan": answer = clock.Request(); break;
                 case "cancel": importing?.Cancel(); answer = true; break;

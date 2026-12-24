@@ -14,7 +14,11 @@ public sealed partial class RemoteClient
     const string RefreshPath = "/api/user/auth/refresh";
     internal const string NewLoginRequired = "New API 登录已失效，请重新登录";
     sealed record NewGrant(string Origin,string User,string? Access,string? Session,
-        string? Refresh,long Expires,string? Username,string? Password);
+        string? Refresh,long Expires,string? Username,string? Password,string? SessionId=null);
+    public sealed class NewApiWebLoginRequired : Exception
+    {
+        public NewApiWebLoginRequired() : base("请在站点网页完成登录和验证") { }
+    }
 
     public static bool ValidUsername(string name) => name.Length is >0 and <=320
         && !name.Any(char.IsControl) && !string.IsNullOrWhiteSpace(name);
@@ -39,12 +43,14 @@ public sealed partial class RemoteClient
     }
 
     // Each login uses an isolated cookie jar. Never put credentials on HttpClient.DefaultRequestHeaders.
-    async Task<JsonElement> NewPost(string origin,string path,object body,CookieContainer jar,CancellationToken cancel)
+    async Task<JsonElement> NewPost(string origin,string path,object body,CookieContainer jar,CancellationToken cancel,
+        string? sessionId=null)
     {
         using var timeout=TimeoutFor(cancel);
         var target=new Uri(origin+path);
         using var request=new HttpRequestMessage(HttpMethod.Post,target){Content=JsonContent.Create(body)};
         request.Headers.Add("Origin",origin);
+        if(sessionId!=null)request.Headers.Add("X-Auth-Session",sessionId);
         var cookies=jar.GetCookieHeader(target);
         if(cookies.Length>0)request.Headers.Add("Cookie",cookies);
         using var response=await http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,timeout.Token);
@@ -59,20 +65,29 @@ public sealed partial class RemoteClient
         return result.GetProperty("data").Clone();
     }
 
-    static NewGrant GrantFor(string site,JsonElement data,CookieContainer jar)
+    static NewGrant GrantFor(string site,JsonElement data,CookieContainer jar)=>GrantFor(site,data,
+        jar.GetCookies(new Uri(site+"/api/user/self"))["session"]?.Value,
+        jar.GetCookies(new Uri(site+RefreshPath))["new_api_refresh"]?.Value);
+
+    static NewGrant GrantFor(string site,JsonElement data,string? session,string? refresh)
     {
         var user=data.TryGetProperty("user",out var nested)?nested:data;
         var id=user.GetProperty("id").GetInt64();
         Require(id>0,"站点没有返回用户 ID");
         var access=Text(data,"access_token");
-        var session=jar.GetCookies(new Uri(site+"/api/user/self"))["session"]?.Value;
-        var refresh=jar.GetCookies(new Uri(site+RefreshPath))["new_api_refresh"]?.Value;
+        var sid=data.TryGetProperty("session",out var current) && current.ValueKind==JsonValueKind.Object?Text(current,"sid"):null;
         long expires=data.TryGetProperty("access_expires_at",out var at)?at.GetInt64():0;
         Require(access is {Length:>0 and <=16384} && !access.Any(char.IsWhiteSpace)
-            || access==null && session is {Length:>0},"未取得有效登录授权，请使用访问令牌");
+            || access==null && CookieValue(session),"未取得有效登录授权，请使用访问令牌");
+        Require(refresh==null || CookieValue(refresh),"站点返回的续期授权无效");
+        Require(sid==null || sid is {Length:>0 and <=256} && sid.All(c=>c is >= '!' and <= '~'),
+            "站点返回的会话标识无效");
         return new(site,id.ToString(CultureInfo.InvariantCulture),access,access==null?session:null,
-            access==null?null:refresh,expires,null,null);
+            access==null?null:refresh,expires,null,null,sid);
     }
+
+    static bool CookieValue(string? value)=>value is {Length:>0 and <=4096} &&
+        value.All(c=>c is >= '!' and <= '~' && c is not ('"' or ',' or ';' or '\\'));
 
     static void AuthorizeNew(HttpRequestMessage request,NewGrant grant)
     {
@@ -92,19 +107,39 @@ public sealed partial class RemoteClient
         cancel.ThrowIfCancellationRequested();
     }
 
+    public async Task CheckNewApiPasswordLogin(string address,CancellationToken cancel)
+    {
+        var site=Ledger.Site("New API",address);
+        JsonElement settings;
+        using var timeout=TimeoutFor(cancel);
+        try
+        {
+            settings=Data(await Read(new("","","New API",site,null,"USD"),"/api/status",false,timeout.Token));
+        }
+        catch(Exception ex) when(ex is JsonException ||
+            ex is HttpRequestException {StatusCode:HttpStatusCode.Forbidden or HttpStatusCode.ServiceUnavailable})
+        {throw new NewApiWebLoginRequired();}
+        bool Enabled(string key)=>settings.TryGetProperty(key,out var flag) && flag.ValueKind==JsonValueKind.True;
+        if(Enabled("turnstile_check") || Enabled("turnstile_enabled") || Enabled("password_login_encryption_enabled") ||
+            settings.TryGetProperty("password_login_enabled",out _) && !Enabled("password_login_enabled"))
+            throw new NewApiWebLoginRequired();
+    }
+
+    public async Task<(string User,string Grant)> CompleteNewApiWebLogin(string address,JsonElement data,string? session,
+        string? refresh,CancellationToken cancel)
+    {
+        var grant=GrantFor(Ledger.Site("New API",address),data,session,refresh);
+        await VerifyNewOwner(grant,cancel);
+        return (grant.User,NewEnvelope+Ledger.Pack(grant));
+    }
+
     public async Task<(string User,string Grant)> SignInNewApi(string address,string username,string password,
         bool remember,Func<string?> secondFactor,CancellationToken cancel,Action<string>? progress=null)
     {
         var site=Ledger.Site("New API",address);
         Require(ValidUsername(username) && password.Length is >0 and <=8192,"请填写用户名或邮箱和密码");
         progress?.Invoke("正在读取站点设置…");
-        JsonElement settings;
-        using(var timeout=TimeoutFor(cancel))
-            settings=Data(await Read(new("","","New API",site,null,"USD"),"/api/status",false,timeout.Token));
-        bool Enabled(string key)=>settings.TryGetProperty(key,out var flag) && flag.ValueKind==JsonValueKind.True;
-        Require(!Enabled("turnstile_check") && !Enabled("turnstile_enabled") &&
-            !Enabled("password_login_encryption_enabled") && (!settings.TryGetProperty("password_login_enabled",out _) ||
-            Enabled("password_login_enabled")),"站点要求其他验证或不支持直接登录，未提交密码。请使用访问令牌。");
+        await CheckNewApiPasswordLogin(site,cancel);
         cancel.ThrowIfCancellationRequested();
         var jar=new CookieContainer();
         progress?.Invoke("正在登录账户…");
@@ -113,11 +148,11 @@ public sealed partial class RemoteClient
             data.TryGetProperty("require_verification",out var challenge) && challenge.ValueKind==JsonValueKind.True)
         {
             var flow=Text(data,"flow_token");
-            if(data.TryGetProperty("methods",out var methods) && methods.ValueKind==JsonValueKind.Array)
-                Require(methods.EnumerateArray().Any(x=>x.ValueKind==JsonValueKind.Object &&
+            if(data.TryGetProperty("methods",out var methods) && methods.ValueKind==JsonValueKind.Array &&
+                !methods.EnumerateArray().Any(x=>x.ValueKind==JsonValueKind.Object &&
                     (!x.TryGetProperty("available",out var allowed) || allowed.ValueKind==JsonValueKind.True) &&
-                    (Text(x,"method")??Text(x,"type")) is "2fa" or "totp" or "two_factor"),
-                    "此站点要求其他验证方式，请使用访问令牌");
+                    (Text(x,"method")??Text(x,"type")) is "2fa" or "totp" or "two_factor"))
+                throw new NewApiWebLoginRequired();
             cancel.ThrowIfCancellationRequested();
             progress?.Invoke("正在等待动态码…");
             var code=secondFactor()??throw new LoginCancelled();
@@ -148,10 +183,10 @@ public sealed partial class RemoteClient
             Require(saveGrant!=null && !string.IsNullOrEmpty(grant.Refresh),NewLoginRequired);
             var jar=new CookieContainer();
             jar.Add(new Uri(grant.Origin),new Cookie("new_api_refresh",grant.Refresh,"/api/user/auth"));
-            var data=await NewPost(grant.Origin,RefreshPath,new{},jar,cancel);
+            var data=await NewPost(grant.Origin,RefreshPath,new{},jar,cancel,grant.SessionId);
             var updated=GrantFor(grant.Origin,data,jar);
             Require(updated.User==grant.User && updated.Access!=null && updated.Refresh!=null &&
-                updated.Expires>0 && !Due(updated),NewLoginRequired);
+                (grant.SessionId==null || updated.SessionId==grant.SessionId) && updated.Expires>0 && !Due(updated),NewLoginRequired);
             await VerifyNewOwner(updated,cancel);
             updated=updated with {Username=grant.Username,Password=grant.Password};
             saveGrant!(account,NewEnvelope+Ledger.Pack(updated));

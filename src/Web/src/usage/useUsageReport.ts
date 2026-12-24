@@ -12,27 +12,32 @@ export type UsagePreferences = {
 }
 
 export function useUsageReport(key: string, p: UsagePreferences) {
-  const { data: report, read } = useRead<Report>('usage')
+  const { data: report, read } = useRead<Report>('usage', true)
   function speeds(items: Report['models']) {
     return Object.fromEntries(Object.entries(items).map(([name, { tps, basis }]) => [name, { tps, basis }]))
   }
   const fixed = shallowRef<{ models: ReturnType<typeof speeds>; hours: ReturnType<typeof speeds> }>()
   let fixedKey = ''
+  let loadedRevision: number | undefined
   const minute = computed(() => Math.floor(now.value / 60000))
   watch(
     [() => current.value?.revision, () => state.settings.offset, () => p.rolling, () => p.hours, minute, hidden],
-    () => {
+    ([revision]) => {
       if (hidden.value) {
-        fixed.value = undefined
-        fixedKey = ''
+        if (!report.value) {
+          fixed.value = undefined
+          fixedKey = ''
+        }
         return
       }
       const range = [minute.value, p.rolling, p.hours, state.settings.offset].join('|')
+      if (report.value && range === fixedKey && revision === loadedRevision && !p.rolling) return
       return read({ source: key, rolling: p.rolling, hours: p.hours, withSpeed: range !== fixedKey }, (data) => {
         if (range !== fixedKey) {
           fixed.value = { models: speeds(data.models), hours: speeds(data.hours) }
           fixedKey = range
         }
+        loadedRevision = revision
         return true
       })
     },

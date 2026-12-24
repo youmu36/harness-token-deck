@@ -12,7 +12,8 @@ foreach ($script in 'install.ps1','uninstall.ps1','installer/Files.ps1') {
 }
 $setup=Join-Path $Lab "$Name-Setup.exe"
 $kbytes=[math]::Ceiling((Get-ChildItem -LiteralPath $Payload -Recurse -File | Measure-Object -Property Length -Sum).Sum/1024)
-& $compiler /V2 /INPUTCHARSET UTF8 "/DAPPVERSION=$Version" "/DKBYTES=$kbytes" "/DOUTPUT=$setup" "/DHELPERS=$($helpers.FullName)" "/DPAYLOAD=$Payload" "/DBUILD=$($Name.Substring($Name.Length-15))" (Join-Path $PSScriptRoot 'installer\Setup.nsi')
+$fileVersion=($Version -replace 'pre$')+'.0'
+& $compiler /V2 /INPUTCHARSET UTF8 "/DAPPVERSION=$Version" "/DFILEVERSION=$fileVersion" "/DKBYTES=$kbytes" "/DOUTPUT=$setup" "/DHELPERS=$($helpers.FullName)" "/DPAYLOAD=$Payload" "/DBUILD=$($Name.Substring($Name.Length-15))" (Join-Path $PSScriptRoot 'installer\Setup.nsi')
 if ($LASTEXITCODE -ne 0) { throw '安装向导生成失败' }
 function Invoke-DeckTest([string]$File,[string]$Options,[int]$Expected=0) {
     if ((Split-Path -Leaf $File) -eq 'Uninstall.exe') {

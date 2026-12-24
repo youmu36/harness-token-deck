@@ -5,7 +5,7 @@ import { hidden, current } from '../state'
 import { useRead } from '../useRead'
 
 export function useSessionMonitor(key: string, p: UsagePreferences, minute: Ref<number>) {
-  const { data: monitor, read } = useRead<Monitor>('monitor')
+  const { data: monitor, read } = useRead<Monitor>('monitor', true)
   function readMinute(session?: string) {
     if (hidden.value) return
     return read({ source: key, session }, (data) => {

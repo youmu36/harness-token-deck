@@ -10,7 +10,6 @@ import {
   error,
   tab,
   walletId,
-  hidden,
   state,
   source,
   current,
@@ -147,7 +146,7 @@ function manageGroups() {
           <h2>近期缓存监控</h2>
           <SessionPicker :items="monitor.sessions" :selected="monitor.selected" @select="readMinute" />
         </div>
-        <MinuteBars v-if="!hidden" :items="monitor.minutes" :end="monitor.end" />
+        <MinuteBars :items="monitor.minutes" :end="monitor.end" />
       </section>
       <section v-if="report.total.count" class="panel">
         <h2>模型明细</h2>

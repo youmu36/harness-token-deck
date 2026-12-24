@@ -15,9 +15,9 @@ internal partial class Shell
             case "groupKey":
                 await Task.Yield();
                 answer=Connect(a.GetProperty("provider").GetString()!,"","",null,a.GetProperty("group").GetString());break;
-            case "subLogin" or "webLogin" or "newApiLogin":
+            case "subLogin" or "webLogin" or "newApiLogin" or "newApiWebLogin":
                 answer=await StartLogin(a.GetProperty("provider").GetString()!,a.GetProperty("host").GetString()!,
-                    method=="webLogin",a.GetProperty("request").GetInt32(),method=="newApiLogin");break;
+                    method,a.GetProperty("request").GetInt32());break;
             case "cancelEmailLogin":
                 if(emailRequestId==a.GetProperty("request").GetInt32())emailRequest?.Cancel();
                 answer=true;break;

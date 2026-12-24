@@ -49,6 +49,37 @@ internal partial class Shell
             File.AppendAllText(output,string.Join('\t',phase,(DateTime.Now-start).TotalMilliseconds.ToString("F0"),painted,
                 main.WorkingSet,main.PrivateWorkingSet,main.PrivateBytes,ws,resident,commit,GC.GetTotalMemory(false))+"\n");
         }
+        async Task Restore(string phase)
+        {
+            fullReads=usageReads=monitors=0;
+            web.WebMessageReceived+=CountRequests;
+            try
+            {
+                var elapsed=Stopwatch.StartNew();
+                OpenWindow();
+                var paintedChart=web.ExecuteScriptAsync("""
+                    (()=>{window.deckRestored=false;
+                    const frame=()=>{
+                      if(document.querySelector('.monitor .chart')?.getBoundingClientRect().width>0)
+                        requestAnimationFrame(()=>{window.deckRestored=true});
+                      else requestAnimationFrame(frame);
+                    };
+                    requestAnimationFrame(frame);
+                    })()
+                    """);
+                await paintedChart.WaitAsync(TimeSpan.FromSeconds(5));
+                while(await web.ExecuteScriptAsync("window.deckRestored").WaitAsync(TimeSpan.FromSeconds(5))!="true")
+                {
+                    if(elapsed.ElapsedMilliseconds>=5000)throw new Exception("restored chart did not paint");
+                    await Task.Delay(20);
+                }
+                var firstFrame=elapsed.ElapsedMilliseconds;
+                await Task.Delay(500);
+                File.AppendAllText(Path.Combine(home,"resources.txt"),
+                    $"{phase}: chart painted in {firstFrame} ms, full={fullReads}, usage={usageReads}, monitor={monitors}\n");
+            }
+            finally{web.WebMessageReceived-=CountRequests;}
+        }
         Sample("ready");
         await Task.Delay(1000); Sample("first");
         await Task.Delay(4000); Sample("idle5");
@@ -57,12 +88,14 @@ internal partial class Shell
         Hide();
         await Task.Delay(1500); Sample("hidden");
         await Task.Delay(10500); Sample("tray");
-        OpenWindow();
-        await Task.Delay(1200);
+        await Restore("tray");
         await Check("!!document.querySelector('.monitor') && !document.querySelector('.alert')");
         if(web.BrowserProcessId!=browser || web.IsSuspended)throw new Exception("memory run lost main browser");
         Sample("restore");
         await Task.Delay(4300); Sample("restored");
+        WindowState=WindowState.Minimized;
+        await Task.Delay(600);
+        await Restore("minimized");
     }
 }
 #endif

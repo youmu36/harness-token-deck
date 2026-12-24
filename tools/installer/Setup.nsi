@@ -2,12 +2,12 @@ Unicode True
 RequestExecutionLevel user
 ManifestDPIAware true
 Name "Harness Token Deck ${APPVERSION}"
-VIProductVersion "${APPVERSION}.0"
+VIProductVersion "${FILEVERSION}"
 VIAddVersionKey "ProductName" "Harness Token Deck"
 VIAddVersionKey "FileDescription" "Harness Token Deck ${APPVERSION} Setup"
 VIAddVersionKey "LegalCopyright" "Copyright 2026 Harness Token Deck contributors"
 VIAddVersionKey "ProductVersion" "${APPVERSION}"
-VIAddVersionKey "FileVersion" "${APPVERSION}.0"
+VIAddVersionKey "FileVersion" "${FILEVERSION}"
 OutFile "${OUTPUT}"
 InstallDir "$LOCALAPPDATA\Programs\HarnessDeck.Local.V1"
 SetCompressor /SOLID lzma

@@ -1,6 +1,8 @@
 <Project>
   <PropertyGroup>
-    <Version>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)VERSION').Trim())</Version>
+    <DeckVersion>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)VERSION').Trim())</DeckVersion>
+    <Version>$([System.Text.RegularExpressions.Regex]::Replace('$(DeckVersion)', 'pre$', '-pre'))</Version>
+    <InformationalVersion>$(DeckVersion)</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>

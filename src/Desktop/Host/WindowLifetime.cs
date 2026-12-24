@@ -38,6 +38,7 @@ internal partial class Shell
         catch(Exception e) when(e is IOException or UnauthorizedAccessException) { }
     }
     CancellationTokenSource? suspend;
+    bool hiddenBalances,hiddenRefresh;
     void VisibilityChanged(bool initialized=false)
     {
         bool next=!IsVisible || WindowState==WindowState.Minimized;
@@ -60,7 +61,8 @@ internal partial class Shell
         {
             ResumeView(core);
             view.Visibility=Visibility.Visible;
-            Post(new {hidden=false,scan=clock.State});
+            Post(new {hidden=false,scan=clock.State,balances=hiddenBalances,refresh=hiddenRefresh});
+            hiddenBalances=hiddenRefresh=false;
         }
     }
     static bool ViewUnavailable(Exception e) => e is InvalidOperationException or NotImplementedException or System.Runtime.InteropServices.COMException;
@@ -75,7 +77,7 @@ internal partial class Shell
         {
             for(int attempt=0;attempt<3;attempt++)
             {
-                await Task.Delay(500,request.Token);
+                await Task.Delay(attempt==0?2500:500,request.Token);
                 if(!hidden || closing || suspend!=request)return;
                 bool done=false;
                 try { done=await core.TrySuspendAsync(); }

@@ -32,7 +32,7 @@ internal partial class Shell
         web.PermissionRequested+=(_,e)=>e.State=CoreWebView2PermissionState.Deny;
         web.DownloadStarting+=(_,e)=>e.Cancel=true;
 #if DEBUG
-        if(Option("--smoke"))MockKeysPage(web,site);
+        if(Option("--smoke") && site=="https://keys.invalid")MockKeysPage(web,site);
 #endif
     }
     async Task<CoreWebView2Controller> HiddenWeb(string id)

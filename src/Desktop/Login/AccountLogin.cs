@@ -14,6 +14,7 @@ internal partial class Shell
     int emailRequestId;
     record LoginResult(string Status,string Message);
     static readonly LoginResult Cancelled=new("cancelled","已取消登录，原授权保留");
+    static readonly LoginResult AccountConnected=new("connected","已连接远程账户");
     static LoginResult LoginFailure(Exception ex)
     {
         var message=RemoteClient.Failure(ex);
@@ -40,7 +41,7 @@ internal partial class Shell
             _=>new("failed",message)
         };
     }
-    async Task<LoginResult> StartLogin(string provider,string host,bool web,int request,bool newApi=false)
+    async Task<LoginResult> StartLogin(string provider,string host,string method,int request)
     {
         if(loggingIn)
         {
@@ -52,9 +53,15 @@ internal partial class Shell
         try
         {
             await Task.Yield();
-            if(web)return await WebLogin(provider,host,Progress);
             emailRequestId=request;
-            return await Login(provider,host,Progress,newApi)?new("connected","已登录，正在建立余额基线"):Cancelled;
+            if(method=="webLogin")return await WebLogin(provider,host,Progress);
+            if(method=="newApiWebLogin")return await NewApiWebLogin(provider,host,Progress);
+            try
+            {
+                return await Login(provider,host,Progress,method=="newApiLogin")?
+                    AccountConnected:Cancelled;
+            }
+            catch(RemoteClient.NewApiWebLoginRequired){return await NewApiWebLogin(provider,host,Progress);}
         }
         catch(Exception ex){return LoginFailure(ex);}
         finally{loggingIn=false;loginWindow=null;}
@@ -65,6 +72,19 @@ internal partial class Shell
         var site=Ledger.Site(kind,host);
         var old=await Task.Run(()=>ledger.Remote(provider),ending.Token);
         ending.Token.ThrowIfCancellationRequested();
+        if(newApi)
+        {
+            using var stop=CancellationTokenSource.CreateLinkedTokenSource(ending.Token);
+            emailRequest=stop;
+            try
+            {
+                progress("正在读取站点设置…");
+                await client.CheckNewApiPasswordLogin(site,stop.Token);
+                stop.Token.ThrowIfCancellationRequested();
+            }
+            catch(OperationCanceledException) when(stop.IsCancellationRequested){return false;}
+            finally{emailRequest=null;}
+        }
         string? Code()
         {
             var otp=new CredentialWindow(this,ledger.Settings.Dark,site,"动态码",false,false);

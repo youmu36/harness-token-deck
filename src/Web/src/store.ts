@@ -47,9 +47,11 @@ export { call, firstPaint } from './bridge'
 let loading = false,
   reading = false,
   localPending = false,
-  balancePending = false
+  balancePending = false,
+  refreshPending = false
 let batchTimer: number | undefined
 let update = 0,
+  lastHiddenUpdate = 0,
   timer: number | undefined,
   toastTimer: number | undefined
 function accept(s: Scan) {
@@ -79,10 +81,11 @@ listen((d) => {
     loginState.cancellable = d.login.cancellable
   }
   if (d.cleanup) error.value = d.cleanup
+  const reopening = d.hidden === false && hidden.value
   if (d.hidden != null) {
     hidden.value = d.hidden
     if (d.hidden) {
-      ++update
+      lastHiddenUpdate = ++update
       clearTimeout(toastTimer)
       notice.value = ''
     }
@@ -98,7 +101,7 @@ listen((d) => {
     state.hasPending = d.publication.pending
     return
   }
-  if (d.hidden === false || d.refresh) {
+  if (d.refresh || (reopening && (refreshPending || loading || !ready.value))) {
     void refresh()
     return
   }
@@ -110,7 +113,7 @@ listen((d) => {
     balancePending = true
     state.balanceRevision = (state.balanceRevision || 0) + 1
   }
-  if (d.committed || (d.scan && !d.scan.busy)) localPending = true
+  if (reopening || d.committed || (d.scan && !d.scan.busy)) localPending = true
   scheduleReads()
 })
 watch([page, () => state.settings.countdown], tick)
@@ -154,6 +157,11 @@ async function updateFactor(provider: string, group: string) {
     catalog.candidates = [...catalog.candidates.filter((g) => g !== group), ...data.candidates]
   } catch (e) {
     if (id === update && e instanceof Error && e.name !== 'AbortError') error.value = e.message
+  } finally {
+    if (id < lastHiddenUpdate) {
+      if (hidden.value) refreshPending = true
+      else if (!loading) void refresh()
+    }
   }
 }
 async function readWallets(id: number) {
@@ -234,14 +242,22 @@ async function readChanges() {
       catalog.routes = c.routes
     }
   } catch (e) {
-    if (id === update && !(e instanceof Error && e.name === 'AbortError')) error.value = String(e)
+      if (id === update && !(e instanceof Error && e.name === 'AbortError')) error.value = String(e)
   } finally {
+    if (id < lastHiddenUpdate) {
+      localPending ||= local
+      balancePending ||= balance
+    }
     reading = false
     scheduleReads()
   }
 }
 export async function refresh() {
-  if (hidden.value) return
+  if (hidden.value) {
+    refreshPending = true
+    return
+  }
+  refreshPending = false
   const id = ++update
   loading = true
   localPending = balancePending = false

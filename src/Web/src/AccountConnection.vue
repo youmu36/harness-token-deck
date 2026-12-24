@@ -47,7 +47,7 @@ const webProgress = computed(() =>
           ? '正在读取分组…'
           : '正在网页登录…'
 )
-async function login(kind: 'webLogin' | 'subLogin' | 'newApiLogin') {
+async function login(kind: 'webLogin' | 'subLogin' | 'newApiLogin' | 'newApiWebLogin') {
   if (loginBusy.value) return
   const web = kind === 'webLogin',
     request = loginState.request + 1
@@ -67,10 +67,14 @@ async function login(kind: 'webLogin' | 'subLogin' | 'newApiLogin') {
       host: web ? webHost.value : site.host
     })
     if (loginState.request !== request) return
-    Object.assign(loginState, { text: result.message, status: result.status, cancellable: false })
+    Object.assign(loginState, {
+      text: result.status === 'connected' ? '' : result.message,
+      status: result.status,
+      cancellable: false
+    })
     if (result.status === 'connected') {
-      toast(result.message)
       await updateAuthorization(provider)
+      toast(result.message)
       if (web) {
         site.kind = 'sub2api'
         site.host = webSite.value || site.host
@@ -133,9 +137,9 @@ function cancelBinding() {
       </div>
     </div>
     <small
-      v-if="loginBusy || (ownLogin && loginState.text)"
+      v-if="loginBusy ? !ownLogin || loginState.text : ownLogin && loginState.text"
       role="status"
-      :class="{ warning: !loginBusy && !['connected', 'cancelled'].includes(loginState.status) }"
+      :class="{ warning: !loginBusy && loginState.status !== 'cancelled' }"
       >{{ ownLogin ? loginState.text : '其他账户正在登录'
       }}{{ loginBusy ? ' · 完成或取消后可更换授权' : '' }}</small
     >
@@ -205,8 +209,7 @@ function cancelBinding() {
         }}{{ remote ? '更换后重新建立余额基线。' : '' }}</small
       >
       <small v-if="site.kind === 'New API'"
-        >每台设备可独立登录，自动取得用户 ID。可在登录窗口选择记住密码。需网页验证时，请填写用户 ID
-        并使用访问令牌。</small
+        >账号登录会在站点要求时打开网页验证，也可直接选择网页登录。登录会话保存在本机，站点允许时自动续期。</small
       >
       <small v-if="site.kind === 'sub2api 账户'"
         >也可使用邮箱登录。密码不保存，站点允许时自动续期。需要人机验证时，可单独登录网页同步倍率。</small
@@ -219,7 +222,15 @@ function cancelBinding() {
           :disabled="!site.host || loginBusy"
           @click="login('newApiLogin')"
         >
-          {{ loginBusy && ownLogin ? '正在登录…' : '账号登录' }}
+          {{ loginBusy && ownLogin && loginState.kind === 'newApiLogin' ? '正在登录…' : '账号登录' }}
+        </button>
+        <button
+          v-if="site.kind === 'New API'"
+          type="button"
+          :disabled="!site.host || loginBusy"
+          @click="login('newApiWebLogin')"
+        >
+          {{ loginBusy && ownLogin && loginState.kind === 'newApiWebLogin' ? webProgress : '网页登录' }}
         </button>
         <button
           v-if="site.kind === 'sub2api 账户'"

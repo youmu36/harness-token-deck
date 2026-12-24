@@ -88,7 +88,7 @@ internal partial class Shell
             object data=request.RequestUri!.AbsolutePath switch
             {
                 "/api/user/login"=>new {id=22},
-                "/api/status"=>new {quota_per_unit=500000},
+                "/api/status"=>new {quota_per_unit=500000,turnstile_check=request.RequestUri.Host=="new-web.invalid"},
                 "/api/pricing"=>new object[]{
                     new {model_name="gpt-sample",quota_type=0,model_ratio=1,completion_ratio=5,cache_ratio=.1m},
                     new {model_name="claude-test",quota_type=0,model_ratio=1.5m,completion_ratio=5,cache_ratio=.1m,create_cache_ratio=1.25m},
@@ -107,5 +107,34 @@ internal partial class Shell
         }
     }
     static RemoteClient FixtureClient()=>new(new System.Net.Http.HttpClient(new FixtureHandler()),_=>"sample");
+
+    static void MockNewApiPage(CoreWebView2 web,string site)
+    {
+        web.AddWebResourceRequestedFilter(site+"/*",CoreWebView2WebResourceContext.All);
+        web.WebResourceRequested+=(_,e)=>{
+            var path=new Uri(e.Request.Uri).AbsolutePath;
+            var body=path switch
+            {
+                "/login"=>"""
+                    <html><body><script>
+                    setTimeout(async()=>{
+                      await fetch('/api/user/login?turnstile=fixture',{method:'POST'});
+                      await fetch('/api/user/login/2fa',{method:'POST'});
+                      history.replaceState({},'', '/console');
+                    },650);
+                    </script></body></html>
+                    """,
+                "/api/user/login"=>"""{"success":true,"data":{"require_2fa":true,"id":22}}""",
+                "/api/user/login/2fa"=>"""
+                    {"success":true,"data":{"user":{"id":22},"access_token":"browser-fixture","access_expires_at":2000000000,"session":{"sid":"browser-session"}}}
+                    """,
+                _=>"",
+            };
+            var headers=path=="/login"?"Content-Type: text/html":"Content-Type: application/json";
+            if(path=="/api/user/login/2fa")headers+="\r\nSet-Cookie: new_api_refresh=browser-refresh; Path=/api/user/auth; Secure; HttpOnly";
+            e.Response=web.Environment.CreateWebResourceResponse(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(body)),
+                body==""?404:200,"OK",headers);
+        };
+    }
 }
 #endif

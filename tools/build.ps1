@@ -4,7 +4,8 @@ if ($Group -and ($Long -or $Package)) { throw '定向检查不能与长测或打
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot)
 $version = (Get-Content -LiteralPath VERSION -Raw).Trim()
-if ($version -notmatch '^\d+\.\d+\.\d+$' -or ([xml](Get-Content src/Desktop/app.manifest -Raw)).assembly.assemblyIdentity.version -ne "$version.0") {throw '请核对 VERSION 和 app.manifest'}
+if ($version -notmatch '^(?<Number>\d+\.\d+\.\d+)(?:pre)?$' -or
+    ([xml](Get-Content src/Desktop/app.manifest -Raw)).assembly.assemblyIdentity.version -ne "$($Matches.Number).0") {throw '请核对 VERSION 和 app.manifest'}
 $dotnet = if (Test-Path .verify/sdk/dotnet.exe) { '.\.verify\sdk\dotnet.exe' } else { 'dotnet' }
 function Invoke-CheckedProcess {
     param([string]$Program,[string[]]$Arguments)

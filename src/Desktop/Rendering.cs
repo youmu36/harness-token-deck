@@ -77,9 +77,14 @@ internal partial class Shell
         try
         {
             await Task.Delay(2000,token);
-            if(closing || token.IsCancellationRequested || hidden && cleanup==null || webReads.Count!=0)return;
+            if(closing || token.IsCancellationRequested || hidden && cleanup==null || webReads.Count!=0 || loggingIn)return;
             var env=await environment.Value;
-            foreach(var child in env.GetProcessInfos())
+            var processes=cleanup==null?env.GetProcessInfos():
+                (await env.GetProcessExtendedInfosAsync()).Where(p=>p.AssociatedFrameInfos.Count==0 &&
+                    p.ProcessInfo.Kind==CoreWebView2ProcessKind.Renderer).Select(p=>p.ProcessInfo).ToArray();
+            if(closing || token.IsCancellationRequested || webReads.Count!=0 || loggingIn)return;
+            // Trim only unused renderers after login or rate reads. The main view shares this environment.
+            foreach(var child in processes)
             {
                 try
                 {

@@ -22,7 +22,7 @@ static class AccountLoginChecks
         async Task Reject(Func<Task> action,string reason)
         {
             try {await action();throw new Exception("Not rejected: "+reason);}
-            catch(Exception ex) when(ex is InvalidDataException or OperationCanceledException)
+            catch(Exception ex) when(ex is InvalidDataException or OperationCanceledException or RemoteClient.NewApiWebLoginRequired)
             {check(!ex.Message.Contains(Password),reason);}
         }
 
@@ -61,11 +61,22 @@ static class AccountLoginChecks
         server.Deny=true;
         await Reject(()=>client.Query(account,default),"expired interactive session asks for explicit re-login");
         check(server.Logins==6 && saves==1,"background reads never replay password");
+        server.Deny=false;
+        server.RequireSessionId=true;
+        using var web=JsonDocument.Parse("""
+            {"user":{"id":17},"access_token":"temporary","access_expires_at":1,"session":{"sid":"browser-session"}}
+            """);
+        saved=(await client.CompleteNewApiWebLogin(Site,web.RootElement,null,"initial",default)).Grant;
+        var restarted=new RemoteClient(http,_=>saved,saveGrant:(_,grant)=>{saved=grant;saves++;});
+        var balances=await Task.WhenAll(Enumerable.Range(0,3).Select(_=>restarted.Query(account,default)));
+        check(balances.All(r=>r.Balance==3) && server.Refreshes==2 && saves==2 &&
+            restarted.RememberedLogin(account,Site)==null && server.Logins==6,
+            "browser session reloads and rotates once after restart without saving password");
     }
 
     sealed class SiteHandler : HttpMessageHandler
     {
-        public bool Captcha, TwoFactor, Modern, WrongOwner, Deny;
+        public bool Captcha, TwoFactor, Modern, WrongOwner, Deny, RequireSessionId;
         public int Logins, Refreshes, Anonymous;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage r,CancellationToken token)
         {
@@ -80,9 +91,14 @@ static class AccountLoginChecks
                 if(set!=null)response.Headers.Add("Set-Cookie",set+"; HttpOnly; Secure");
                 return response;
             }
-            HttpResponseMessage Bundle(bool fresh)=>Reply(new{user=new{id=17},access_token=fresh?"renewed":"temporary",
-                access_expires_at=DateTimeOffset.UtcNow.ToUnixTimeSeconds()+(fresh?3600:2)},
-                "new_api_refresh="+(fresh?"next":"initial")+"; Path=/api/user/auth");
+            HttpResponseMessage Bundle(bool fresh)
+            {
+                var expiry=DateTimeOffset.UtcNow.ToUnixTimeSeconds()+(fresh?3600:2);
+                var access=fresh?"renewed":"temporary";
+                object data=RequireSessionId?new{user=new{id=17},access_token=access,access_expires_at=expiry,
+                    session=new{sid="browser-session"}}:new{user=new{id=17},access_token=access,access_expires_at=expiry};
+                return Reply(data,"new_api_refresh="+(fresh?"next":"initial")+"; Path=/api/user/auth");
+            }
             if(path=="/api/status" && bearer==null && owner==null && cookie==null)
                 return Reply(new{quota_per_unit=100,turnstile_check=Captcha});
             if(r.Method==HttpMethod.Post && bearer==null && owner==null)
@@ -99,6 +115,8 @@ static class AccountLoginChecks
                 }
                 if(path=="/api/user/auth/refresh" && cookie=="new_api_refresh=initial")
                 {
+                    if(RequireSessionId && (!r.Headers.TryGetValues("X-Auth-Session",out var session) ||
+                        session.Single()!="browser-session"))throw new Exception("refresh session ID missing");
                     Refreshes++;
                     await Task.Delay(25,token);
                     return Bundle(true);

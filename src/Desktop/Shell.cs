@@ -55,14 +55,23 @@ internal partial class Shell : Window
         };
         client=testClient??new RemoteClient(remoteHttp,Unlock,ledger.CredentialFile,SaveGrant);
         balances=new(ledger,TimeProvider.System,client.Query);
-        balances.Changed+=()=>Dispatcher.InvokeAsync(()=>{if(!hidden) Post(new { balances=true });});
+        balances.Changed+=()=>Dispatcher.InvokeAsync(()=>{
+            if(hidden)hiddenBalances=true;
+            else Post(new {balances=true});
+        });
         factors=new(ledger,TimeProvider.System,ReadRatio);
-        factors.Changed+=(provider,group)=>Dispatcher.InvokeAsync(()=>{if(!hidden) Post(new { factor=new {provider,group} });});
+        factors.Changed+=(provider,group)=>Dispatcher.InvokeAsync(()=>{
+            if(hidden)hiddenRefresh=true;
+            else Post(new {factor=new {provider,group}});
+        });
         factors.Start();
         ledger.AccountStarted+=provider=>_=balances.Refresh(provider);
         ledger.SessionStarted+=(provider,group)=>_=factors.Check(provider,group);
         balances.Start();
-        ledger.AuthorizationExpired+=()=>Dispatcher.InvokeAsync(()=>{if(!hidden)Post(new {refresh=true});});
+        ledger.AuthorizationExpired+=()=>Dispatcher.InvokeAsync(()=>{
+            if(hidden)hiddenRefresh=true;
+            else Post(new {refresh=true});
+        });
         ledger.Published+=publication=>Dispatcher.InvokeAsync(()=>{if(!hidden)Post(new {publication});});
         ledger.Committed += () => Dispatcher.InvokeAsync(() => { if (!hidden) Post(new { committed = true }); });
         clock.Changed += state => Dispatcher.InvokeAsync(() => { if (!hidden) Post(new { scan = state }); });

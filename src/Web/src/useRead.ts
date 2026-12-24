@@ -3,7 +3,7 @@ import { call } from './bridge'
 import { hidden, error } from './state'
 let nextScope = 0
 // Each mounted consumer owns a cancellation lane. Only its latest request may publish a result or error.
-export function useRead<T>(method: string) {
+export function useRead<T>(method: string, keepOnHide = false) {
   const scope = method + '-' + ++nextScope,
     data = shallowRef<T>(),
     loading = ref(false)
@@ -17,7 +17,11 @@ export function useRead<T>(method: string) {
   watch(
     hidden,
     (v) => {
-      if (v) cancel()
+      if (v) {
+        // Keep only a small result already used by the current page.
+        const retain = keepOnHide && data.value != null && JSON.stringify(data.value).length <= 128 * 1024
+        cancel(!retain)
+      }
     },
     { flush: 'sync' }
   )

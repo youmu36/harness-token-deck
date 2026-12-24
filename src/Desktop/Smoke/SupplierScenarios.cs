@@ -56,6 +56,22 @@ internal partial class Shell
         await Click("解除绑定");
         await Confirm("解除绑定");
         if(ledger.Remote("demo")!=null || File.Exists(KeyPath(newAccount.Id)))throw new Exception("New API credential not cleared");
+        await web.ExecuteScriptAsync("""
+            const challengeAddress=document.querySelector('main input[type=url]');
+            challengeAddress.value='https://new-web.invalid';challengeAddress.dispatchEvent(new Event('input'));
+            """);
+        await Click("账号登录");
+        for(int n=0;n<180 && (loggingIn || ledger.Remote("demo")==null);n++)await Task.Delay(50);
+        var webAccount=ledger.Remote("demo")??throw new Exception("New API challenge did not bind in WebView2");
+        if(webAccount.User!="22" || loginWindow!=null || loginClient.RememberedLogin(webAccount,webAccount.Address)!=null)
+            throw new Exception("New API web authorization lifetime");
+        var savedWeb=Unlock(webAccount.Id);
+        if(!savedWeb.Contains("browser-session") || !savedWeb.Contains("browser-refresh"))
+            throw new Exception("New API web refresh grant was not saved");
+        await Check("!document.querySelector('main .panel [role=status]') && !document.body.innerText.includes('正在建立余额基线')");
+        await Click("解除绑定");
+        await Confirm("解除绑定");
+        if(File.Exists(KeyPath(webAccount.Id)))throw new Exception("New API web credential not cleared");
         await web.ExecuteScriptAsync("const siteKind=document.querySelector('[aria-label=站点类型]');siteKind.value='sub2api';siteKind.dispatchEvent(new Event('change'))");
         await Task.Delay(100);
         await Check("document.querySelector('[aria-label=余额查询授权]')?.selectedIndex===0");

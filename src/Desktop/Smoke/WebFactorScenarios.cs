@@ -17,7 +17,7 @@ internal partial class Shell
         await Check("typeof window.loginFeedback==='number'");
         File.AppendAllText(Path.Combine(home,"resources.txt"),"login feedback at frame "+await web.ExecuteScriptAsync("loginFeedback.toFixed(1)")+" ms\n");
         await Check("document.querySelector('.web-rates button').disabled && document.querySelector('.web-rates button').innerText.includes('正在') && [...document.querySelectorAll('form button')].some(b=>b.innerText==='邮箱登录')");
-        if((await StartLogin("demo","https://keys.invalid",true,0)).Status!="busy")throw new Exception("duplicate sign-in accepted");
+        if((await StartLogin("demo","https://keys.invalid","webLogin",0)).Status!="busy")throw new Exception("duplicate sign-in accepted");
         for(int wait=0;wait<100 && ledger.WebAccount("demo")==null;wait++)await Task.Delay(100);
         await Task.Delay(260);
         await Check("document.body.innerText.includes('重新登录网页') && !document.querySelector('.alert')");
@@ -57,7 +57,7 @@ internal partial class Shell
         await web.ExecuteScriptAsync("document.querySelector('dialog [aria-label=关闭]').click()");
         await Task.Delay(140);
         denyGroup=true;retryEnabled=false;
-        var denied=await StartLogin("demo",profile.Address,true,0);
+        var denied=await StartLogin("demo",profile.Address,"webLogin",0);
         denyGroup=false;
         if(denied.Status!="denied" || !denied.Message.Contains("权限") || !retryEnabled || ledger.WebAccount("demo")!=profile)
             throw new Exception("group denial should preserve original binding and allow retry");
@@ -66,7 +66,7 @@ internal partial class Shell
             foreach(bool reload in new[]{false,true})
             {
                 cancelCheck=!reload;reloadCheck=reload;retryEnabled=false;
-                var interrupted=await StartLogin("demo",profile.Address,true,0);
+                var interrupted=await StartLogin("demo",profile.Address,"webLogin",0);
                 cancelCheck=reloadCheck=false;
                 if(interrupted.Status!="cancelled" || !retryEnabled || ledger.WebAccount("demo")!=profile)
                     throw new Exception("aborting or reloading an in-flight login must restore retry and discard the result");
@@ -75,7 +75,7 @@ internal partial class Shell
             rateLimited=!Option("--serial-groups");
             var expected=rateLimited?2:1;
             switchUser=true;retryEnabled=false;
-            var declined=await StartLogin("demo",profile.Address,true,0);
+            var declined=await StartLogin("demo",profile.Address,"webLogin",0);
             switchUser=false;
             if(declined.Status!="cancelled" || !retryEnabled || !switchAsked || ledger.WebAccount("demo")!=profile)
                 throw new Exception("declining account switch must restore retry and preserve authorization");

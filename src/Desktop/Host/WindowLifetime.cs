@@ -44,10 +44,9 @@ internal partial class Shell
         bool next=!IsVisible || WindowState==WindowState.Minimized;
         if(closing || !initialized && next==hidden)return;
         hidden=next;
-        UpdateHostIdle();
-        if(hidden)firstWindow.Cancel();
         suspend?.Cancel();
         if(view?.CoreWebView2 is not {} core)return;
+        ScheduleWindowCleanup();
         if(hidden)
         {
             CancelQueries();

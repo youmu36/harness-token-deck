@@ -93,7 +93,9 @@ sealed partial class CheckSuite
             void Activity(string key)=>db.Live("Codex",new(key,"s","m",db.Now,new(1000000,0,0,0)),"x");
             Activity("1");time.Step(1);
             var first=clock.Check("p","standard");var second=clock.Check("p","standard");
+            var busy=clock.Busy;
             wait.Set();await first;await second;
+            Assert(busy && SpinWait.SpinUntil(()=>!clock.Busy,1000),"factor clock busy only while a request is active");
             var updated=db.Version(db.Get("Codex").Version!);
             Assert(requests==1 && updated.Number==2 && updated.Factor==.8m && db.WalletOf("p").Balance==18,"R-04 single flight and forward-only rate");
             time.Step(1801);clock.Tick();await clock.Wait();

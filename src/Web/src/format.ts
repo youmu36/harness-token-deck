@@ -9,8 +9,15 @@ export const blank = (): Rates => ({ input: null, output: null, read: null, writ
 export function priceUnit(unit: number) {
   return unit === 1000000 ? '百万 Token' : unit === 1000 ? '千 Token' : 'Token'
 }
+const formats = new Map<number, Intl.NumberFormat>()
 export function num(n?: number | string | null, max = 3) {
-  return n == null ? '—' : Number(n).toLocaleString('zh-CN', { maximumFractionDigits: max })
+  if (n == null) return '—'
+  let format = formats.get(max)
+  if (!format) {
+    format = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: max })
+    formats.set(max, format)
+  }
+  return format.format(Number(n))
 }
 export function short(n?: number | null) {
   return n == null

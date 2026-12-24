@@ -78,7 +78,16 @@ public sealed partial class Ledger
     void ExpireMonitors(long now)
     {
         foreach(var (name,at) in monitorAccess.ToArray())
-            if(now<at || now-at>=300000)ReleaseMonitor(name);
+        {
+            if(now<at || now-at>=3600000)ReleaseMonitor(name);
+            else if(now-at>=300000)
+            {
+                // Keep just the displayed session and its 60 points until the session timeout.
+                if(!charts.TryGetValue(name,out var chart) || !summaries.TryGetValue(name,out var cache) ||
+                    !cache.TryGetValue(chart.Session,out var selected))ReleaseMonitor(name);
+                else if(cache.Count>1)summaries[name]=new(){[chart.Session]=selected};
+            }
+        }
     }
     public Monitor ReadMonitor(string source,string? requested,CancellationToken cancel=default)
     {
@@ -100,7 +109,8 @@ public sealed partial class Ledger
             var selected=sessions.Any(x=>(string)x[0]! == requested)?requested:sessions.FirstOrDefault()?[0] as string;
             var chart=charts.GetValueOrDefault(source);
             var begin=end-3600000;
-            if(chart!=null && (chart.Session!=selected || chart.End<=begin || chart.End>end || !summaries.ContainsKey(source) ||
+            var latest=(long?)One("SELECT max(id) FROM facts")??0;
+            if(chart!=null && (chart.Session!=selected || chart.End<=begin || chart.End>end || !summaries.ContainsKey(source) || chart.LastId<latest &&
                 One("""
                     SELECT 1 FROM facts f JOIN branches b ON b.id=f.branch
                     WHERE b.session=$0 AND f.id>$1 AND f.at>=$2 AND f.at<$3 LIMIT 1
@@ -110,7 +120,6 @@ public sealed partial class Ledger
             var previous=summaries.GetValueOrDefault(source);
             var fresh=new Dictionary<string,HitSummary>();
             const int capacity=1024;
-            var latest=(long?)One("SELECT max(id) FROM facts")??0;
             foreach(var row in sessions)
             {
                 var session=(string)row[0]!;
@@ -133,13 +142,19 @@ public sealed partial class Ledger
                 if(saved!=null)summary.Average.Merge(saved.Average);
                 var hits=new Counter{Read=saved?.Read??0,Covered=saved?.Covered??0};
                 var since=session==selected?chart?.End??begin:until;
-                foreach(var r in StreamRows("""
+                const string interval="""
                     SELECT f.at,f.data,f.id FROM branches b JOIN facts f ON f.branch=b.id
                     WHERE b.session=$0 AND f.at>=$2 AND f.at<$1
-                    UNION ALL
-                    SELECT f.at,f.data,f.id FROM facts f JOIN branches b ON b.id=f.branch
-                    WHERE b.session=$0 AND f.at<$2 AND f.id>$3
-                    """,cancel,session,until,Math.Min(since,saved?.Until??0),saved?.LastId??0))
+                    """;
+                // Avoid walking the entire branch for late arrivals on a cold or unchanged read.
+                var from=Math.Min(since,saved?.Until??0);
+                var samples=saved==null || saved.LastId>=latest
+                    ? StreamRows(interval,cancel,session,until,from)
+                    : StreamRows(interval+" UNION ALL "+"""
+                        SELECT f.at,f.data,f.id FROM facts f JOIN branches b ON b.id=f.branch
+                        WHERE b.session=$0 AND f.at<$2 AND f.id>$3
+                        """,cancel,session,until,from,saved.LastId);
+                foreach(var r in samples)
                 {
                     var at=(long)r[0]!;
                     var isNew=saved==null || at>=saved.Until || (long)r[2]!>saved.LastId;

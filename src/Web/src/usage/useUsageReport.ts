@@ -1,5 +1,5 @@
 import { computed, watch, shallowRef } from 'vue'
-import { current, hidden, now, state } from '../state'
+import { current, hidden, now, restoringUsage, state } from '../state'
 import type { Report } from '../contracts'
 import { useRead } from '../useRead'
 
@@ -21,7 +21,7 @@ export function useUsageReport(key: string, p: UsagePreferences) {
   let loadedRevision: number | undefined
   const minute = computed(() => Math.floor(now.value / 60000))
   watch(
-    [() => current.value?.revision, () => state.settings.offset, () => p.rolling, () => p.hours, minute, hidden],
+    [() => current.value?.revision, () => state.settings.offset, () => p.rolling, () => p.hours, minute, hidden, restoringUsage],
     ([revision]) => {
       if (hidden.value) {
         if (!report.value) {
@@ -30,6 +30,7 @@ export function useUsageReport(key: string, p: UsagePreferences) {
         }
         return
       }
+      if (restoringUsage.value) return
       const range = [minute.value, p.rolling, p.hours, state.settings.offset].join('|')
       if (report.value && range === fixedKey && revision === loadedRevision && !p.rolling) return
       return read({ source: key, rolling: p.rolling, hours: p.hours, withSpeed: range !== fixedKey }, (data) => {

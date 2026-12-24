@@ -24,6 +24,16 @@ public sealed class BalanceClock(Ledger ledger,TimeProvider time,Func<Binding,Ca
     long Now=>time.GetTimestamp();
     long Seconds(int n)=>n*time.TimestampFrequency;
     public event Action? Changed;
+    // A working-set check on the UI thread must never wait behind ledger access.
+    public bool Busy
+    {
+        get
+        {
+            if(!System.Threading.Monitor.TryEnter(sync))return true;
+            try{return slots.Values.Any(s=>s.Running);}
+            finally{System.Threading.Monitor.Exit(sync);}
+        }
+    }
     public void Start()
     {
         lock(sync)

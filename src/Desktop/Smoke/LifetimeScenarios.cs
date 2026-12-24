@@ -16,7 +16,7 @@ internal partial class Shell
         if(browser!=web.BrowserProcessId || picked!=await web.ExecuteScriptAsync("document.querySelector('.trigger b')?.innerText"))
             throw new Exception("rapid restore changed browser or session");
         var round = clock.State.Round; Hide(); await Task.Delay(350); OpenWindow(); await Task.Delay(350);
-        if (view!.CoreWebView2 != web || clock.State.Round != round) throw new Exception("hot restore failed");
+        if (view!.CoreWebView2 != web || clock.State.Round != round || hiddenTrims!=0) throw new Exception("hot restore failed");
         await Check("document.querySelectorAll('.bar i').length>45");
         string status="OK: layouts, navigation, theme, decimal edits, restore";
         if(extended)
@@ -30,6 +30,7 @@ internal partial class Shell
             ledger.Switch("Claude Code",activeGroup.Id);
             foreach(bool minimize in new[]{true,false})
             {
+                var priorTrims=hiddenTrims;
                 if(minimize) WindowState=WindowState.Minimized; else Hide();
                 var initial=clock.State.Round;
                 var prior=ledger.Get("Claude Code").Revision;
@@ -40,6 +41,8 @@ internal partial class Shell
                     message=new {id="extra-"+initial,model="claude-test",usage=new {input_tokens=2,output_tokens=1}}
                 })+"\n");
                 await Task.Delay(TimeSpan.FromSeconds(62));
+                if(hiddenTrims-priorTrims!=(Option("--no-startup-trim")?0:1))
+                    throw new Exception("expected one idle trim per sustained hide");
                 if(!(ledger.Remote("connected")?.Last?.At>observed))throw new Exception("missing remote refresh");
                 Menu();
                 if(!tray.ContextMenuStrip!.Items.OfType<System.Windows.Forms.ToolStripMenuItem>().Any(x=>!x.Enabled&&x.Text=="倍率演示 · 远程 10.00 USD"))

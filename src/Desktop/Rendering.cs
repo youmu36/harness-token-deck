@@ -6,100 +6,133 @@ internal partial class Shell
 {
     [System.Runtime.InteropServices.DllImport("kernel32.dll")]
     static extern bool K32EmptyWorkingSet(IntPtr process);
-    readonly CancellationTokenSource firstWindow=new();
-    CancellationTokenSource? webCleanup;
-    CancellationTokenSource? idleHost;
-    void UpdateHostIdle()
-    {
-        idleHost?.Cancel();
-        if(!hidden || closing || Option("--no-startup-trim"))return;
-        idleHost=CancellationTokenSource.CreateLinkedTokenSource(ending.Token);
-        _=ReleaseIdlePages(idleHost);
-    }
-    async Task ReleaseIdlePages(CancellationTokenSource request)
-    {
-        try
-        {
-            // Once per sustained hide, after the hot-restore window. Never interrupt a scan.
-            await Task.Delay(10000,request.Token);
-            if(!hidden || closing || idleHost!=request || clock.State.Busy || jobs.Count>0 ||
-                view?.CoreWebView2?.IsSuspended!=true)return;
-            ReleaseHostPages();
-        }
-        catch(Exception e) when(e is OperationCanceledException or System.ComponentModel.Win32Exception || ViewUnavailable(e)) { }
-        finally
-        {
-            if(idleHost==request)idleHost=null;
-            request.Dispose();
-        }
-    }
+    CancellationTokenSource? windowCleanup,webCleanup;
+    bool painted,startupWebDone,startupHostDone,hiddenCleaned;
+#if DEBUG
+    int hiddenTrims,webGroupTrims,webIdleTrims;
+#endif
+    bool BusyForCleanup=>clock.State.Busy || jobs.Count!=0 || webReads.Count!=0 || loggingIn ||
+        importing!=null || priceRequest!=null || balances.Busy || factors.Busy;
+
     static void ReleaseHostPages()
     {
         using var host=System.Diagnostics.Process.GetCurrentProcess();
         K32EmptyWorkingSet(host.Handle);
     }
 
-    // After first paint, let startup scans and interactive reads finish. Bound the
-    // wait to startup so that a long-running operation never starts periodic trims.
-    async Task ReleaseStartupPages(CancellationToken token)
+    static void ReleaseWebPages(System.Collections.Generic.IEnumerable<CoreWebView2ProcessInfo> processes)
+    {
+        foreach(var child in processes)
+        {
+            try
+            {
+                using var process=System.Diagnostics.Process.GetProcessById(child.ProcessId);
+                if(process.ProcessName.Equals("msedgewebview2",StringComparison.OrdinalIgnoreCase))
+                    K32EmptyWorkingSet(process.Handle);
+            }
+            catch(Exception e) when(e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
+        }
+    }
+
+    void ScheduleTrim()
+    {
+        if(painted)return;
+        painted=true;
+        if(!hidden)ScheduleWindowCleanup();
+    }
+
+    // One cancellable request per visibility interval. A short hide defers any
+    // unfinished startup work. A sustained hide covers both startup trims.
+    void ScheduleWindowCleanup()
+    {
+        windowCleanup?.Cancel();
+        hiddenCleaned=false;
+        if(closing || Option("--no-startup-trim") || !hidden && (!painted || startupHostDone && startupWebDone))return;
+        windowCleanup=CancellationTokenSource.CreateLinkedTokenSource(ending.Token);
+        _=ReleaseWindowPages(windowCleanup,hidden);
+    }
+
+    async Task ReleaseWindowPages(CancellationTokenSource request,bool background)
     {
         try
         {
+            // Bound retries when a scan or login overlaps the first idle opportunity.
             for(int attempt=0;attempt<8;attempt++)
             {
-                await Task.Delay(attempt==0?4000:1500,token);
+                var delay=background && attempt==0 ? 10000 : !background && attempt<2 ? 2000 : 1500;
+                await Task.Delay(delay,request.Token);
                 await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-                if(token.IsCancellationRequested || hidden || closing)return;
-                if(clock.State.Busy || jobs.Count!=0 || webReads.Count!=0 || loggingIn || importing!=null)continue;
-                ReleaseHostPages();
-                return;
+                if(closing || request.IsCancellationRequested || windowCleanup!=request || hidden!=background)return;
+                if(view?.CoreWebView2 is not {} core || BusyForCleanup || background && !core.IsSuspended)continue;
+                if(background || !startupWebDone)
+                {
+                    webCleanup?.Cancel();
+                    ReleaseWebPages(core.Environment.GetProcessInfos());
+                    startupWebDone=true;
+                }
+                if(background || !startupHostDone && attempt>0)
+                {
+                    ReleaseHostPages();
+                    startupHostDone=true;
+                }
+                if(startupHostDone && startupWebDone)
+                {
+                    hiddenCleaned=background;
+#if DEBUG
+                    if(background)hiddenTrims++;
+#endif
+                    return;
+                }
             }
         }
-        catch(Exception e) when(e is OperationCanceledException or System.ComponentModel.Win32Exception or InvalidOperationException) { }
+        catch(Exception e) when(e is OperationCanceledException or System.ComponentModel.Win32Exception || ViewUnavailable(e)) { }
+        finally
+        {
+            if(windowCleanup==request)windowCleanup=null;
+            request.Dispose();
+        }
     }
+
     void ScheduleWebCleanup()
     {
         if(closing || Option("--no-startup-trim"))return;
         webCleanup?.Cancel();
         webCleanup=CancellationTokenSource.CreateLinkedTokenSource(ending.Token);
-        _=TrimOnce(webCleanup.Token,webCleanup);
+        _=ReleaseAfterWebRead(webCleanup);
     }
-    bool painted;
-    void ScheduleTrim()
-    {
-        if(painted || hidden || firstWindow.IsCancellationRequested || Option("--no-startup-trim"))return;
-        painted=true;
-        _=TrimOnce(firstWindow.Token);
-        _=ReleaseStartupPages(firstWindow.Token);
-    }
-    async Task TrimOnce(CancellationToken token,CancellationTokenSource? cleanup=null)
+
+    async Task ReleaseAfterWebRead(CancellationTokenSource request)
     {
         try
         {
-            await Task.Delay(2000,token);
-            if(closing || token.IsCancellationRequested || hidden && cleanup==null || webReads.Count!=0 || loggingIn)return;
+            await Task.Delay(2000,request.Token);
+            if(closing || request.IsCancellationRequested || webReads.Count!=0 || loggingIn)return;
             var env=await environment.Value;
-            var processes=cleanup==null?env.GetProcessInfos():
-                (await env.GetProcessExtendedInfosAsync()).Where(p=>p.AssociatedFrameInfos.Count==0 &&
-                    p.ProcessInfo.Kind==CoreWebView2ProcessKind.Renderer).Select(p=>p.ProcessInfo).ToArray();
-            if(closing || token.IsCancellationRequested || webReads.Count!=0 || loggingIn)return;
-            // Trim only unused renderers after login or rate reads. The main view shares this environment.
-            foreach(var child in processes)
+            if(closing || request.IsCancellationRequested || webReads.Count!=0 || loggingIn)return;
+            // A pending hidden-window trim owns the whole group. After a later
+            // rate lookup, only trim the group if the main view is still asleep.
+            // A tray-only launch has no main renderer or window cleanup timer.
+            if((view==null || hidden && hiddenCleaned && view.CoreWebView2?.IsSuspended==true) && !BusyForCleanup)
             {
-                try
-                {
-                    using var process=System.Diagnostics.Process.GetProcessById(child.ProcessId);
-                    if(process.ProcessName.Equals("msedgewebview2",StringComparison.OrdinalIgnoreCase))
-                        K32EmptyWorkingSet(process.Handle);
-                }
-                catch(Exception e) when(e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
+                ReleaseWebPages(env.GetProcessInfos());
+#if DEBUG
+                webGroupTrims++;
+#endif
+                return;
             }
+            var processes=await env.GetProcessExtendedInfosAsync();
+            if(closing || request.IsCancellationRequested || webReads.Count!=0 || loggingIn)return;
+            ReleaseWebPages(processes.Where(p=>p.AssociatedFrameInfos.Count==0 &&
+                p.ProcessInfo.Kind==CoreWebView2ProcessKind.Renderer).Select(p=>p.ProcessInfo));
+#if DEBUG
+            webIdleTrims++;
+#endif
         }
-        catch(Exception e) when(e is OperationCanceledException or InvalidOperationException or System.Runtime.InteropServices.COMException or NotImplementedException) { }
+        catch(Exception e) when(e is OperationCanceledException || ViewUnavailable(e)) { }
         finally
         {
-            if(webCleanup==cleanup)webCleanup=null;
-            cleanup?.Dispose();
+            if(webCleanup==request)webCleanup=null;
+            request.Dispose();
         }
     }
     static bool Option(string name) => Environment.GetCommandLineArgs().Contains(name);

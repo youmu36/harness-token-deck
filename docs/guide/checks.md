@@ -20,11 +20,12 @@
 pwsh -NoProfile -File tools/build.ps1 -Group wallet -Offline
 ~~~
 
-界面改动先运行 npm.cmd --prefix src/Web run build。已还原 .NET 依赖后，按需选择窗口场景。markers 验证两种主题和远程账目，memory 记录冷启动、隐藏及恢复的进程采样。
+界面改动先运行 npm.cmd --prefix src/Web run build。已还原 .NET 依赖后，按需选择窗口场景。markers 验证两种主题和远程账目。memory 覆盖快速切回、任务繁忙时推迟回收、前后台网页倍率查询与长时间隐藏。early-memory 在首屏出现约一秒后最小化。两组内存场景分别记录宿主与浏览器的私有工作集、专用提交，以及后台新账目恢复显示的耗时。
 
 ~~~powershell
 pwsh -NoProfile -File tools/smoke.ps1 -Scenario markers
 pwsh -NoProfile -File tools/smoke.ps1 -Scenario memory
+pwsh -NoProfile -File tools/smoke.ps1 -Scenario early-memory
 ~~~
 
 旧库定向测试可用 dotnet run --project tests/Checks -- --sqlite <本机可信的旧版库路径> --group wallet。仅测试进程加载该库。日常按需用 python -X utf8 tools/lint-docs.py 检查文档。

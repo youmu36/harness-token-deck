@@ -1,4 +1,4 @@
-param([switch]$Long,[ValidateSet('memory','markers')][string]$Scenario)
+param([switch]$Long,[ValidateSet('memory','early-memory','markers')][string]$Scenario)
 if ($Long -and $Scenario) { throw '定向检查和长测请选择其一' }
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot)
@@ -12,6 +12,7 @@ if ($Scenario) { $extra += "--$Scenario" }
 $code = $LASTEXITCODE
 $dir = Get-ChildItem .verify/window-* -Directory | Where-Object Name -notlike '*-source' | Sort-Object CreationTime -Descending | Select-Object -First 1
 $dir.FullName
-$report = if ($code) {'failure.txt'} elseif ($Scenario -eq 'memory') {'startup.tsv'} else {'smoke.txt'}
+$report = if ($code) {'failure.txt'} elseif ($Scenario -in 'memory','early-memory') {'startup.tsv'} else {'smoke.txt'}
 Get-Content -LiteralPath (Join-Path $dir.FullName $report)
+if ($report -eq 'startup.tsv') { Get-Content -LiteralPath (Join-Path $dir.FullName 'resources.txt') }
 exit $code

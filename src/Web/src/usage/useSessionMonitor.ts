@@ -1,7 +1,7 @@
 import { computed, watch, type Ref } from 'vue'
 import type { UsagePreferences } from './useUsageReport'
 import type { Monitor } from '../contracts'
-import { hidden, current } from '../state'
+import { hidden, current, restoringUsage } from '../state'
 import { useRead } from '../useRead'
 
 export function useSessionMonitor(key: string, p: UsagePreferences, minute: Ref<number>) {
@@ -22,11 +22,9 @@ export function useSessionMonitor(key: string, p: UsagePreferences, minute: Ref<
     })
   }
   watch(
-    [minute, hidden, () => current.value?.revision],
-    (_, previous) => {
-      if (hidden.value) return
-      if (previous?.[2] !== current.value?.revision || previous?.[1] || monitor.value?.end !== minute.value * 60000)
-        return readMinute(p.session)
+    [minute, hidden, () => current.value?.revision, restoringUsage],
+    () => {
+      if (!hidden.value && !restoringUsage.value) return readMinute(p.session)
     },
     { immediate: true }
   )

@@ -11,8 +11,10 @@ internal partial class Shell
               const marker=bar.querySelector(index?'.cache-loss':'.cache-bust');
               const column=bar.querySelector('i');
               const normal=document.querySelector('.bar:not(:has(em)) i');
-              return marker.offsetHeight===(index?8:10) && (!index||column.offsetHeight>marker.offsetHeight) &&
+              return Math.abs(marker.offsetHeight-bar.offsetHeight*.05)<1 && marker.offsetWidth>0 &&
+                (index?column.offsetHeight>marker.offsetHeight:column.classList.contains('zero')) &&
                 Math.abs(marker.getBoundingClientRect().bottom-bar.getBoundingClientRect().bottom)<1 &&
+                getComputedStyle(marker).zIndex==='1' &&
                 getComputedStyle(column).backgroundImage===getComputedStyle(normal).backgroundImage &&
                 getComputedStyle(marker).backgroundImage!==getComputedStyle(column).backgroundImage;
             })

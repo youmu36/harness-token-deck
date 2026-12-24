@@ -4,6 +4,7 @@ export const overview = ref<Summary[]>([])
 export const error = ref(''),
   notice = ref(''),
   hidden = ref(false),
+  restoringUsage = ref(false),
   now = ref(Date.now()),
   ready = ref(false),
   changing = ref(false)

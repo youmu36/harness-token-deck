@@ -9,11 +9,8 @@ export function firstPaint(mounted: () => boolean) {
   const stop = watch(
     [ready, hidden, activity, mounted],
     (_, __, cleanup) => {
-      if (hidden.value) {
-        stop()
-        return
-      }
-      if (!ready.value || !mounted() || pending.size) return
+      // An early hide cancels the frames. Keep watching until the first visible paint.
+      if (hidden.value || !ready.value || !mounted() || pending.size) return
       let frame = 0
       const idle = window.setTimeout(() => {
         frame = requestAnimationFrame(() => {

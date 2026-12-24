@@ -12,6 +12,17 @@ internal partial class Shell
         await Task.Delay(320);
         await CheckWarningMarkers();
         await Capture("markers-dark");
+        await web.ExecuteScriptAsync("[...document.querySelectorAll('.sources button')].find(b=>b.title.startsWith('Codex ·')).click()");
+        await Task.Delay(300);
+        await Check("""
+            (()=>{
+                const bar=document.querySelector('.bar[aria-label*=上下文压缩]');
+                const marker=bar?.querySelector('.cache-bust');
+                return !!marker && !bar.querySelector('i') && Math.abs(marker.offsetHeight-bar.offsetHeight*.05)<1 &&
+                    document.querySelectorAll('.bar em').length===1 && bar.ariaLabel.includes('命中率 —');
+            })()
+            """);
+        await Capture("markers-compact");
         await Click("供应商与钱包");
         await Click("钱包");
         await web.ExecuteScriptAsync("[...document.querySelectorAll('.account')].find(b=>b.textContent.includes('示例账户')).click()");
@@ -43,7 +54,7 @@ internal partial class Shell
                     Exit(0);
                     return;
                 }
-                if(Option("--memory"))
+                if(Option("--memory") || Option("--early-memory"))
                 {
                     await StartupResources();
                     Exit(0);

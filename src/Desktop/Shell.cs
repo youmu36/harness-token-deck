@@ -80,7 +80,7 @@ internal partial class Shell : Window
     async void Exit(int code = 0)
     {
         if (closing) return;
-        closing = true; firstWindow.Cancel(); ending.Cancel(); tray.Visible = false;
+        closing = true; ending.Cancel(); tray.Visible = false;
         if(view!=null) RememberWindow();
         await clock.DisposeAsync(); await balances.DisposeAsync(); await factors.DisposeAsync(); remoteHttp.Dispose();
         try { await Task.WhenAll(jobs.ToArray()); } catch (Exception) { /* Bridge reports individual errors. */ }

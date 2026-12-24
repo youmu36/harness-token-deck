@@ -8,6 +8,15 @@ public sealed class FactorClock(Ledger ledger,TimeProvider time,Func<Binding,Fac
     ITimer? timer;
     bool periodicEnabled;
     public event Action<string,string?>? Changed;
+    public bool Busy
+    {
+        get
+        {
+            if(!System.Threading.Monitor.TryEnter(gate))return true;
+            try{return pending.Values.Any(p=>!p.Task.IsCompleted);}
+            finally{System.Threading.Monitor.Exit(gate);}
+        }
+    }
     readonly Dictionary<string,long> deadlines=[];
     public void Start()
     {

@@ -83,8 +83,9 @@ static class Continuity
                 db.Create(new(id,id,"USD"));db.Bind(id,"sub2api","https://example.invalid",null);
                 _=clock.Refresh(id);_=clock.Refresh(id);
             }
-            try { check(active.Wait(TimeSpan.FromSeconds(5)) && calls==2,"parallel accounts, single flight per binding"); }
+            try { check(active.Wait(TimeSpan.FromSeconds(5)) && calls==2 && clock.Busy,"parallel accounts, single flight per binding"); }
             finally {hold.Set();clock.Wait().GetAwaiter().GetResult();}
+            check(SpinWait.SpinUntil(()=>!clock.Busy,1000),"balance clock idle after both requests finish");
             time.Step(7200);clock.Tick();clock.Wait().GetAwaiter().GetResult();clock.Tick();
             check(calls==4,"simulated sleep skips missed remote polling cycles");
             clock.DisposeAsync().AsTask().GetAwaiter().GetResult();

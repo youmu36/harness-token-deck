@@ -226,5 +226,16 @@ static class Ledger109Checks
         check(report.Sessions.Single().Tokens==4000000 && first.Sessions.Single().Cost["USD"]==4000,
             "4000 requests, no duplicate cost after 25 incremental reads");
         Console.WriteLine($"Monitor test: first {cold:F2} ms, warm median {timings.Order().ElementAt(12):F2} ms, session detail {detail:F2} ms");
+        time.Step(600);
+        db.Live("Claude Code",new("late","single","Claude_X",at+3999000,new(60000,0,0,100)));
+        sw.Restart();
+        var resumed=db.ReadMonitor("Claude Code",first.Selected);
+        var restore=sw.Elapsed.TotalMilliseconds;
+        sw.Restart();
+        var rolling=db.Usage("Claude Code",true,null,true);
+        check(resumed.Sessions.Single().Tokens==4060100 && resumed.Minutes.Count(m=>m?.Flags==1)==1 &&
+            rolling.Total.Total==4060100 && rolling.Total.Cost["USD"]==4060.1m,
+            "ten-minute restore includes a late cache bust exactly once in the selected session and rolling totals");
+        Console.WriteLine($"4001 requests after idle: monitor {restore:F2} ms, rolling day {sw.Elapsed.TotalMilliseconds:F2} ms");
     }
 }

@@ -50,7 +50,7 @@ internal partial class Shell
         var lines = Enumerable.Range(1,59).Where(i => i%9!=0).Select(i => JsonSerializer.Serialize(new
         {
             type="assistant",sessionId="local",timestamp=time.Value.AddMinutes(-i).ToString("O"),
-            message=new { id="response-"+i,model="claude-test",usage=new { input_tokens=i==4?65000:i==7?55000:5000+(i%8)*1000,cache_read_input_tokens=i==4?3000:20000+i%13*5000,cache_creation_input_tokens=1000,output_tokens=2000 } }
+            message=new { id="response-"+i,model="claude-test",usage=new { input_tokens=i==4?68000:i==7?55000:5000+(i%8)*1000,cache_read_input_tokens=i==4?0:20000+i%13*5000,cache_creation_input_tokens=1000,output_tokens=2000 } }
         }));
         File.WriteAllLines(Path.Combine(folder,"usage.jsonl"),lines.Append(JsonSerializer.Serialize(new
         {
@@ -68,6 +68,21 @@ internal partial class Shell
                 stream=new[]{new{type="text-chunks",time0=now-3000,dt=new[]{2000},texts=new[]{"a","b"}}},
                 usage=new{inputTokens=500,outputTokens=100,cacheReadTokens=800}}})]);
         db.Scan();db.Summarize();
+        if(Option("--markers"))
+        {
+            var logs=Directory.CreateDirectory(Path.Combine(folder,"sessions")).FullName;
+            time.Value=time.Value.AddMinutes(-5);
+            db.Configure("Codex",logs,true,false,true);
+            time.Value=time.Value.AddMinutes(5);
+            var timestamp=time.Value.AddMinutes(-2).ToString("O");
+            File.WriteAllLines(Path.Combine(logs,"rollout-marker.jsonl"),[
+                JsonSerializer.Serialize(new {timestamp,type="session_meta",payload=new {source="vscode",originator="codex_desktop",id="marker"}}),
+                JsonSerializer.Serialize(new {timestamp,type="turn_context",payload=new {model="marker",turn_id="turn"}}),
+                JsonSerializer.Serialize(new {timestamp,type="event_msg",payload=new {type="context_compacted"}}),
+                JsonSerializer.Serialize(new {timestamp,type="token_usage_record",payload=new {response_id="compressed",usage=new {input_tokens=100,output_tokens=10}}})
+            ]);
+            db.Scan();
+        }
     }
     static void SeedCalibration(string root)
     {

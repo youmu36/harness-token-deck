@@ -14,6 +14,7 @@ import {
   visible,
   now,
   hidden,
+  restoringUsage,
   changing,
   ready,
   state,
@@ -83,9 +84,13 @@ listen((d) => {
   if (d.cleanup) error.value = d.cleanup
   const reopening = d.hidden === false && hidden.value
   if (d.hidden != null) {
+    // Coalesce the minute change and the new source revision into one page read.
+    if (d.hidden || reopening) restoringUsage.value = reopening && page.value === names[0]
     hidden.value = d.hidden
     if (d.hidden) {
       lastHiddenUpdate = ++update
+      clearTimeout(batchTimer)
+      batchTimer = undefined
       clearTimeout(toastTimer)
       notice.value = ''
     }
@@ -178,7 +183,8 @@ async function readWallets(id: number) {
 function scheduleReads() {
   if (loading || reading || hidden.value || !ready.value || batchTimer != null || !(localPending || balancePending))
     return
-  batchTimer = window.setTimeout(readChanges, 40)
+  if (restoringUsage.value) void readChanges()
+  else batchTimer = window.setTimeout(readChanges, 40)
 }
 async function readChanges() {
   batchTimer = undefined
@@ -212,6 +218,10 @@ async function readChanges() {
         if (s.revision !== next.revision) usage = true
         Object.assign(s, next)
       }
+      restoringUsage.value = false
+      // Let the visible ledger issue its reads before the balance cards.
+      await nextTick()
+      if (id !== update || hidden.value) return
     }
     if (page.value === names[0] && (balance || usage) && navigation.value.length) {
       const cards = await call<{ id: string; amount: string; source: string }[]>('balanceCards')
@@ -244,6 +254,7 @@ async function readChanges() {
   } catch (e) {
       if (id === update && !(e instanceof Error && e.name === 'AbortError')) error.value = String(e)
   } finally {
+    if (id === update && local) restoringUsage.value = false
     if (id < lastHiddenUpdate) {
       localPending ||= local
       balancePending ||= balance
@@ -268,6 +279,7 @@ export async function refresh() {
     accept(s)
     Object.assign(state.settings, settings)
     Object.assign(state, other)
+    restoringUsage.value = false
     if (!visible.value.some((x) => x.name === source.value))
       source.value = (visible.value.find((x) => x.root) || visible.value[0])?.name || ''
     if (!source.value && page.value === names[0]) page.value = names[4]
@@ -327,6 +339,7 @@ export async function refresh() {
     if (id === update && !(e instanceof Error && e.name === 'AbortError')) error.value = String(e)
   } finally {
     if (id === update) {
+      restoringUsage.value = false
       loading = false
       scheduleReads()
     }
@@ -358,6 +371,7 @@ export async function locate(name: string) {
 }
 const scroll = new Map<string, number>()
 watch(page, async (p, old) => {
+  restoringUsage.value = false
   ready.value = false
   update++
   void call('cancelReads')

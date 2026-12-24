@@ -93,8 +93,43 @@ static class ReportChecks
         check(updated.Revision>before.Revision && updated.Total.Cost["USD"]==2 &&
             db.Details(f with {Revision=before.Revision}).Rows.Count==0,"atomic refresh rejects a late detail page");
     }
+    static void RollingDay(string root,Action<bool,string> check)
+    {
+        var time=new ManualClock();
+        time.Set("2026-12-31T11:00:00+08:00");
+        using var db=new Ledger(Combine(root,"rolling"),time);
+        const string source="Claude Code";
+        db.Configure(source,Scenario.Folder(root,"rolling-input"),true,false,true);
+        db.Create(new("p","Example","USD"));
+        db.Model("m","OpenAI",new("USD",1000,new(1,1,1,1)));
+        db.Switch(source,db.Publish("p","standard",1,["m"]).Id);
+        time.Set("2027-01-01T12:30:15+08:00");
+        long start=db.Now-86400000;
+        void Add(string id,long at,long output)=>db.Live(source,new(id,"s","m",at,new(900,600,0,output),1000));
+        Add("outside",start-1,1);
+        Add("edge",start,100);
+        Add("hour",start+1785000,200);
+        Add("past",db.Now-60000,300);
+        Add("open",db.Now,400);
+        var report=db.Usage(source,true,null,true);
+        check(report.Total is {Count:4,Total:4600,Tps:200} && report.Total.Cost["USD"]==4.6m &&
+            report.Hours.Keys.SequenceEqual(["12-31 12:00","12-31 13:00","01-01 12:00"]) &&
+            report.Hours.Last().Value.Tps==300 && report.Models["m"].Tps==200,
+            "rolling day combines exact lower endpoint, complete hours and open minute across years");
+        Add("future",db.Now+1000,100);
+        check(db.Usage(source,true,null,true).Total is {Count:4,Total:4600,Tps:200},
+            "future facts stay outside rolling totals");
+        time.Step(1);
+        var quick=db.Usage(source,true,null,false,withSpeed:false);
+        check(quick.Total is {Count:4,Total:4600,Tps:null} && quick.Hours.Count==0,
+            "rolling endpoints move within the minute without requesting speed or hour details");
+        db.Save(db.Settings with {Offset=0});
+        check(db.Usage(source,true,null,true).Total is {Count:4,Total:4600,Tps:250},
+            "rolling totals after a billing offset change use exact timestamps");
+    }
     public static async Task Run(string root,ManualClock time,Action<bool,string> check,Action<Action,string> reject)
     {
+        RollingDay(root,check);
         Evidence(root,time,check);
         await ConcurrentReads(root,time,check);
         time.Set("2026-12-15T12:00:00+08:00");
@@ -199,7 +234,14 @@ static class ReportChecks
         check(warm.Sessions.Length==1100 && warm.Selected==keep.Session && stats.Sessions==1024 && stats.Hits>=2048,
             "bounded monitor cache keeps selection and all activity labels");
         time.Step(301);db.Scan(true);
-        check(db.MonitorStats.Sessions==0,"idle monitor summary release");
+        check(db.MonitorStats.Sessions==1,"idle monitor retains only the displayed session");
+        var hits=db.MonitorStats.Hits;
+        var restored=db.ReadMonitor(source,keep.Session);
+        check(db.MonitorStats.Hits==hits+1 && restored.Selected==keep.Session &&
+            restored.Sessions.Length==1100 && restored.Minutes.Count(m=>m!=null)==1,
+            "restore advances selected chart without losing other active sessions");
+        time.Step(3601);db.Scan(true);
+        check(db.MonitorStats.Sessions==0,"expired monitor summary release");
     }
     static void DirectoryOverflow(Ledger db,string source,string root,Action<bool,string> check)
     {

@@ -186,7 +186,9 @@ export type Quote = {
   final: boolean
   threshold?: number | null
   above?: Rates | null
+  additional?: {threshold:number;prices:Rates}[] | null
   peak?: Rates | null
+  peakFactor?: string | null
   startMinute?: number | null
   endMinute?: number | null
   weekdays?: number[] | null

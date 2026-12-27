@@ -63,7 +63,7 @@ public sealed partial class Ledger
                         c.Count++;
                         if(q.Cost(load,v.Factor,singleRequest:false) is not decimal cost)
                         {
-                            c.Reason=q.Threshold!=null?"缺少单请求长度":q.Peak!=null?"缺少计价时点":"负载所需单价不完整";
+                            c.Reason=q.Threshold!=null?"缺少单请求长度":q.Scheduled?"缺少计价时点":"负载所需单价不完整";
                             continue;
                         }
                         // Overview uses the lowest comparable current offer, never a blended currency.

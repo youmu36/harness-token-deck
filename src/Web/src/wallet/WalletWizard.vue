@@ -75,7 +75,7 @@ async function recheck(){
         <small v-if="candidate.maskedAccount">已核对用户 ID {{candidate.maskedAccount}}</small>
         <small>余额观测于 {{date(candidate.observedAt,true)}} · 本次核对有效 5 分钟</small>
       </div>
-      <strong>{{money(candidate.balance,candidate.unit,10)}} <small>{{candidate.unit}}</small></strong>
+      <strong>{{money(candidate.balance,candidate.unit)}} <small>{{candidate.unit}}</small></strong>
     </div>
     <div v-if="expired" class="spread wrap">
       <span class="warning" role="alert">核对已过期，原账目未变。请重新登录后核对余额。</span>
@@ -100,11 +100,11 @@ async function recheck(){
       <p v-if="candidate.renew">已核实为同一账户，沿用原开账时间、历史金额与补记记录。</p>
       <template v-else>
         <div class="spread" v-for="axis in axes"><span>{{labels[axis]}}</span>
-          <b>{{preview[axis]==null?'从现在开始 · 历史待补':money(preview[axis],candidate.unit,10)}}</b>
+          <b>{{preview[axis]==null?'从现在开始 · 历史待补':money(preview[axis],candidate.unit)}}</b>
         </div>
         <p>当前账目将封存为只读。此后以站点余额为准，本机用量继续估算，历史金额只可补增。</p>
       </template>
-      <div class="spread"><span>可用余额</span><b>{{money(preview.before,candidate.unit,10)}} → {{money(preview.after,candidate.unit,10)}}</b></div>
+      <div class="spread"><span>可用余额</span><b>{{money(preview.before,candidate.unit)}} → {{money(preview.after,candidate.unit)}}</b></div>
       <div class="spread">
         <button :disabled="locked" @click="candidate.renew?restart():back()">上一步</button>
         <button class="primary" :disabled="locked" @click="commit('远程钱包已连接')">{{candidate.renew?'确认重新登录':'确认启用远程钱包'}}</button>

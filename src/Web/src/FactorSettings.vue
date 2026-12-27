@@ -4,7 +4,7 @@ import {type SupplierAccount,type PriceGroup,call,catalog,save,date,error} from 
 import Sheet from './Sheet.vue'
 type SitePrices={nonce:string;groups:{group:string;factor:string}[];tokens:{id:number;alias:string;mask:string;group:string}[]}
 const props=defineProps<{account:SupplierAccount;group:PriceGroup}>()
-const emit=defineEmits<{close:[];bind:[]}>()
+const emit=defineEmits<{close:[];bind:[];saved:[]}>()
 const provider=props.account.provider
 const account=computed(()=>props.account.available.remote)
 const saved=computed(()=>catalog.links.find(l=>l.groupId===props.group.id))
@@ -37,7 +37,7 @@ async function lookup(){
 onUnmounted(()=>void call('closeSelection'))
 async function submit(sync:boolean){
  if(!picked.value?.factor||!result.value)return
- if(await save('link',{nonce:result.value.nonce,tokenId:token.value,enabled:enabled.value,sync},sync||enabled.value?'已核对并同步倍率':'已关联，保留本地倍率'))emit('close')
+ if(await save('link',{nonce:result.value.nonce,tokenId:token.value,enabled:enabled.value,sync},sync||enabled.value?'已核对并同步倍率':'已关联，保留本地倍率'))emit('saved')
 }
 async function stop(clear:boolean){
  if(await save(clear?'clearFactor':'pauseFactor',{provider:provider.id,groupId:props.group.id,group:props.group.name},clear?'已解除关联，保留本地倍率':'已暂停，保留关联与当前倍率'))emit('close')

@@ -35,7 +35,7 @@ internal partial class Shell
         await Check("!!document.querySelector('.donut') && !!document.querySelector('.trend path')");
         await web.ExecuteScriptAsync("document.querySelector('[aria-label=筛选]').click()");
         await Task.Delay(160);
-        await Check("document.querySelector('[aria-label=价格组]').options.length===7 && !/\\bv[0-9]/.test(document.querySelector('[aria-label=价格组]').textContent)");
+        await Check("document.querySelector('[aria-label=价格组]').options.length===9 && document.querySelector('[aria-label=价格组]').textContent.includes('标准文本') && !/\\bv[0-9]/.test(document.querySelector('[aria-label=价格组]').textContent)");
         await Click("取消");
         await Check("document.querySelectorAll('.legends button').length>0 && !document.querySelector('details:not([open]) tbody tr')");
         analysisReads=0;web.WebMessageReceived+=CountRequests;

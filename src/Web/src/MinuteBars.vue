@@ -5,7 +5,7 @@ const props=defineProps<{items:(Minute|null)[];end:number}>()
 const active=ref(-1)
 function label(i:number){return date(props.end-(60-i)*60000).slice(-5)}
 function marker(flags:number){
- return flags & (1|4) ? 'cache-bust' : flags & 2 ? 'cache-loss' : ''
+ return flags & 4 ? 'context-compact' : flags & 1 ? 'cache-bust' : flags & 2 ? 'cache-loss' : ''
 }
 function flags({flags}:Minute){
  const cache=flags&1?' · 缓存击穿':flags&2?' · 缓存大量未命中':''

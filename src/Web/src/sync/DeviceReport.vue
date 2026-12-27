@@ -69,33 +69,33 @@ watch([provider, device, first, last, available, refresh, cloudRevision, hidden,
         <div><small>请求</small><strong>{{ count(data.requests) }}</strong></div>
         <div><small>缓存命中率</small><strong>{{ pct(data.hitPercent) }}</strong></div>
         <div><small>平均 TPS</small><strong>{{ data.estimatedSpeed ? '≈ ' : '' }}{{ num(data.tps, 1) }}</strong></div>
-        <div><small>估算成本</small><strong>{{ amounts(data.cost,10) }}</strong></div>
+        <div><small>估算成本</small><strong>{{ amounts(data.cost) }}</strong></div>
       </div>
       <small v-if="Number(data.unknown)" class="warning">{{ data.unknown }} 笔未定价，估算只含已知价格。</small>
       <div v-if="selected" class="fields readings">
         <template v-if="!first && !last && (!device || remote)">
-          <div><small>{{ remote ? data.balanceConflict ? '余额待复核' : '最新有效余额' : '合计余额' }}</small><strong>{{ money(data.balance,unit,10) }}</strong><small v-if="data.observedAt">{{ date(data.observedAt,true) }}</small></div>
-          <div v-if="!device"><small>{{ data.creditPending ? '充值总额 · 历史待补' : '含历史充值' }}</small><strong>{{ money(data.totalCredit,unit,10) }}</strong></div>
-          <div v-if="!device"><small>{{ data.spendPending ? '消费总额 · 历史待补' : '含历史消费' }}</small><strong>{{ money(data.totalSpent,unit,10) }}</strong></div>
+          <div><small>{{ remote ? data.balanceConflict ? '余额待复核' : '最新有效余额' : '合计余额' }}</small><strong>{{ money(data.balance,unit) }}</strong><small v-if="data.observedAt">{{ date(data.observedAt,true) }}</small></div>
+          <div v-if="!device"><small>{{ data.creditPending ? '充值总额 · 历史待补' : '含历史充值' }}</small><strong>{{ money(data.totalCredit,unit) }}</strong></div>
+          <div v-if="!device"><small>{{ data.spendPending ? '消费总额 · 历史待补' : '含历史消费' }}</small><strong>{{ money(data.totalSpent,unit) }}</strong></div>
         </template>
-        <div><small>期间充值</small><strong>{{ data.creditConflict ? '待复核' : money(data.credit,unit,10) }}</strong></div>
-        <div><small>期间赠送</small><strong>{{ data.creditConflict ? '待复核' : money(data.gift,unit,10) }}</strong></div>
-        <div><small>实付</small><strong>{{ data.creditConflict ? '待复核' : amounts(data.paid,10) }}</strong></div>
+        <div><small>期间充值</small><strong>{{ data.creditConflict ? '待复核' : money(data.credit,unit) }}</strong></div>
+        <div><small>期间赠送</small><strong>{{ data.creditConflict ? '待复核' : money(data.gift,unit) }}</strong></div>
+        <div><small>实付</small><strong>{{ data.creditConflict ? '待复核' : amounts(data.paid) }}</strong></div>
         <template v-if="remote">
-          <div><small>已知退款</small><strong>{{ money(data.refund,unit,10) }}</strong></div>
-          <div><small>{{ data.estimatedCharge ? '含余额推算' : '站点消费' }}</small><strong>{{ data.spendConflict ? '待复核' : money(data.actual,unit,10) }}</strong></div>
-          <div><small>正常用量估算</small><strong>{{ money(data.estimate,unit,10) }}</strong></div>
-          <div><small>同范围差额</small><strong>{{ money(data.difference,unit,10) }}</strong></div>
+          <div><small>已知退款</small><strong>{{ money(data.refund,unit) }}</strong></div>
+          <div><small>{{ data.estimatedCharge ? '含余额推算' : '站点消费' }}</small><strong>{{ data.spendConflict ? '待复核' : money(data.actual,unit) }}</strong></div>
+          <div><small>正常用量估算</small><strong>{{ money(data.estimate,unit) }}</strong></div>
+          <div><small>同范围差额</small><strong>{{ money(data.difference,unit) }}</strong></div>
         </template>
         <template v-else>
-          <div><small>已记消费</small><strong>{{ money(data.postedSpend,unit,10) }}</strong></div>
-          <div><small>待结算 · 已扣款</small><strong>{{ money(data.pending,unit,10) }}</strong></div>
+          <div><small>已记消费</small><strong>{{ money(data.postedSpend,unit) }}</strong></div>
+          <div><small>待结算 · 已扣款</small><strong>{{ money(data.pending,unit) }}</strong></div>
         </template>
       </div>
       <div v-if="selected && !remote && !device && !first && !last" class="spread wrap">
         <small v-if="data.calibrationDay" :class="{warning:Number(data.recalculated)}">
           上次校准截至 {{ data.calibrationDay }}
-          <template v-if="Number(data.recalculated)"> · 收到迟到收支，已重算差额 {{ money(data.recalculated,unit,10) }}，请复核</template>
+          <template v-if="Number(data.recalculated)"> · 收到迟到收支，已重算差额 {{ money(data.recalculated,unit) }}，请复核</template>
         </small>
         <button :disabled="status.busy" @click="adjusting = true">校准共同余额</button>
         <SharedBalance v-if="adjusting" :link="selected" :minimum="data.calibrationDay ?? undefined" @close="adjusting = false" />

@@ -24,7 +24,7 @@ const rows=computed(()=>{
  <header>
   <div>
    <small>{{account.available.source}} · {{currency}} <template v-if="account.wallet.missing"> · {{account.wallet.missing}} 笔未定价</template></small>
-   <h1>{{money(account.available.amount,currency,10)}}</h1>
+   <h1>{{money(account.available.amount,currency)}}</h1>
    <small v-if="info.observedAt" :class="{warning:info.status!=='connected'}">
     {{info.status==='replica'?'云端只读副本 · 余额观测于':account.available.remote?.state||'未授权，保留上次读数'}} · {{date(info.observedAt,true)}}
    </small>
@@ -42,19 +42,19 @@ const rows=computed(()=>{
  <div class="metrics">
   <div v-for="[k,v] in rows" :key="k">
    <button class="link history-edit" v-if="editable&&k.startsWith('历史')" @click="emit('correct',k)" :aria-label="'调整'+k">调整</button>
-   <small>{{k}}</small><b>{{money(v,currency,10)}}</b>
+   <small>{{k}}</small><b>{{money(v,currency)}}</b>
    <small class="warning" v-if="(k==='历史充值'&&info.creditPending)||(k==='历史消费'&&info.spendPending)">自开账日起统计，历史待补</small>
-   <small v-if="k==='历史充值'">累计赠送　{{money(account.wallet.gift,currency,10)}}</small>
-   <small class="pending-money" v-if="k==='累计消费'&&local">待处理 {{money(account.pendingSpend,currency,10)}}</small>
-   <small class="pending-money" v-if="k==='累计充值'">待核对 {{money(account.pendingReceipt,currency,10)}}</small>
+   <small v-if="k==='历史充值'">累计赠送　{{money(account.wallet.gift,currency)}}</small>
+   <small class="pending-money" v-if="k==='累计消费'&&local">待处理 {{money(account.pendingSpend,currency)}}</small>
+   <small class="pending-money" v-if="k==='累计充值'">待核对 {{money(account.pendingReceipt,currency)}}</small>
   </div>
  </div>
  <small v-if="local&&Number(account.pendingSpend)">待处理消费已扣款，分支结算后计入累计消费。</small>
  <div v-if="!local" class="row wrap evidence">
-  <span>本机估算 <b>{{money(info.estimate,currency,10)}}</b></span>
-  <span>{{info.basis==='仅余额'?'仅余额 · 实扣':info.basis}} <b>{{money(info.actual,currency,10)}}</b></span>
-  <span>同范围差额 <b>{{money(info.difference,currency,10)}}</b></span>
-  <span>实付 <b>{{amounts(info.paidByUnit,10)}}</b></span>
+  <span>本机估算 <b>{{money(info.estimate,currency)}}</b></span>
+  <span>{{info.basis==='仅余额'?'仅余额 · 实扣':info.basis}} <b>{{money(info.actual,currency)}}</b></span>
+  <span>同范围差额 <b>{{money(info.difference,currency)}}</b></span>
+  <span>实付 <b>{{amounts(info.paidByUnit)}}</b></span>
   <small>站点余额独立更新，本机估算不扣款。缺少同范围证据时不计算差额。</small>
   <div class="row wrap" v-if="!frozen&&account.available.remote&&!account.available.remote.needsLogin&&['New API','sub2api 账户'].includes(account.available.remote.kind)">
     <button class="link" :disabled="info.receipts?.state==='running'" @click="save('reviewRecent',{provider:account.provider.id},'已提交到账核对')">核对近期到账</button>

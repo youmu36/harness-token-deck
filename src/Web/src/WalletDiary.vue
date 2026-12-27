@@ -96,7 +96,7 @@ watch(
                   >{{ d.expense.source }} {{ d.expense.through ? date(d.expense.through).slice(-5) : '' }}</small
                 ><small v-else-if="d.missing">{{ d.missing }} 笔未计价</small>
                 <small v-if="diaryRemote && +d.suspectedOtherDevice > 0" class="warning">
-                  疑似其他设备消费 {{ money(d.suspectedOtherDevice, provider.currency, 10) }}
+                  疑似其他设备消费 {{ money(d.suspectedOtherDevice, provider.currency) }}
                 </small>
               </td>
               <template v-if="diaryRemote"

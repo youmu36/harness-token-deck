@@ -48,9 +48,9 @@ async function submit() {
       <template v-else>
         <span>截至 {{ preview.through }} · 已读取 {{ preview.devices }} 台设备的发布版本</span>
         <div class="review stack">
-          <div class="spread"><span>原合计余额</span><b>{{ money(preview.before,link.unit,10) }}</b></div>
-          <div class="spread"><span>目标余额</span><b>{{ money(preview.target,link.unit,10) }}</b></div>
-          <div class="spread"><span>本次差额</span><b>{{ money(preview.delta,link.unit,10) }}</b></div>
+          <div class="spread"><span>原合计余额</span><b>{{ money(preview.before,link.unit) }}</b></div>
+          <div class="spread"><span>目标余额</span><b>{{ money(preview.target,link.unit) }}</b></div>
+          <div class="spread"><span>本次差额</span><b>{{ money(preview.delta,link.unit) }}</b></div>
         </div>
         <small>截止日以前的收支若有补录，将重算差额并提示复核。之后的新收支正常计入。</small>
       </template>

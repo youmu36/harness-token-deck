@@ -1,4 +1,5 @@
 using Deck;
+using System.Text.Json;
 using System.Net;
 
 static class ModelImportChecks
@@ -33,6 +34,11 @@ static class ModelImportChecks
             db.Model("final","待分组",new("USD",1000000,new(9,1,1,1),Final:true));
             db.Model("yuan","待分组",new("CNY",1000000,new(9,1,1,1)));
             var group=db.Publish("p","main",.12m,["old"]);
+            reject(()=>db.CreateGroups("p",[new("first",1),new("bad",-1)],[]),"invalid last row rolls back all new groups");
+            reject(()=>db.CreateGroups("p",[new("first",1),new(" first ",2)],[]),"reject duplicate batch names");
+            reject(()=>db.CreateGroups("p",[new("main",2)],[]),"batch cannot replace an existing price group");
+            var batch=db.CreateGroups("p",[new("first",.4m),new("second",1)],new() {["old"]=group.Quotes["old"]});
+            check(batch.Distinct().Count()==2 && db.Version(group.Id).Factor==.12m,"independent batch IDs and existing quote unchanged");
             var plan=db.PreviewPrices(address,catalog);
             int Index(string name)=>Array.FindIndex(plan.Rows,r=>r.Name==name);
             check(plan.Rows[Index("old")] is {Status:"更新",After:{Threshold:200000,Prices:{Input:2,Read:.12m,Write:.32m}}} &&
@@ -54,7 +60,7 @@ static class ModelImportChecks
             var next=db.Publish("p","normal",.12m,["gpt-test"]);
             check(db.Compare(next.Id,"gpt-test",new(1000000,0,0,0))==.24m && QuoteOf("gpt-test").Prices.Input==2,
                 "2 USD per million times .12 exactly once at billing");
-            var stale=db.PreviewPrices(address,new([new("first",new(1,1,1,1)),new("second",new(1,1,1,1))],0));
+            var stale=db.PreviewPrices(address,new([new("first",new("USD",1000000,new(1,1,1,1))),new("second",new("USD",1000000,new(1,1,1,1)))],0));
             db.Model("second","待分组",null);
             reject(()=>db.ImportPrices(stale,[0,1]),"reject stale preview");
             check(db.One("SELECT 1 FROM models WHERE name='first'")==null,"batch rollback preserves original pool");
@@ -69,6 +75,7 @@ static class ModelImportChecks
             check(handler.Paths.Last()=="/api/v1/channels/available" && handler.Authorized==2 && handler.Identified==1 &&
                 subList.Models.First().Prices==new Rates(3,.3m,3.75m,15) &&
                 subList.Models.Skip(1).All(x=>x.Prices==null),"sub2api per-token USD, no rate multiplier or unsupported intervals");
+            await Advanced(db,client,sub,handler,check,reject);
             var before=handler.Paths.Count;
             db.Scan();db.Catalog();db.Wallets();db.PublishedStats(new());db.Links();
             check(handler.Paths.Count==before && db.Links().Length==0,"local queries and scans never schedule model imports");
@@ -79,10 +86,72 @@ static class ModelImportChecks
         check(Ledger.Unpack<Quote>(copy.One("SELECT quote FROM models WHERE name='gpt-test'")).Prices.Input==2,
             "model prices persist without remote refresh");
     }
+    static async Task Advanced(Ledger db,RemoteClient client,Binding sub,CatalogHandler handler,
+        Action<bool,string> check,Action<Action,string> reject)
+    {
+        var prices=new Dictionary<string,string>
+        {
+            ["tiered"]="len <= 32000 ? tier('first',p*1+c*4+cr*.1) : (len <= 128000 ? tier('mid',p*2+c*6+cr*.2) : tier('last',p*3+c*9+cr*.3))",
+            ["overnight"]="(tier(\"base\", p * 3 + c * 15)) * (hour(\"Asia/Shanghai\") >= 21 || hour(\"Asia/Shanghai\") < 6 ? 0.5 : 1)",
+            ["combined"]="(len <= 200000 ? tier('normal',p*2+c*8) : tier('long',p*4+c*15)) * (hour('Asia/Shanghai') >= 20 ? 0.5 : 1)",
+            ["weekend"]="(tier('base', p * 2 + c * 8)) * (weekday('Asia/Shanghai') == 6 ? .8 : 1) * (weekday('Asia/Shanghai') == 0 ? .8 : 1)",
+            ["daily"]="hour('Asia/Shanghai') < 8 ? tier('early',p*.5+c*.75) : tier('day',p*2+c*5)",
+            ["long-write"]="len <= 200000 ? tier('normal',p*3+c*15+cc*3.75+cc1h*6) : tier('long',p*6+c*22.5+cc*7.5+cc1h*12)",
+            ["bad-zone"]="hour('UTC') < 8 ? tier('early',p*1+c*2) : tier('day',p*2+c*5)",
+            ["bad-condition"]="len < 100 && c > 10 ? tier('low',p*1+c*2) : tier('high',p*3+c*4)",
+            ["not-token"]="tier('request',fixed(.02))",
+            ["partial"]="tier('base',p*1+c*3)+other(5)"
+        };
+        var json=JsonSerializer.SerializeToElement(new {success=true,data=prices.Select(x=>new
+            {model_name=x.Key,quota_type=0,billing_mode="tiered_expr",billing_expr=x.Value})});
+        var site=new SiteCatalogParser(default).NewApi(json,500000);
+        Quote? Get(string name)=>site.Models.Single(m=>m.Name==name).Quote;
+        check(Get("tiered") is {Threshold:32000,Above.Input:2,Additional:[{Threshold:128000,Prices.Input:3}]} &&
+            Get("tiered")!.Cost(new(32000,0,0,0),1)==.032m && Get("tiered")!.Cost(new(128001,0,0,0),1)==.384003m,
+            "New API multiple whole-input tiers, exact boundary and no quota scaling");
+        check(Get("overnight") is {Peak.Output:7.5m,Prices.Read:3,Hours.Length:9} &&
+            Get("overnight")!.Cost(new(1000000,0,0,0),1,359,true,1)==1.5m &&
+            Get("overnight")!.Cost(new(1000000,0,0,0),1,360,true,1)==3 &&
+            Get("weekend") is {Peak.Input:1.6m,Weekdays:[6,7]} && Get("daily") is {Peak.Input:.5m,Prices.Input:2},
+            "New API time rules preserve overnight, weekend and alternate prices");
+        check(Get("combined") is {PeakFactor:.5m,Threshold:200000} &&
+            Get("combined")!.Cost(new(300000,0,0,0),.5m,1200,true,1)==.3m &&
+            Get("combined")!.Cost(new(300000,0,0,0),.5m,1199,true,1)==.6m,
+            "scheduled pricing scales the matching tier before applying the group rate");
+        check(site.Models.Count(m=>m.Quote==null)==4,"unsupported conditions, invalid zones and per-call formulas never become free");
+        var plan=db.PreviewPrices(sub,site);
+        check(plan.Rows.Single(r=>r.Name=="long-write") is {Review:true,Safe:false,Selectable:true,After.Above.Write:7.5m},"separate long-lived writes require explicit review of standard prices");
+        db.ImportPrices(plan,plan.Rows.Select((r,i)=>r.Selectable?i:-1).Where(i=>i!=-1).ToArray());
+        check(db.PreviewPrices(sub,site).Rows.Count(r=>r.Status=="相同")==6,"repeated advanced imports compare full schedules by value");
+        var group=db.Publish("p","advanced",.5m,["tiered","overnight"]);
+        check(group.Quotes["tiered"].Cost(new(40000,0,0,0),group.Factor)==.04m,"imported tier enters a group with exactly one multiplier");
+
+        handler.Pages=true;
+        var subCatalog=await client.ModelPrices(sub,default);
+        check(handler.Paths.Last()=="/api/v1/channels/available" && handler.LastQuery=="?page=2&page_size=1",
+            "sub2api page metadata fetches remaining channels");
+        var glm=db.PreviewPrices(sub,subCatalog);
+        var row=glm.Rows.Single(r=>r.Name=="glm-5");
+        check(row is {Company:"智谱",Category:"智谱",After:{Threshold:64000,Prices.Input:1.123456m,Above.Output:8}} &&
+            row.After.Cost(new(64000,0,0,0),1)==.071901184m && row.After.Cost(new(64001,0,0,0),1)==.128002m,
+            "GLM intervals with no base and a duplicate unpriced channel retain precision");
+        check(glm.Rows.Single(r=>r.Name=="z-ai/glm-4.7") is {Company:"智谱",After:{Prices.Input:2,Above.Input:5,Above.Output:9,Above.Read:.5m}},
+            "sub2api named model inherits cache fields and honors interval multipliers");
+        check(glm.Rows.Single(r=>r.Name=="glm-4.6") is {After:{StartMinute:1320,EndMinute:390,Peak.Input:1,Peak.Output:3}},
+            "sub2api model-specific time pricing is separate from group peak rates");
+        var conflict=glm.Rows.Select((r,i)=>(r,i)).Where(x=>x.r.Name=="glm-4-air").ToArray();
+        check(conflict.Length==2 && conflict.All(x=>x.r.ChooseChannel && x.r.Selectable),"distinct GLM channel prices need a user choice");
+        reject(()=>db.ImportPrices(glm,conflict.Select(x=>x.i).ToArray()),"two prices for one model cannot be submitted");
+        check(db.ImportPrices(glm,[Array.IndexOf(glm.Rows,row),conflict[1].i]).Added==2 &&
+            db.Publish("p","GLM",1,["glm-5"]).Quotes["glm-5"].Above?.Input==2,"user-selected GLM tiers persist");
+    }
+
     sealed class CatalogHandler : HttpMessageHandler
     {
         public List<string> Paths=[];
         public int Authorized,Identified;
+        public bool Pages;
+        public string LastQuery="";
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage req,CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
@@ -90,7 +159,7 @@ static class ModelImportChecks
             if(req.Headers.Authorization!=null)Authorized++;
             if(req.Headers.Contains("New-Api-User"))Identified++;
             var path=req.RequestUri!.AbsolutePath;
-            Paths.Add(path);
+            Paths.Add(path);LastQuery=req.RequestUri.Query;
             var json=path switch
             {
                 "/store/api/status"=>"""{"success":true,"data":{"quota_per_unit":500000}}""",
@@ -112,6 +181,24 @@ static class ModelImportChecks
                   {"model_name":"yuan","model_ratio":1,"completion_ratio":3,"quota_type":0},
                   {"model_name":"  "}
                 ]}
+                """,
+                "/api/v1/channels/available" when Pages && LastQuery==""=>"""
+                {"code":0,"data":{"total":2,"page":1,"page_size":1,"items":[{"name":"A","platforms":[
+                  {"platform":"openai","supported_models":[{"name":"GLM_5","pricing":null},
+                  {"name":"glm-4-air","pricing":{"billing_mode":"token","input_price":1e-6,"output_price":2e-6}}]}]}]}}
+                """,
+                "/api/v1/channels/available" when Pages=>"""
+                {"code":0,"data":{"total":2,"page":2,"page_size":1,"items":[{"name":"B","platforms":[
+                  {"platform":"openai","groups":[{"rate_multiplier":0.1,"peak_rate_enabled":true}],"supported_models":[
+                  {"name":"glm-4-air","pricing":{"billing_mode":"token","input_price":3e-6,"output_price":4e-6}},
+                  {"name":"glm-5","pricing":{"billing_mode":"token","intervals":[
+                    {"min_tokens":64000,"max_tokens":null,"input_price":2e-6,"output_price":8e-6,"cache_read_price":2e-7},
+                    {"min_tokens":0,"max_tokens":64000,"input_price":"1.123456e-6","output_price":4e-6,"cache_read_price":1e-7}]}},
+                  {"name":"z-ai/GLM-4.7","pricing":{"input_price":2e-6,"cache_read_price":5e-7,"output_price":6e-6,
+                    "intervals":[{"min_tokens":200000,"input_multiplier":2.5,"output_price":9e-6}]}},
+                  {"name":"glm-4.6","pricing":{"billing_mode":"token","input_price":2e-6,"output_price":6e-6,
+                    "time_pricing":{"timezone":"Asia/Shanghai","periods":[{"start_time":"22:00","end_time":"06:30:00","multiplier":0.5}]}}}
+                ]}]}]}}
                 """,
                 "/api/v1/channels/available"=>"""
                 {"code":0,"data":[{"platforms":[{"groups":[{"rate_multiplier":0.2}],"supported_models":[

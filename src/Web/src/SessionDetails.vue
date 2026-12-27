@@ -60,7 +60,7 @@ async function turn(by:number){
      <span><b>{{num(s.tokens)}}</b> Token</span>
      <span>{{num(s.count)}} 笔 · {{Object.keys(s.branches).length}} 个分支</span>
     </span>
-    <span class="price"><small>估算{{s.unknown?'小计':'成本'}}</small><strong>{{amounts(s.cost,10)}}</strong>
+    <span class="price"><small>估算{{s.unknown?'小计':'成本'}}</small><strong>{{amounts(s.cost)}}</strong>
      <small class="warning" v-if="s.unknown">{{s.unknown}} 笔未定价</small>
     </span>
    </summary>
@@ -68,7 +68,7 @@ async function turn(by:number){
    <div class="spread wrap" v-for="(b,no) in s.branches" :key="no">
     <b>分支 {{no}}</b><small>{{date(b.first)}} – {{date(b.last)}}</small>
     <span>{{num(b.count)}} 笔 · {{num(b.tokens)}} Token</span>
-    <span>{{amounts(b.cost,10)}} <small v-if="b.unknown">{{b.unknown}} 笔未定价</small></span>
+    <span>{{amounts(b.cost)}} <small v-if="b.unknown">{{b.unknown}} 笔未定价</small></span>
    </div>
    </template>
   </details>

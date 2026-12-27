@@ -7,10 +7,13 @@ namespace Deck;
 public record PriceChange(string Name,string Category,Quote? Before,Quote? After,string Status,string? Note)
 {
     public string Company {get;init;}="";
-    public bool Safe => Status is "新增" or "补价";
-    public bool Selectable => Safe || Status=="更新";
+    public string? Channel {get;init;}
+    public bool ChooseChannel {get;init;}
+    public bool Review {get;init;}
+    public bool Safe => !Review && !ChooseChannel && (Status is "新增" or "补价");
+    public bool Selectable => Status is "新增" or "补价" or "更新";
 }
-public record PricePreview(string Id,string Provider,string Binding,PriceChange[] Rows,int Invalid);
+public record PricePreview(string Id,string Provider,string Binding,PriceChange[] Rows,int Invalid,int Offset);
 public record ImportResult(int Added,int Filled,int Updated,int Skipped);
 
 public sealed partial class Ledger
@@ -23,6 +26,7 @@ public sealed partial class Ledger
             var old=StreamRows("SELECT name,category,quote FROM models",cancel).ToDictionary(r=>(string)r[0]!);
             var categories=Rows("SELECT name FROM categories").Select(r=>(string)r[0]!).ToHashSet();
             var changes=new List<PriceChange>();
+            var choices=catalog.Models.GroupBy(m=>m.Name).Where(g=>g.Count()>1).Select(g=>g.Key).ToHashSet();
             foreach(var model in catalog.Models)
             {
                 cancel.ThrowIfCancellationRequested();
@@ -43,19 +47,31 @@ public sealed partial class Ledger
                 }
                 // Missing remote fields must not erase a locally supplied cache price.
                 var rates=prices with {Read=prices.Read??before?.Prices.Read,Write=prices.Write??before?.Prices.Write??0};
-                var after=before==null ? new Quote("USD",1000000,rates) : before with {Prices=rates};
-                bool missing=before==null || before is { Above:null,Peak:null,Prices:{Input:null,Output:null,Read:null,Write:null} };
-                var status=row==null?"新增":missing?"补价":before!.Prices==rates?"相同":"更新";
+                var remote=model.Quote!;
+                var advanced=remote.Above!=null || remote.Scheduled;
+                var after=(advanced?remote:before??remote) with {Prices=rates};
+                if(advanced)
+                {
+                    Rates? Fill(Rates? r)=>r==null?null:r with {Write=r.Write??0};
+                    after=after with {Peak=Fill(remote.Peak),Above=Fill(remote.Above),
+                        Additional=remote.Additional?.Select(step=>step with {Prices=Fill(step.Prices)!}).ToArray()};
+                }
+                bool missing=before==null || before is { Above:null,Scheduled:false,Prices:{Input:null,Output:null,Read:null,Write:null} };
+                var status=row==null?"新增":missing?"补价":before!.SameAs(after)?"相同":"更新";
                 var notes=new List<string>();
                 if(prices.Read==null)notes.Add(rates.Read==null?"命中价未知":"沿用命中价");
                 if(prices.Write==null)notes.Add(before?.Prices.Write==null?"创建默认 0":"沿用创建价");
-                if(before?.Peak!=null || before?.Above!=null)notes.Add("保留高级规则");
+                if(model.Issue!=null)notes.Add(model.Issue);
+                if(before?.Scheduled==true || before?.Above!=null)
+                    notes.Add(!advanced?"保留本地规则":status=="更新"?"用站点规则替换本地规则":"规则相同");
+                if(advanced && (after.Above is {Read:null} || after.Peak is {Read:null} || after.Additional?.Any(s=>s.Prices.Read==null)==true))
+                    notes.Add("部分命中价未知，组内需补齐");
                 changes.Add(new(name,category,before,after,status,string.Join(" · ",notes)));
             }
-            var rows=changes.Select((c,i)=>c with {Company=catalog.Models[i].Company??Group(c.Name)})
+            var rows=changes.Select((c,i)=>c with {Company=catalog.Models[i].Company??Group(c.Name),Channel=catalog.Models[i].Channel,ChooseChannel=choices.Contains(c.Name),Review=catalog.Models[i].Review})
                 .GroupBy(c=>c.Company,StringComparer.OrdinalIgnoreCase)
                 .SelectMany(group=>group.OrderBy(c=>c.Status=="跳过")).ToArray();
-            return new(Id(),account.Provider,account.Id,rows,catalog.Invalid);
+            return new(Id(),account.Provider,account.Id,rows,catalog.Invalid,Settings.Offset);
         }
     }
     public ImportResult ImportPrices(PricePreview preview,int[] selection,CancellationToken cancel=default)
@@ -64,9 +80,11 @@ public sealed partial class Ledger
         var chosen=selection;
         Require(chosen.Length>0 && chosen.Distinct().Count()==chosen.Length && chosen.All(i=>i>=0 && i<rows.Length && rows[i].Selectable),
             "请重新选择要导入的报价");
+        Require(chosen.DistinctBy(i=>rows[i].Name).Count()==chosen.Length,"同名模型只能选择一个渠道的报价");
         int added=0,filled=0,updated=0;
         Write(()=>
         {
+            Require(preview.Offset==Settings.Offset || !chosen.Any(i=>rows[i].After!.Scheduled),"账务时区已改变，请重新预览分时价格");
             Require(preview.Binding=="public" || LookupSite(preview.Provider).Id==preview.Binding,"远程账户已更换，请重新读取");
             foreach(var index in chosen)
             {

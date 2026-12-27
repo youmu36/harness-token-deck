@@ -78,6 +78,10 @@ internal partial class Shell
                     throw new Exception("expected account grant");
                 object sub=request.RequestUri.AbsolutePath switch
                 {
+                    "/api/v1/channels/available"=>new[] {new {name="兼容平台",platforms=new[] {new {platform="openai",supported_models=new[] {
+                        new {name="GLM-5",pricing=new {billing_mode="token",input_price=.000001123456m,output_price=.000004m,
+                            cache_read_price=.0000001m, intervals=new[]{new {min_tokens=64000,input_multiplier=2,output_price=.000008m}}}}
+                    }}}}},
                     "/api/v1/auth/me"=>new {id=81,status="active",balance=17.5m},
                     "/api/v1/groups/available"=>new[]{new {id=7,name="演示组",rate_multiplier=1.5m}},
                     "/api/v1/groups/rates"=>new Dictionary<string,decimal>{{"7",.35m}},
@@ -102,6 +106,7 @@ internal partial class Shell
                 "/api/pricing"=>new object[]{
                     new {model_name="gpt-sample",quota_type=0,model_ratio=1,completion_ratio=5,cache_ratio=.1m},
                     new {model_name="claude-test",quota_type=0,model_ratio=1.5m,completion_ratio=5,cache_ratio=.1m,create_cache_ratio=1.25m},
+                    new {model_name="gpt-night",quota_type=0,billing_mode="tiered_expr",billing_expr="(tier('base',p*2+c*8)) * (hour('Asia/Shanghai') < 8 ? .5 : 1)"},
                     new {model_name="example-image",quota_type=1,model_price=.01m}
                 },
                 "/api/user/self"=>new {id=22,quota=5000000,used_quota=0},

@@ -56,7 +56,7 @@ internal partial class Shell
             [...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='校准本地余额').click()
             """);
         await Task.Delay(400);
-        await Confirm("调整 0.0000000001");
+        await Confirm("调整 $0，确认");
         if (ledger.Wallets().Accounts.Single(x=>x.Provider.Id=="exact").Wallet.Balance!=9007199254740993.3123456790m)
             throw new Exception("decimal round-trip");
         await Click("更正账目");

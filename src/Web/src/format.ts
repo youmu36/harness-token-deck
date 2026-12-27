@@ -33,12 +33,12 @@ export function short(n?: number | null) {
 export function pct(n?: number | string | null) {
   return n == null ? '—' : num(n, 1) + '%'
 }
-export function money(n: number | string | null | undefined, c = 'USD', places = 4) {
+export function money(n: number | string | null | undefined, c = 'USD', places: 2 | 4 = 4) {
   if (n == null || (typeof n === 'number' && !Number.isFinite(n))) return '—'
   const raw =
     typeof n === 'number' ? n.toLocaleString('en-US', { useGrouping: false, maximumFractionDigits: 20 }) : n
   const [whole, frac = ''] = raw.replace(/^-/, '').split('.')
-  const digits = places === 2 ? frac.slice(0, 2).padEnd(2, '0') : frac.slice(0, places).replace(/0+$/, '')
+  const digits = places === 2 ? frac.slice(0, 2).padEnd(2, '0') : frac.slice(0, 4).replace(/0+$/, '')
   const sign = raw.startsWith('-') && (+whole || +digits) ? '-' : ''
   return (
     sign +
@@ -47,10 +47,10 @@ export function money(n: number | string | null | undefined, c = 'USD', places =
     (digits ? '.' + digits : '')
   )
 }
-export function amounts(map: Record<string, string>, places = 4) {
+export function amounts(map: Record<string, string>) {
   return (
     Object.entries(map)
-      .map(([c, v]) => money(v, c, places))
+      .map(([c, v]) => money(v, c))
       .join(' / ') || '—'
   )
 }

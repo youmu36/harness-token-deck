@@ -28,6 +28,13 @@ static partial class SyncChecks
         var p=a.PreviewLink("a","A");
         check(p.Days==months && p.First=="2022-01-01" && p.Last=="2026-12-01","first preview includes the full authorized historical range");
         var link=a.ConfirmLink(p.PreviewId,"a");
+        check(!a.ReadyForPeriodicSync(),"active branch postpones periodic sync");
+        try{await new SyncCoordinator(a,storage,periodic:true).RunAsync();throw new Exception("active upload");}
+        catch(SyncDeferredException){check(storage.Writes==0 && a.HasSyncPending,"defer keeps pending changes");}
+        time.Step(480);
+        check(!a.ReadyForPeriodicSync(),"quiet branches still need settlement");
+        a.Scan();
+        check(a.ReadyForPeriodicSync(),"settled branch releases periodic sync");
         var publisher=new SyncCoordinator(a,storage);
         var before=GC.GetTotalAllocatedBytes();
         var timer=Stopwatch.StartNew();
@@ -71,7 +78,13 @@ static partial class SyncChecks
         await publisher.RunAsync();
         reads=storage.Reads;
         var scope=a.Identity!.Scope;
-        a.ChangeSync(a.Identity.Settings with {Remind=true,Periodic=true,Startup=true});
+        check(Ledger.Unpack<SyncSettings>("""{"alias":"old","periodic":true}""") is {Periodic:true,IntervalHours:8},"old periodic value uses eight hours");
+        reject(()=>a.ChangeSync(a.Identity.Settings with {IntervalHours=6}),"only supported intervals are accepted");
+        foreach(var hours in new[]{4,8,24})
+        {
+            a.ChangeSync(a.Identity.Settings with {Remind=true,Periodic=true,Startup=true,IntervalHours=hours});
+            check(a.Identity.Settings.IntervalHours==hours,"periodic interval preserved");
+        }
         check(!a.HasSyncPending && a.Identity.Scope==scope,"local scheduling preferences create no upload or privacy-scope revision");
         var idle=await publisher.RunAsync();
         check(idle.Uploaded==0 && storage.Writes==writes && storage.Reads==reads,"no payload transfer while the five-year ledger is idle");

@@ -4,7 +4,7 @@ using static Deck.SyncValidation;
 
 namespace Deck;
 
-public sealed class SyncCoordinator(Ledger ledger,ISyncStore store,SyncIdentity? authorized=null)
+public sealed class SyncCoordinator(Ledger ledger,ISyncStore store,SyncIdentity? authorized=null,bool periodic=false)
 {
     readonly object gate=new();
     Task<SyncResult>? running;
@@ -22,6 +22,7 @@ public sealed class SyncCoordinator(Ledger ledger,ISyncStore store,SyncIdentity?
     {
         var owner=ledger.Identity??throw new InvalidDataException("尚未连接云同步");
         if(authorized!=null)ledger.RequireScope(authorized);
+        if(periodic && !ledger.ReadyForPeriodicSync())throw new SyncDeferredException();
         if(!pullOnly)ledger.Summarize(cancel);
         ledger.RequireScope(owner);
         ledger.DropOrphanParts(owner);
@@ -32,7 +33,7 @@ public sealed class SyncCoordinator(Ledger ledger,ISyncStore store,SyncIdentity?
         owner=await CheckLocal(owner,local,cancel);
         var (downloaded,skipped)=await new SyncPull(ledger,store).Read(owner,commits,cancel);
         int uploaded=0;
-        var frozen=pullOnly?null:ledger.FreezeSync(owner,cancel);
+        var frozen=pullOnly?null:ledger.FreezeSync(owner,cancel,periodic);
         if(frozen!=null && frozen.Manifest.CommitId==local?.Id)
         {
             // Recovery after a lost acknowledgement only needs the already visible manifest.

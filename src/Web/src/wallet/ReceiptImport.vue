@@ -90,8 +90,8 @@ async function accept(){
    <button type="submit" class="primary" :disabled="pending">{{pending?'正在读取…':'打开只读窗口'}}</button></div>
  </form>
  <template v-else-if="preview">
-  <p>已记本金 {{money(preview.before,unit,10)}}，核对后 {{money(preview.after,unit,10)}}。</p>
-  <h2>差额 {{money(preview.delta,unit,10)}}</h2>
+  <p>已记本金 {{money(preview.before,unit)}}，核对后 {{money(preview.after,unit)}}。</p>
+  <h2>差额 {{money(preview.delta,unit)}}</h2>
   <p v-if="preview.outcome==='rejected'" class="warning">低于已记金额，请复核范围，不能调低历史。</p>
   <p v-else>{{history?'只补开账前的充值差额，不计入当日收支。':'同一笔凭据只采用一次，保留已确认的分类。'}}站点余额保持不变。</p>
   <div class="spread"><button @click="back" :disabled="pending">返回预览</button>
@@ -99,9 +99,9 @@ async function accept(){
  </template>
  <template v-else>
   <div class="spread wrap">
-   <div><small>充值本金</small><b>{{money(result.credit,unit,10)}}</b></div>
-   <div><small>赠送</small><b>{{money(result.gift,unit,10)}}</b></div>
-   <div><small>实付</small><b>{{amounts(result.paid,10)}}</b></div>
+   <div><small>充值本金</small><b>{{money(result.credit,unit)}}</b></div>
+   <div><small>赠送</small><b>{{money(result.gift,unit)}}</b></div>
+   <div><small>实付</small><b>{{amounts(result.paid)}}</b></div>
    <div><small>{{result.count}} 条 · 已排除 {{result.excluded}}</small><b>待核对 {{result.pending}}</b></div>
   </div>
   <small>已读取 {{result.pages}} 页 · {{result.complete?'列表已读完':'覆盖不足，仅供参考'}}
@@ -118,7 +118,7 @@ async function accept(){
   <div class="ledger-scroll stack" :key="result.page">
    <div v-for="item in result.rows" class="spread wrap movement" :key="item.index">
     <div>{{date(item.at,true)}}<small>{{item.kind==='excluded'?'已排除':item.issue||({credit:'充值',gift:'赠送',mixed:'混合',excluded:'已排除'} as Record<string,string>)[item.kind]}}</small></div>
-    <span>到账 {{money(item.amount,unit,10)}} · 实付 {{item.kind==='gift'?'—':money(item.paid,item.unit||'',10)}}</span>
+    <span>到账 {{money(item.amount,unit)}} · 实付 {{item.kind==='gift'?'—':money(item.paid,item.unit||'')}}</span>
     <button @click="row=item" :disabled="pending||(item.kind==='excluded'&&item.blocked)">{{item.review?'核对':'调整'}}</button>
    </div>
   </div>

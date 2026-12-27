@@ -9,11 +9,11 @@
 | 采集、日志解析、首次定位与会话 | usage |
 | 余额、到账、消费归属与日记账 | wallet |
 | 账户登录、令牌与网页倍率 | accounts |
-| 报价、计价和模型导入 | pricing |
+| 报价、输入多档与分时、渠道缺价及冲突、批量建组事务 | pricing |
 | 统计快照、分析、监控容量与分页 | reports |
 | 保留、升级、恢复、发布事务 | storage |
 | 时钟、监听、托盘与重试 | scheduling |
-| 设备合并、冻结重试、跨月续传、模拟 Graph | sync |
+| 设备合并、定时间隔和分支冻结、冻结重试、跨月续传、模拟 Graph | sync |
 
 运行一个引擎组可用以下命令。
 
@@ -21,7 +21,7 @@
 pwsh -NoProfile -File tools/build.ps1 -Group wallet -Offline
 ~~~
 
-界面改动先运行 npm.cmd --prefix src/Web run build。已还原 .NET 依赖后，按需选择窗口场景。markers 验证两种主题和远程账目。memory 覆盖快速切回、任务繁忙时推迟回收、前后台网页倍率查询与长时间隐藏。early-memory 在首屏出现约一秒后最小化。两组内存场景分别记录宿主与浏览器的私有工作集、专用提交，以及后台新账目恢复显示的耗时。
+界面改动先运行 npm.cmd --prefix src/Web run build。已还原 .NET 依赖后，按需选择窗口场景。markers 验证两种主题、橙色压缩标记和远程账目。默认窗口场景另外核对单建与批建、按公司导入、逐组密钥及倍率衔接和 GLM 阶梯预览。memory 覆盖快速切回、任务繁忙时推迟回收、前后台网页倍率查询与长时间隐藏。early-memory 在首屏出现约一秒后最小化。两组内存场景分别记录宿主与浏览器的私有工作集、专用提交，以及后台新账目恢复显示的耗时。
 
 ~~~powershell
 pwsh -NoProfile -File tools/smoke.ps1 -Scenario markers

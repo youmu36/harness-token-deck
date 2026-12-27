@@ -63,11 +63,11 @@ async function correctAmount() {
     !(await ask(
       data.field +
         ' ' +
-        preview.before +
+        money(preview.before, props.account.provider.currency) +
         ' → ' +
-        preview.after +
+        money(preview.after, props.account.provider.currency) +
         '，本地余额变动 ' +
-        preview.balanceDelta +
+        money(preview.balanceDelta, props.account.provider.currency) +
         '。保留原用量和每日消费，确认更正？'
     ))
   )
@@ -83,7 +83,7 @@ async function adjust() {
     'adjustment',
     { expected: w.value.balance, balance: target.value }
   )
-  if (providerId === walletId.value && (await ask(`本地余额 ${expected} → ${balance}，调整 ${delta}，确认？`)))
+  if (providerId === walletId.value && (await ask(`本地余额 ${money(expected, provider.value.currency)} → ${money(balance, provider.value.currency)}，调整 ${money(delta, provider.value.currency)}，确认？`)))
     if (await save('adjust', { provider: providerId, expected, balance })) {
       emit('close')
     }
@@ -146,7 +146,7 @@ onMounted(() => {
       <form v-else-if="action === '更正账目'" class="stack" @submit.prevent="correctAmount">
         <small v-if="Number(account.pendingSpend)"
           >更正按含待处理消费的金额计算，当前待处理
-          {{ money(account.pendingSpend, provider.currency, 10) }}。</small
+          {{ money(account.pendingSpend, provider.currency) }}。</small
         >
         <div class="fields">
           <label
@@ -180,7 +180,7 @@ onMounted(() => {
         >
         <div class="ledger-scroll">
           <label v-for="m in small" :key="m.id" class="check"
-            ><input type="checkbox" :value="m.id" v-model="chosen" />{{ date(m.at, true) }} · {{ m.amount }}
+            ><input type="checkbox" :value="m.id" v-model="chosen" />{{ date(m.at, true) }} · {{ money(m.amount, provider.currency) }}
             {{ provider.currency }}</label
           >
         </div>

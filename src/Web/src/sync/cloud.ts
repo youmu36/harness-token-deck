@@ -9,6 +9,7 @@ export type CloudSettings = {
   unassigned: boolean
   startup: boolean
   periodic: boolean
+  intervalHours: 4 | 8 | 24
   remind: boolean
   transport: 'folder' | 'graph'
   environment: 'test' | 'production'

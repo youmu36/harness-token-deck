@@ -114,6 +114,8 @@ internal partial class Shell
                 var expected = Read<decimal>("expected"); var balance = Read<decimal>("balance");
                 return new { expected, balance, delta = balance - expected };
             case "adjust": ledger.Adjust(Str("provider"),Read<decimal>("expected"),Read<decimal>("balance")); break;
+            case "createGroups":
+                return ledger.CreateGroups(Str("provider"),Read<GroupDraft[]>("groups"),Read<Dictionary<string,Quote>>("overrides"));
             case "publish":
                 var published=ledger.Publish(Str("provider"),Str("group"),Read<decimal>("factor"),Read<string[]>("models"),Opt("groupId"),Read<Dictionary<string,Quote>>("overrides"),Opt("expected"));
                 return new {published.GroupId};

@@ -21,9 +21,9 @@ function resolve() {
   <Sheet title="处理共享金额冲突" :locked="busy" @close="emit('close')">
     <form v-if="current && link" class="stack" @submit.prevent="resolve">
       <h2>{{ link.alias }} · {{ names[current.field] }} · {{ link.unit }}</h2>
-      <p>两台设备离线时修改了同一个金额。当前沿用共同值 {{ money(current.common, link.unit, 8) }}。</p>
+      <p>两台设备离线时修改了同一个金额。当前沿用共同值 {{ money(current.common, link.unit) }}。</p>
       <div class="row wrap">
-        <button v-for="option in current.options" :key="option.id" type="button" @click="target = option.amount">{{ money(option.amount, link.unit, 8) }}</button>
+        <button v-for="option in current.options" :key="option.id" type="button" @click="target = option.amount">{{ money(option.amount, link.unit) }}</button>
       </div>
       <label>确认目标值<input v-model.trim="target" required inputmode="decimal" pattern="-?[0-9]*\.?[0-9]+" /></label>
       <small>确认会生成引用双方的共享版本，下次同步后其他设备可见。{{ link.mode === 'remote' ? '远程历史只能增加。' : '' }}</small>

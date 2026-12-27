@@ -34,7 +34,7 @@ function closeRemote(){
  <WalletSummary :account="account" :frozen="frozen" @current="picked='';section='资金流水'"
    @adjust="edit={kind:'adjust'}" @correct="edit={kind:'correct',field:$event}" @fund="edit={kind:'fund'}"/>
  <div v-if="account.available.smallCount&&writable&&!remote" class="spread wrap review">
-  <span>旧版有 {{account.available.smallCount}} 笔低于 1.00 的远程充值，共 {{money(account.available.smallTotal,provider.currency,10)}}，请复核。</span>
+  <span>旧版有 {{account.available.smallCount}} 笔低于 1.00 的远程充值，共 {{money(account.available.smallTotal,provider.currency)}}，请复核。</span>
   <button @click="edit={kind:'small'}">复核小额充值</button>
  </div>
  <div class="spread wrap">
@@ -45,7 +45,7 @@ function closeRemote(){
     <option v-for="p in info.periods" :value="p.end==null?'':p.id">{{p.end==null?'当前':'截至 '+date(p.end,true)}} · {{p.mode==='local'?'本地':'远程'}}</option>
   </select>
  </div>
- <small v-if="frozen">封存期间 · 只读 · 期末余额 {{money(selected.closingBalance,provider.currency,10)}}，上方仍为当前钱包。</small>
+ <small v-if="frozen">封存期间 · 只读 · 期末余额 {{money(selected.closingBalance,provider.currency)}}，上方仍为当前钱包。</small>
  <section v-if="section==='资金流水'&&!remote" class="panel stack" :key="selected.id">
   <small>本地消费按分支结算。日记账本按每笔请求的发生日统计。</small>
   <StatementDate v-model="day" :provider="provider.id" :remote="false" :period-id="selected.id"/>
@@ -56,8 +56,8 @@ function closeRemote(){
        <small v-if="m.before!=null">{{money(m.before,provider.currency)}} → {{money(m.after,provider.currency)}}
        {{m.balanceDelta!==null?' · 本地余额变动 '+money(m.balanceDelta,provider.currency):''}}</small>
      </div>
-     <div class="row wrap"><span>{{money(m.amount,provider.currency,10)}}
-       <small v-if="m.unit">支付 {{money(m.paid??m.credit,m.unit,10)}} {{m.paid==null?'（默认）':''}}</small></span>
+     <div class="row wrap"><span>{{money(m.amount,provider.currency)}}
+       <small v-if="m.unit">支付 {{money(m.paid??m.credit,m.unit)}} {{m.paid==null?'（默认）':''}}</small></span>
        <button v-if="writable&&m.kind==='入账'" @click="edit={kind:'fund',movement:m}">更正与校准</button>
        <button v-else-if="writable&&m.id.startsWith('remote:')" @click="remoteId=m.id.slice(7)">更正与校准</button>
      </div>

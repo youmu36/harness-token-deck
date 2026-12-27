@@ -4,6 +4,7 @@ using static Deck.SyncValidation;
 
 namespace Deck;
 
+public sealed class SyncDeferredException():Exception("等待分支冻结及采集结算");
 internal sealed record FrozenCommit(SyncManifest Manifest,SyncDirty[] Dirty);
 public sealed partial class Ledger
 {
@@ -39,8 +40,9 @@ public sealed partial class Ledger
         lock(gate)return One("SELECT manifest FROM sync_heads WHERE space=$0 AND device=$1 AND lineage=$2",
             owner.Space,device,lineage) is string json?Unpack<SyncManifest>(json):null;
     }
-    internal FrozenCommit? FreezeSync(SyncIdentity owner,CancellationToken ct)
+    internal FrozenCommit? FreezeSync(SyncIdentity owner,CancellationToken ct,bool periodic=false)
     {
+        if(periodic && !ReadyForPeriodicSync())throw new SyncDeferredException();
         if(Outbox(owner) is {} old)return old;
         SyncDirty[] dirty;
         SyncLink[] links;
@@ -86,6 +88,7 @@ public sealed partial class Ledger
         Write(()=>
         {
             RequireScope(owner);
+            if(periodic && !ReadyForPeriodicSync())throw new SyncDeferredException();
             Require(PendingSync().SequenceEqual(dirty) && SyncOwner().Sequence==owner.Sequence &&
                 One("SELECT 1 FROM dirty UNION ALL SELECT 1 FROM staged LIMIT 1")==null,"同步期间账目有新变动，请重新同步");
             StageExportDates(owner,commit);

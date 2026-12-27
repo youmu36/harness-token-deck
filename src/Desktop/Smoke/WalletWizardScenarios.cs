@@ -78,7 +78,7 @@ internal partial class Shell
         await Click("打开只读窗口");
         await Task.Delay(900);
         await WaitForUi("document.body.innerText.includes('采用历史充值')");
-        await Check("document.body.innerText.includes('12.345678')&&document.body.innerText.includes('68')");
+        await Check("document.body.innerText.includes('12.3456')&&document.body.innerText.includes('68')");
         await FillUi("[aria-label=调整默认实付币种]","USD","change");
         await WaitForUi("document.querySelector('body>dialog')?.innerText.includes('$68')");
         await web.ExecuteScriptAsync("document.querySelector('body>dialog .movement button').click()");
@@ -91,13 +91,13 @@ internal partial class Shell
         await FillUi("dialog [aria-label=历史充值]","manual","change");
         await FillUi("dialog input[inputmode=decimal]","21.50");
         await FillUi("dialog [aria-label=历史充值]","auto","change");
-        await Check("document.querySelector('dialog [aria-label=历史充值]').selectedOptions[0].textContent.includes('12.345678')");
+        await Check("document.querySelector('dialog [aria-label=历史充值]').selectedOptions[0].textContent.includes('12.3456')");
         await Click("跳过两项");
         await FillUi("dialog [aria-label=历史消费]","manual","change");
         await FillUi("dialog input[inputmode=decimal]","0.000001");
         await Capture("wallet-alignment");
         await Click("预览记账");
-        await Check("document.querySelector('dialog').innerText.includes('0.000001')");
+        await Check("document.querySelector('dialog').innerText.includes('$0') && !document.querySelector('dialog').innerText.includes('0.000001')");
         await Capture("wallet-preview");
         await Click("上一步");
         await Check("document.querySelector('dialog input').value==='0.000001'");
@@ -110,7 +110,7 @@ internal partial class Shell
         await FillUi("dialog input[inputmode=decimal]","12.345678");
         await Click("预览补记");
         await Click("确认补记");
-        await WaitForUi("document.body.innerText.includes('12.345678')");
+        await WaitForUi("document.body.innerText.includes('12.3456')");
         await Capture("wallet-remote");
         failBalance=true;
         await balances.Refresh(provider);

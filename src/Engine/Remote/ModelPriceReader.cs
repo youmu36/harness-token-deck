@@ -5,7 +5,10 @@ using static Deck.Rules;
 
 namespace Deck;
 
-public record SiteModel(string Name, Rates? Prices, string? Issue=null,string? Company=null);
+public record SiteModel(string Name,Quote? Quote,string? Issue=null,string? Company=null,string? Channel=null,bool Review=false)
+{
+    public Rates? Prices=>Quote?.Prices;
+}
 public record SiteCatalog(SiteModel[] Models,int Invalid);
 
 public sealed partial class RemoteClient
@@ -25,13 +28,13 @@ public sealed partial class RemoteClient
         return new("public","","New API",uri.GetLeftPart(UriPartial.Authority)+path+"/",null,"USD");
     }
     // This path is invoked by an explicit import action only. Never read group ratios here.
-    public async Task<SiteCatalog> ModelPrices(Binding account,CancellationToken cancel)
+    public async Task<SiteCatalog> ModelPrices(Binding account,CancellationToken cancel,int offset=480)
     {
         Require(account.Kind is "New API" or "sub2api 账户" && account.Currency=="USD","此账户不支持读取模型原价");
         using var timeout=TimeoutFor(cancel);
         var ct=timeout.Token;
         const int limit=8*1024*1024;
-        var parser=new SiteCatalogParser(ct);
+        var parser=new SiteCatalogParser(ct,offset);
         if(account.Kind=="New API")
         {
             var anonymous=account.Id=="public";
@@ -43,7 +46,29 @@ public sealed partial class RemoteClient
                 throw new InvalidDataException("站点未开放公开报价。若需要登录，请绑定账户并清空网址后重试");
             return parser.NewApi(response,scale);
         }
-        var channels=SubData(await Read(account,"/api/v1/channels/available",true,ct,limit));
-        return parser.SubApi(channels);
+        const string path="/api/v1/channels/available";
+        int count=0,size=0;
+        int? expected=null;
+        for(var page=1;page<=20;page++)
+        {
+            var data=SubData(await Read(account,page==1?path:$"{path}?page={page}&page_size={size}",true,ct,limit));
+            var paged=data.ValueKind==JsonValueKind.Object;
+            var channels=paged && data.TryGetProperty("items",out var items)?items:
+                paged && data.TryGetProperty("channels",out var rows)?rows:data;
+            parser.SubPage(channels);
+            count+=channels.GetArrayLength();
+            if(!paged || !data.TryGetProperty("total",out var total))
+            {
+                Require(page==1,"渠道分页信息不完整，请重新读取");
+                return parser.Finish();
+            }
+            expected??=total.GetInt32();
+            if(page==1)size=data.TryGetProperty("page_size",out var n)?n.GetInt32():channels.GetArrayLength();
+            Require(total.GetInt32()==expected && count<=expected && size>0 && channels.GetArrayLength()>0 &&
+                (!data.TryGetProperty("page",out var current) || current.GetInt32()==page),
+                "站点返回的渠道列表不完整，请重新读取");
+            if(count==expected)return parser.Finish();
+        }
+        throw new InvalidDataException("渠道列表超出可读取范围");
     }
 }

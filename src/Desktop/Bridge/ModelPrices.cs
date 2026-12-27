@@ -21,8 +21,10 @@ internal partial class Shell
             var ct=request.Token;
             var job=Task.Run(async ()=>
             {
-                var catalog=await client.ModelPrices(account,ct);
+                var offset=ledger.Settings.Offset;
+                var catalog=await client.ModelPrices(account,ct,offset);
                 var plan=ledger.PreviewPrices(account,catalog,ct);
+                Rules.Require(offset==plan.Offset,"账务时区已改变，请重新预览");
                 return plan;
             },ct);
             jobs.Add(job);

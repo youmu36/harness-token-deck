@@ -117,7 +117,7 @@ const lines=computed(()=>visible.value.map(s=>{
  }).join(' ')
  return {...s,path,dots}
 }))
-function format(v:Value){return cost.value?money(v,current.value,8):pct(v)}
+function format(v:Value){return cost.value?money(v,current.value):pct(v)}
 function move(e:MouseEvent){
  const svg=e.currentTarget as SVGSVGElement
  const m=svg.getScreenCTM()
@@ -157,7 +157,7 @@ const hint=computed(()=>emptyHint.value||(!selectedDay.value?'悬停或聚焦图
  </div>
  <svg class="trend" viewBox="0 0 770 252" tabindex="0" role="slider" :aria-label="description" :aria-valuenow="Math.max(0,active)" :aria-valuetext="hint" aria-valuemin="0" :aria-valuemax="dates.length-1"
  @mousemove="move" @mouseleave="active=-1" @focus="select(0)" @blur="active=-1" @keydown.left.prevent="select(active-1)" @keydown.right.prevent="select(active+1)" @keydown.home.prevent="select(0)" @keydown.end.prevent="select(dates.length-1)">
-  <g v-for="n in ticks"><line x1="86" x2="736" :y1="y(n)" :y2="y(n)" stroke="var(--line)"/><text x="72" :y="y(n)+4" text-anchor="end">{{cost?money(n,'',6):num(n,2)+'%'}}</text></g>
+  <g v-for="n in ticks"><line x1="86" x2="736" :y1="y(n)" :y2="y(n)" stroke="var(--line)"/><text x="72" :y="y(n)+4" text-anchor="end">{{cost?money(n,''):num(n,2)+'%'}}</text></g>
   <template v-for="(day,i) in dates"><text v-if="i%Math.ceil(dates.length/7)===0" :x="x(i)" y="240" text-anchor="middle">{{day.slice(5)}}</text></template>
   <g v-for="s in lines" :key="s.id" :opacity="!highlight||highlight===s.id?1:.25">
    <path :d="s.path" :stroke="s.color" :stroke-dasharray="s.dash" stroke-width="2.5" fill="none"/>

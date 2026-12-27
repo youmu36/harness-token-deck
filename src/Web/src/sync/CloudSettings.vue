@@ -8,7 +8,7 @@ const emit = defineEmits<{ close: [] }>()
 const { status, loading, busy, saving, command } = useCloud(true)
 const settings = ref<CloudSettings>({
   alias: '', transport: 'folder', environment: 'test', models: false, unassigned: false, matchAccounts: false,
-  startup: false, periodic: false, remind: false
+  startup: false, periodic: false, intervalHours: 8, remind: false
 })
 const scope = computed(() => status.value?.identity?.space)
 const supported = computed(() => settings.value.transport === 'folder' ? status.value?.folder : status.value?.registered)
@@ -18,6 +18,7 @@ watch(status, (value, previous) => {
   if (value.identity && previous?.identity?.space !== value.identity.space) settings.value = { ...value.identity.settings }
   if (!value.identity && (!initialized || previous?.connected)) {
     settings.value.transport = value.folder || !value.registered ? 'folder' : 'graph'
+    settings.value.intervalHours = 8
     settings.value.matchAccounts = settings.value.models = settings.value.unassigned = settings.value.startup = settings.value.periodic = settings.value.remind = false
   }
   initialized = true
@@ -73,10 +74,13 @@ async function disconnect() {
           <h2>同步时机</h2>
           <div class="row wrap">
             <label class="check"><input type="checkbox" v-model="settings.startup" />启动时仅拉取</label>
-            <label class="check"><input type="checkbox" v-model="settings.periodic" />每 6 小时同步</label>
+            <label class="check"><input type="checkbox" v-model="settings.periodic" />定时同步</label>
+            <select v-if="settings.periodic" aria-label="定时同步间隔" v-model="settings.intervalHours">
+              <option v-for="hours in [4,8,24]" :key="hours" :value="hours">每 {{ hours }} 小时</option>
+            </select>
             <label class="check"><input type="checkbox" v-model="settings.remind" />退出时有变化再提醒</label>
           </div>
-          <small>全部关闭时仅手动同步。关闭到托盘不会触发退出提醒。取消共享后，云端历史文件仍保留。</small>
+          <small>定时同步到点后，等待分支冻结、采集追平并结算后再同步。全部关闭时仅手动同步。关闭到托盘不会触发退出提醒。取消共享后，云端历史文件仍保留。</small>
         </template>
         <small>云文件含可读的别名、日用量、费用和必要的钱包状态。授权、会话及逐笔流水仅留在本机。云端汇总不能替代备份。</small>
         <div class="spread wrap">

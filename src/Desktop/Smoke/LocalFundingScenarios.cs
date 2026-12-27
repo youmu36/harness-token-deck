@@ -14,7 +14,7 @@ internal partial class Shell
         await FillUi("dialog [aria-label=支付币种]","CNY","change");
         await Capture("wallet-funding");
         await Click("保存到账");
-        await WaitForUi("!document.querySelector('dialog') && document.body.innerText.includes('13.000001')");
+        await WaitForUi("!document.querySelector('dialog') && document.body.innerText.includes('$13') && !document.body.innerText.includes('13.000001')");
         if(ledger.Wallets(selected:provider).Accounts.Single().Paid["CNY"]!=12)
             throw new Exception("mixed deposit lost payment");
         await Click("更正与校准");

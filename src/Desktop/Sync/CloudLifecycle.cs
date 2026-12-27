@@ -36,13 +36,22 @@ internal partial class Shell
         if(closing || ledger.Identity is not {} owner)return;
         var settings=owner.Settings;
         if(!settings.Periodic && !(startup && settings.Startup))return;
-        var interval=settings.Periodic?TimeSpan.FromHours(6):Timeout.InfiniteTimeSpan;
+        var interval=TimeSpan.FromHours(settings.IntervalHours);
         var pull=startup && settings.Startup;
-        syncTimer=new Timer(_=>Dispatcher.InvokeAsync(()=>
+        Timer? timer=null;
+        // One-shot timer. Keep an overdue run pending while a branch is still active.
+        syncTimer=timer=new Timer(_=>Dispatcher.InvokeAsync(()=>
         {
-            if(closing || choosingCloud || syncTask is {IsCompleted:false} || ledger.Identity?.Space!=owner.Space)return;
-            StartSync(pull);pull=false;
-        }),null,pull?TimeSpan.FromSeconds(12):interval,interval);
+            if(closing || timer!=syncTimer || ledger.Identity?.Space!=owner.Space)return;
+            if(choosingCloud || syncTask is {IsCompleted:false} || !pull && !ledger.ReadyForPeriodicSync())
+            {
+                timer!.Change(TimeSpan.FromMinutes(1),Timeout.InfiniteTimeSpan);
+                return;
+            }
+            StartSync(pull,periodic:!pull);
+            pull=false;
+            if(settings.Periodic)timer!.Change(interval,Timeout.InfiniteTimeSpan);
+        }),null,pull?TimeSpan.FromSeconds(12):interval,Timeout.InfiniteTimeSpan);
     }
     async Task<ISyncStore> OpenCloud(SyncIdentity owner,CancellationToken ct)
     {
@@ -66,7 +75,7 @@ internal partial class Shell
         InvalidDataException e=>e.Message,
         _=>"未能完整核对同步数据，已保留上一版，请检查网络和同步目录"
     };
-    string StartSync(bool pullOnly=false,TimeSpan? timeout=null)
+    string StartSync(bool pullOnly=false,TimeSpan? timeout=null,bool periodic=false)
     {
         if(syncTask is {IsCompleted:false})return syncJob!;
         var owner=ledger.Identity??throw new InvalidDataException("请先连接 OneDrive");
@@ -80,7 +89,7 @@ internal partial class Shell
             if(blockCloudForTest)await Task.Delay(Timeout.Infinite,lifetime.Token);
 #endif
             var store=await OpenCloud(owner,lifetime.Token);
-            return await new SyncCoordinator(ledger,store,owner).RunAsync(lifetime.Token,pullOnly);
+            return await new SyncCoordinator(ledger,store,owner,periodic).RunAsync(lifetime.Token,pullOnly);
         },lifetime.Token);
         jobs.Add(job);
         Post(new {cloud=new {jobId=id,busy=true}});
@@ -92,6 +101,10 @@ internal partial class Shell
         SyncResult? result=null;
         string? issue=null;
         try{result=await job;}
+        catch(SyncDeferredException)
+        {
+            if(syncTask==job && !closing)syncTimer?.Change(TimeSpan.FromMinutes(1),Timeout.InfiniteTimeSpan);
+        }
         catch(Exception ex){issue=SafeCloudError(ex);}
         finally
         {

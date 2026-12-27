@@ -44,7 +44,7 @@ async function record() {
   <form class="stack receipt-form" @submit.prevent="record">
     <div class="spread wrap">
       <b>{{ provider.name }} · {{ currency }}</b>
-      <span v-if="original">{{ original.day }} · 原到账 {{ money(original.amount, currency, 10) }}</span>
+      <span v-if="original">{{ original.day }} · 原到账 {{ money(original.amount, currency) }}</span>
     </div>
     <div class="subnav" role="group" aria-label="到账类型">
       <button v-for="type in ['充值','赠送','充值与赠送']" :key="type" type="button"

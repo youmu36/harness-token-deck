@@ -75,9 +75,9 @@ async function annotate() {
     amount.value !== o.net &&
     !(await ask(
       '到账金额 ' +
-        o.net +
+        money(o.net,currency) +
         ' → ' +
-        amount.value +
+        money(amount.value,currency) +
         ' ' +
         currency +
         '。将更新到账分类，保留原观测。确认更正？'
@@ -100,10 +100,10 @@ async function annotate() {
     <form class="stack receipt-form" @submit.prevent="annotate">
       <div class="spread wrap">
         <b>{{ account.provider.name }} · {{ date(selected.observation.at, true) }}</b
-        ><span>原到账 {{ selected.observation.original ?? selected.observation.net }} {{ currency }}</span>
+        ><span>原到账 {{ money(selected.observation.original ?? selected.observation.net,currency) }} {{ currency }}</span>
       </div>
       <small v-if="selected.observation.proof"
-        >{{ selected.observation.proof }} {{ selected.observation.verifiedAmount }}</small
+        >{{ selected.observation.proof }} {{ selected.observation.verifiedAmount==null?'':money(selected.observation.verifiedAmount,currency) }}</small
       >
       <div class="fields">
         <label

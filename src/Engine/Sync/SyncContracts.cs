@@ -6,7 +6,7 @@ using static Deck.Rules;
 namespace Deck;
 
 public sealed record SyncSettings(string Alias,bool Models=false,bool Unassigned=false,bool Startup=false,
-    bool Periodic=false,bool Remind=false,string Transport="graph",string Environment="test",bool MatchAccounts=false);
+    bool Periodic=false,bool Remind=false,string Transport="graph",string Environment="test",bool MatchAccounts=false,int IntervalHours=8);
 public sealed record SyncIdentity(string Space,string Device,string Lineage,long Sequence,string? Head,
     long Scope,SyncSettings Settings,long LastSuccess);
 public sealed record SyncLink(string Provider,string WalletId,string PeriodId,string LocalPeriod,string Alias,

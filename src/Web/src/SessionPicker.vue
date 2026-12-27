@@ -34,7 +34,7 @@ function blur(e:FocusEvent){
    <b>会话 {{current.serial}}</b><span class="model" :title="current.model">{{current.model}}</span>
    <small :title="date(current.started,true)">{{date(current.started).slice(-5)}} 开始</small>
    <span>命中率 <b>{{pct(current.rate)}}</b></span><span title="最近三个有输出分钟，≈ 表示含估算">TPS <b>{{speed(current)}}</b></span>
-   <span :title="num(current.tokens)+' Token · '+current.unknown+' 笔未定价'">估算{{current.unknown?'小计':'成本'}} <b>{{amounts(current.cost,10)}}</b></span>
+   <span :title="num(current.tokens)+' Token · '+current.unknown+' 笔未定价'">估算{{current.unknown?'小计':'成本'}} <b>{{amounts(current.cost)}}</b></span>
    <small>{{current.state}}</small>
   </template>
   <template v-else>暂无会话数据</template><Icon name="down" :size="14"/>
@@ -45,7 +45,7 @@ function blur(e:FocusEvent){
     <small>{{date(s.started,true)}} 开始</small><small>{{s.state}}</small></span>
    <small class="session-stats"><span>会话命中率 {{pct(s.rate)}}</span><span>平均 TPS {{speed({tps:s.averageTps,basis:s.averageBasis})}}</span>
     <span :title="num(s.tokens)+' Token'">{{millions(s.tokens)}} Token</span>
-    <span class="cost" :title="amounts(s.cost,10)">估算成本 <b>{{amounts(s.cost,10)}}</b></span><span v-if="s.unknown" class="warning">{{s.unknown}} 笔未定价</span></small>
+    <span class="cost" :title="amounts(s.cost)">估算成本 <b>{{amounts(s.cost)}}</b></span><span v-if="s.unknown" class="warning">{{s.unknown}} 笔未定价</span></small>
   </button>
   <button v-if="shown.length<items.length" @click="limit+=50">再显示 50 个会话 · {{shown.length}} / {{items.length}}</button>
  </div>
@@ -58,11 +58,11 @@ function blur(e:FocusEvent){
 .model{max-width:175px}
 .model,.name,.cost{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 b{color:var(--accent)}
-[role=listbox]{position:absolute;top:calc(100% + 6px);right:0;width:max(100%,620px);max-width:calc(100vw - 158px);z-index:2;max-height:260px;overflow:auto;background:var(--surface);border:1px solid var(--line);box-shadow:0 12px 36px #0002;border-radius:12px;padding:6px}
-[role=option]{display:grid;grid-template-columns:minmax(0,1fr);text-align:left;gap:4px;width:100%;white-space:nowrap;border-color:transparent}
-.session-heading,.session-stats{display:flex;align-items:baseline;gap:14px}
-.name,.cost{flex:1}
-.cost{text-align:right}
+[role=listbox]{position:absolute;top:calc(100% + 6px);right:0;width:500px;max-width:calc(100vw - 158px);z-index:2;max-height:260px;overflow:auto;background:var(--surface);border:1px solid var(--line);box-shadow:0 12px 36px #0002;border-radius:12px;padding:6px}
+[role=option]{display:grid;grid-template-columns:minmax(0,1fr);text-align:left;gap:3px;padding:7px 10px;width:100%;white-space:nowrap;border-color:transparent}
+.session-heading,.session-stats{display:flex;align-items:baseline;gap:12px;font-variant-numeric:tabular-nums}
+.name,.cost{min-width:0}
+.session-heading small,.session-stats span:not(.cost){flex:none}
 @media(max-width:900px){.picker{margin-left:auto}.session-heading,.session-stats{gap:9px}}
 [aria-selected=true]{background:var(--soft)}
 </style>

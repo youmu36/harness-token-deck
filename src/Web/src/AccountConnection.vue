@@ -30,7 +30,7 @@ async function refreshBalance(){
   <button class="primary" :disabled="loginState.busy" @click="show=true">{{remote&&!remote.needsLogin?'更换绑定':account.mode==='remote'?'重新登录':'绑定远程账户'}}</button>
  </div>
  <div class="reading spread wrap">
-  <div><small>{{account.available.source}}</small><strong>{{money(account.available.amount,currency,10)}}</strong>
+  <div><small>{{account.available.source}}</small><strong>{{money(account.available.amount,currency)}}</strong>
     <small v-if="remote" :class="{warning:remote.stale}">{{remote.state}} {{remote.last?date(remote.last.at,true):''}}</small>
   </div>
   <div class="row wrap" v-if="remote||webSite">

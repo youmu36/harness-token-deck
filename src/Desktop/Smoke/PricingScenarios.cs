@@ -22,6 +22,7 @@ internal partial class Shell
         await Check("document.querySelector('[aria-label=报价来源]').disabled && document.querySelector('dialog').innerText.includes('不发送账户凭据')");
         await Click("预览原价");
         await Check("document.querySelectorAll('.prices .company').length===3 && document.querySelectorAll('.prices tbody input:checked').length===0 && document.querySelector('.prices').innerText.includes('非按 Token')");
+        await Check("document.querySelector('.prices .rule')?.innerText.includes('峰谷')");
         await Capture("price-preview");
         await web.ExecuteScriptAsync("document.querySelector('[aria-label=\"选择 gpt-sample\"]').click()");
         await Task.Delay(100);
@@ -31,7 +32,7 @@ internal partial class Shell
         await Click("预览原价");
         await Check("!document.querySelector('.prices tbody input:checked') && document.querySelector('.prices').innerText.includes('更新') && document.querySelector('.prices').innerText.includes('相同')");
         await Capture("price-update");
-        await web.ExecuteScriptAsync("document.querySelector('.prices tbody input').click()");
+        await web.ExecuteScriptAsync("document.querySelector('[aria-label=\"选择 claude-test\"]').click()");
         await Task.Delay(120);
         await Click("导入所选原价");
         await Confirm();

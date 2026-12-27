@@ -12,52 +12,72 @@ public sealed partial class Ledger
         Dictionary<string,Quote>? overrides=null,string? expected=null)
     {
         Edition? result = null;
-        Write(() =>
-        {
-            group = Name(group); var p = ActiveProvider(provider);
-            Require(factor is >= 0 and <= 10000);
-            var siblings = Groups(provider);
-            var same = siblings.SingleOrDefault(g => g.Name == group && g.State == "active");
-            var entry = groupId == null ? same ?? new PriceGroup(Id(),provider,group)
-                : siblings.Single(g => g.Id == groupId && g.State == "active");
-            Require(same==null || same.Id==entry.Id, "该分组名已使用");
-            if (entry.Name != group)
-            {
-                var link=Links().SingleOrDefault(l=>l.Provider==provider && l.Group==entry.Name);
-                Run("DELETE FROM config WHERE k=$0",FactorKey(provider,entry.Name));
-                if(link!=null) Put(FactorKey(provider,group),link with {Group=group,Revision=Id()});
-            }
-            SaveGroup(entry with { Name=group });
-            var last = LatestId(entry.Id) is string latest ? Version(latest) : null;
-            if(last!=null && last.Factor!=factor)Require(!Links().Any(x=>x.GroupId==entry.Id && x.Enabled),"请先暂停自动同步倍率");
-            if (expected!=null) Require((last?.Id??"")==expected,"价格组已更新，请关闭并重新编辑");
-            var previous=last==null?null:PoolQuotes(last);
-            var quotes = new Dictionary<string, Quote>();
-            foreach (var key in models.Distinct().Order())
-            {
-                var pool = One("SELECT quote FROM models WHERE name=$0", key);
-                Quote quote;
-                if (overrides?.TryGetValue(key,out var local)==true)
-                {
-                    Require(local!=null && (last?.Quotes.ContainsKey(key)==true || One("SELECT 1 FROM models WHERE name=$0", key)!=null),"请从模型池选择模型");
-                    quote=local!;
-                    quote.Validate();
-                    static bool Complete(Rates? r)=>r==null || r is { Input:not null, Read:not null, Write:not null, Output:not null };
-                    if(Pack(previous?.GetValueOrDefault(key))!=Pack(quote))
-                        Require(Complete(quote.Above) && Complete(quote.Peak),"请填写阶梯或峰谷四价，免费项请填 0");
-                }
-                else
-                {
-                    Require(pool is string, "请先补齐基础报价");
-                    quote=Unpack<Quote>(pool);
-                }
-                Require(quote.Currency == p.Currency, "价格与钱包币种不一致"); quotes.Add(key, quote);
-            }
-            if (last != null && last.Group == group && last.Factor == factor && Pack(previous) == Pack(quotes)) { result = last; return; }
-            result = new(Id(), p.Id, group, (last?.Number ?? 0) + 1, Now, factor, quotes, entry.Id, p.Name);
-            StoreEdition(result);
-        });
+        Write(()=>result=PublishCore(provider,group,factor,models,groupId,overrides,expected));
         return result!;
+    }
+
+    public string[] CreateGroups(string provider,GroupDraft[] groups,Dictionary<string,Quote> quotes)
+    {
+        Require(groups is {Length:>0 and <=100},"每批请填写 1 至 100 个分组");
+        var names=groups.Select(g=>Name(g.Group)).ToHashSet();
+        Require(names.Count==groups.Length,"批次内分组名称重复");
+        var ids=new List<string>();
+        Write(()=>
+        {
+            Require(!Groups(provider).Any(g=>g.State=="active" && names.Contains(g.Name)),"已有同名价格组");
+            var models=quotes.Keys.ToArray();
+            foreach(var g in groups)
+                ids.Add(PublishCore(provider,g.Group,g.Factor,models,null,quotes,"").GroupId);
+        });
+        return ids.ToArray();
+    }
+
+    Edition PublishCore(string provider,string group,decimal factor,string[] models,string? groupId,
+        Dictionary<string,Quote>? overrides,string? expected)
+    {
+        group = Name(group); var p = ActiveProvider(provider);
+        Require(factor is >= 0 and <= 10000,"分组倍率需在 0 至 10000 之间");
+        var siblings = Groups(provider);
+        var same = siblings.SingleOrDefault(g => g.Name == group && g.State == "active");
+        var entry = groupId == null ? same ?? new PriceGroup(Id(),provider,group)
+            : siblings.Single(g => g.Id == groupId && g.State == "active");
+        Require(same==null || same.Id==entry.Id, "该分组名已使用");
+        if (entry.Name != group)
+        {
+            var link=Links().SingleOrDefault(l=>l.Provider==provider && l.Group==entry.Name);
+            Run("DELETE FROM config WHERE k=$0",FactorKey(provider,entry.Name));
+            if(link!=null) Put(FactorKey(provider,group),link with {Group=group,Revision=Id()});
+        }
+        SaveGroup(entry with { Name=group });
+        var last = LatestId(entry.Id) is string latest ? Version(latest) : null;
+        if(last!=null && last.Factor!=factor)Require(!Links().Any(x=>x.GroupId==entry.Id && x.Enabled),"请先暂停自动同步倍率");
+        if (expected!=null) Require((last?.Id??"")==expected,"价格组已更新，请关闭并重新编辑");
+        var previous=last==null?null:PoolQuotes(last);
+        var quotes = new Dictionary<string, Quote>();
+        foreach (var key in models.Distinct().Order())
+        {
+            var pool = One("SELECT quote FROM models WHERE name=$0", key);
+            Quote quote;
+            if (overrides?.TryGetValue(key,out var local)==true)
+            {
+                Require(local!=null && (last?.Quotes.ContainsKey(key)==true || One("SELECT 1 FROM models WHERE name=$0", key)!=null),"请从模型池选择模型");
+                quote=local!;
+                quote.Validate();
+                static bool Complete(Rates? r)=>r==null || r is { Input:not null, Read:not null, Write:not null, Output:not null };
+                if(Pack(previous?.GetValueOrDefault(key))!=Pack(quote))
+                    Require(Complete(quote.Above) && Complete(quote.Peak) && (quote.Additional==null || quote.Additional.All(s=>Complete(s.Prices))),"请填写阶梯或峰谷四价，免费项请填 0");
+            }
+            else
+            {
+                Require(pool is string, "请先补齐基础报价");
+                quote=Unpack<Quote>(pool);
+            }
+            Require(quote.Currency == p.Currency, "价格与钱包币种不一致"); quotes.Add(key, quote);
+        }
+        if (last != null && last.Group == group && last.Factor == factor && Pack(previous) == Pack(quotes)) return last;
+        var result = new Edition(Id(), p.Id, group, (last?.Number ?? 0) + 1, Now, factor, quotes, entry.Id, p.Name);
+        StoreEdition(result);
+        return result;
     }
     void StoreEdition(Edition edition)
     {

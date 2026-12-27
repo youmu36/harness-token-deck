@@ -44,6 +44,7 @@ public sealed partial class Ledger
     }
     public void ConnectSync(string space,SyncSettings settings)
     {
+        Require(settings.IntervalHours is 4 or 8 or 24,"请选择 4、8 或 24 小时");
         Require(ValidId(space) && ValidAlias(settings.Alias) && settings.Transport is "folder" or "graph" &&
             settings.Environment is "test" or "production","请填写设备别名并核对空间");
         lock(gate)
@@ -85,12 +86,28 @@ public sealed partial class Ledger
         }
     }
 
+    // A quiet branch may still be waiting for the next settlement batch.
+    public bool ReadyForPeriodicSync()
+    {
+        lock(gate)
+        {
+            if(One("SELECT 1 FROM branches WHERE last>$0 LIMIT 1",Now-480000)!=null)return false;
+            foreach(var source in All.Where(s=>s.Reviewed && !s.Paused))
+                if(source.Behind || One("""
+                    SELECT 1 FROM facts WHERE source=$0 AND branch IS NOT NULL AND settled=0 AND amount IS NOT NULL
+                    UNION ALL SELECT 1 FROM frozen_pending WHERE source=$0 LIMIT 1
+                    """,source.Name)!=null)return false;
+            return true;
+        }
+    }
+
     public void ChangeSync(SyncSettings next)
     {
         Write(()=>
         {
             var current=SyncOwner();
             Require(next.Environment==current.Settings.Environment && next.Transport==current.Settings.Transport,"请先断开再切换传输方式");
+            Require(next.IntervalHours is 4 or 8 or 24,"请选择 4、8 或 24 小时");
             Require(ValidAlias(next.Alias),"设备别名限 1 至 48 字");
             if(current.Settings==next)return;
             Run("UPDATE sync_identity SET settings=$0 WHERE space=$1",Pack(next),syncSpace);

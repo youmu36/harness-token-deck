@@ -23,7 +23,7 @@ internal partial class Shell
         await Click("查看钱包");
         await Check("document.querySelector('.ledger-scroll').scrollHeight>document.querySelector('.ledger-scroll').clientHeight");
         await Click("复核小额充值");
-        await Check("document.querySelector('dialog').innerText.includes('0.030726') && document.querySelector('dialog button.primary').disabled");
+        await Check("document.querySelector('dialog').innerText.includes('$0.0307') && !document.querySelector('dialog').innerText.includes('0.03072') && document.querySelector('dialog button.primary').disabled");
         await web.ExecuteScriptAsync("document.querySelector('dialog input').click()");
         await Task.Delay(160);
         await Capture("review");

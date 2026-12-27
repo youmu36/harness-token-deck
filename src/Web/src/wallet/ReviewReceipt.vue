@@ -19,7 +19,7 @@ function submit() {
 <template>
   <Sheet title="核对到账性质" :locked="pending" @close="emit('close')">
     <form class="stack" @submit.stop.prevent="submit">
-      <p>{{ date(item.at,true) }} · 额度 {{ money(item.amount,unit,10) }}，实付 {{ money(item.paid,item.unit||'',10) }}</p>
+      <p>{{ date(item.at,true) }} · 额度 {{ money(item.amount,unit) }}，实付 {{ money(item.paid,item.unit||'') }}</p>
       <small v-if="item.issue" class="warning">{{ item.issue }}</small>
       <label>分类<select v-model="kind">
         <template v-if="item.amount && !item.blocked">

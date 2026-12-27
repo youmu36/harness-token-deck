@@ -46,11 +46,11 @@ internal partial class Shell
     {
         var dialog=new CredentialWindow(this,ledger.Settings.Dark,target,kind,group,replacing);
 #if DEBUG
-        if(Option("--smoke") && !group && target.EndsWith(".invalid",StringComparison.Ordinal))
+        if(Option("--smoke") && (group || target.EndsWith(".invalid",StringComparison.Ordinal)))
         {
             dialog.WindowStartupLocation=WindowStartupLocation.Manual;
             dialog.Left=-15000;dialog.ShowActivated=false;dialog.ShowInTaskbar=false;
-            dialog.Loaded+=(_,_)=>{dialog.Secret.Password="fixture-token";dialog.Submit.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));};
+            dialog.Loaded+=(_,_)=>{dialog.Secret.Password=group?"fixture-group-"+Guid.NewGuid().ToString("N"):"fixture-token";dialog.Submit.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));};
         }
 #endif
         try{return dialog.ShowDialog()==true?dialog.Secret.Password.Trim():null;}

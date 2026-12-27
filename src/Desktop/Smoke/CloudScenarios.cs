@@ -19,14 +19,17 @@ internal partial class Shell
             throw new Exception("initial connection published data");
         await Capture("sync-connect");
         await Click("管理同步");
-        await web.ExecuteScriptAsync("document.querySelectorAll('dialog form input[type=checkbox]')[5].click()");
+        await web.ExecuteScriptAsync("document.querySelectorAll('dialog form input[type=checkbox]')[5].click();document.querySelectorAll('dialog form input[type=checkbox]')[4].click()");
+        await Check("[...document.querySelector('[aria-label=定时同步间隔]').options].map(o=>o.value).join(',')==='4,8,24'");
+        await FillUi("[aria-label=定时同步间隔]","4","change");
         await Click("保存同步偏好");
+        if(ledger.Identity?.Settings is not {Periodic:true,IntervalHours:4} || syncTimer==null)throw new Exception("schedule was not saved");
         if(ledger.Identity?.Settings.Remind!=true || ShouldOfferExitSync())throw new Exception("changing a local schedule created an upload");
         await WaitForUi("document.querySelector('.sync-wallet')");
         await web.ExecuteScriptAsync("[...document.querySelectorAll('.sync-wallet')].find(b=>b.textContent.includes('精度校验')).querySelector('button').click()");
         await FillUi("dialog input[maxlength='48']","两台电脑");
         await Click("预览关联");
-        await WaitForUi("document.querySelector('dialog')?.innerText.includes('9,007,199,254,740,993.0123456789')");
+        await WaitForUi("document.querySelector('dialog')?.innerText.includes('9,007,199,254,740,993.0123') && !document.querySelector('dialog').innerText.includes('.01234')");
         if(ledger.SyncLinks().Length!=0)throw new Exception("premature link");
         await Capture("sync-preview");
         await web.ExecuteScriptAsync("document.querySelector('dialog input[type=checkbox]').click()");
@@ -39,7 +42,7 @@ internal partial class Shell
         if(syncTask==null || (await syncTask).Uploaded!=2 || ledger.SyncLinks().Length!=1)throw new Exception("manual upload");
         if(ledger.HasSyncPending || ShouldOfferExitSync())throw new Exception("no changes should not prompt");
         await Click("设备汇总");
-        await WaitForUi("document.querySelector('.readings') && document.body.innerText.includes('9,007,199,254,740,993.3123456789')");
+        await WaitForUi("document.querySelector('.readings') && document.body.innerText.includes('9,007,199,254,740,993.3123') && !document.body.innerText.includes('.31234')");
         await Capture("sync-wallet");
         Width=764;
         await Task.Delay(200);
@@ -48,7 +51,7 @@ internal partial class Shell
         await Click("校准共同余额");
         await FillUi("dialog input[inputmode=decimal]","80.000001");
         await Click("预览共同余额");
-        await Check("document.querySelector('dialog').innerText.includes('80.000001')");
+        await Check("document.querySelector('dialog').innerText.includes('$80') && !document.querySelector('dialog').innerText.includes('80.000001')");
         await Click("确认共同余额");
         await WaitForUi("document.body.innerText.includes('上次校准截至')");
         if(ledger.DeviceView("exact").Balance!=80.300001m)throw new Exception("shared balance altered later credits");

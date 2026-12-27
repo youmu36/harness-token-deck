@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import {ask} from './confirm'
 import {computed,ref,shallowRef,onBeforeUnmount,watch} from 'vue'
-import {call,refresh,wallets,error,columns,labels,toast,type Quote} from './store'
+import {call,refresh,wallets,error,columns,labels,toast,money,type Quote,type Rates} from './store'
 import Sheet from './Sheet.vue'
 import Icon from './Icon.vue'
-type Change={company:string;name:string;category:string;before:Quote|null;after:Quote|null;status:string;note:string|null;selectable:boolean}
+type Change={company:string;channel:string|null;chooseChannel:boolean;review:boolean;name:string;category:string;before:Quote|null;after:Quote|null;status:string;note:string|null;selectable:boolean}
 type Result={added:number;filled:number;updated:number;skipped:number}
 type Plan={id:string;invalid:number;rows:Change[]}
 const props=defineProps<{fixed?:string}>()
@@ -14,9 +14,9 @@ const plan=shallowRef<Plan>(),checked=ref(new Set<number>())
 const account=computed(()=>accounts.value.find(w=>w.provider.id===provider.value))
 const rows=computed(()=>plan.value?.rows.map((r,i)=>({...r,i}))||[])
 const visible=computed(()=>rows.value.filter(r=>(filter.value==='全部'||filter.value===r.status)&&
- (r.name+' '+r.category+' '+r.company).toLowerCase().includes(query.value.trim().toLowerCase())))
+ (r.name+' '+r.category+' '+r.company+' '+(r.channel??'')).toLowerCase().includes(query.value.trim().toLowerCase())))
 const statuses=computed(()=>[...new Set(rows.value.map(r=>r.status))])
-const options=computed(()=>visible.value.filter(r=>r.selectable))
+const options=computed(()=>visible.value.filter(r=>r.selectable&&!r.chooseChannel&&!r.review))
 const all=computed(()=>options.value.length>0&&options.value.every(r=>checked.value.has(r.i)))
 const updates=computed(()=>rows.value.filter(r=>r.status==='更新'&&checked.value.has(r.i)).length)
 const canRead=computed(()=>!busy.value&&(!!address.value||!!account.value))
@@ -53,6 +53,12 @@ function open(){
  provider.value=props.fixed||accounts.value[0]?.provider.id||''
  address.value='';shown.value=true
 }
+function choose(i:number){
+ if(checked.value.delete(i))return
+ const row=rows.value[i]
+ if(row.chooseChannel)for(const n of checked.value)if(rows.value[n].name===row.name)checked.value.delete(n)
+ checked.value.add(i)
+}
 function toggleAll(){
  const clear=all.value
  for(const r of options.value)if(clear)checked.value.delete(r.i);else checked.value.add(r.i)
@@ -73,7 +79,8 @@ async function read(){
 }
 async function apply(){
  if(!plan.value||!checked.value.size||busy.value)return
- if(updates.value&&!await ask('将替换 '+updates.value+' 个模型的基础单价。已有阶梯、峰谷、价格组和历史费用保留。确认更新？'))return
+ if(rows.value.some(r=>r.review&&checked.value.has(r.i))&&!await ask('所选报价包含只能按标准价格估算的模型。长效缓存差价或独立推理倍率不会计入本地估算，确认导入标出的标准价格？'))return
+ if(updates.value&&!await ask('将替换 '+updates.value+' 个模型的报价。站点提供阶梯或峰谷时会替换该模型的高级规则。已有价格组和历史费用不变。确认更新？'))return
  busy.value='保存';error.value=''
  try{
   const result=await call<Result>('importPrices',{id:plan.value.id,selection:[...checked.value]})
@@ -81,9 +88,19 @@ async function apply(){
  }catch(e){if(e instanceof Error)error.value=e.message}
  finally{busy.value=''}
 }
-function price(value?:string|null){
- if(value==null)return '—'
- return value.includes('.')?value.replace(/0+$/,'').replace(/\.$/,''):value
+function rules(q:Quote|null){
+ const result:{title:string;prices:Rates|null;factor?:string}[]=[]
+ if(!q)return result
+ if(q.above)result.push({title:'输入 > '+q.threshold?.toLocaleString()+' Token',prices:q.above})
+ for(const s of q.additional??[])result.push({title:'输入 > '+s.threshold.toLocaleString()+' Token',prices:s.prices})
+ if(q.peak||q.peakFactor!=null){
+  const clock=(n:number)=>String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0')
+  const title=q.hours&&q.weekdays?
+   (q.weekdays.length===7?'每天':'周'+q.weekdays.map(d=>'一二三四五六日'[d-1]).join('、'))+' '+(q.hours.length===24?'全天':q.hours.join('、')+' 时'):
+   '每天 '+clock(q.startMinute!)+' 至 '+clock(q.endMinute!)+' 前'
+  result.push({title:'峰谷 · '+title,prices:q.peak??null,factor:q.peakFactor??undefined})
+ }
+ return result
 }
 </script>
 <template>
@@ -118,10 +135,12 @@ function price(value?:string|null){
    <div class="spread wrap">
     <div class="row wrap">
      <input v-model="query" type="search" aria-label="搜索远程模型" placeholder="搜索模型或分组"/>
-     <select v-model="filter" aria-label="按导入状态筛选"><option>全部</option><option v-for="s in statuses">{{s}}</option></select>
+     <select v-model="filter" aria-label="按导入状态筛选"><option>全部</option><option v-for="s in statuses" :key="s">{{s}}</option></select>
     </div>
-    <small>匹配 {{visible.length}} / {{rows.length}} 个模型{{plan.invalid?' · 另有 '+plan.invalid+' 行名称无效':''}}</small>
+    <small>匹配 {{visible.length}} / {{rows.length}} 条报价{{plan.invalid?' · 另有 '+plan.invalid+' 行无效':''}}</small>
    </div>
+   <small v-if="rows.some(r=>r.chooseChannel)" class="warning">同名模型有多种渠道报价，需逐个选定渠道，全选会跳过这些模型。</small>
+   <small v-if="rows.some(r=>r.review)" class="warning">标有「仅标准原价」或「仅普通缓存」的模型需单独勾选，全选会跳过这些报价。</small>
    <div class="table prices" :key="query+filter" >
     <table v-if="visible.length">
      <thead><tr>
@@ -129,17 +148,22 @@ function price(value?:string|null){
       <th>模型 / 分组</th><th v-for="n in labels">{{n}}</th><th>导入状态</th>
      </tr></thead>
      <tbody v-for="([name,list]) in groups" :key="name">
-      <tr><th colspan="7" class="company"><button class="plain" type="button" :aria-expanded="expanded.has(name)" @click="toggle(name)">{{expanded.has(name)?'▾':'▸'}}　{{name}}　{{list.length}} 个模型</button></th></tr>
-      <template v-if="expanded.has(name)"><tr v-for="r in list" :key="r.name" :class="{selected:checked.has(r.i)}">
-      <td><input v-if="r.selectable" type="checkbox" v-model="checked" :value="r.i" :aria-label="'选择 '+r.name" :disabled="!!busy"/></td>
-      <th :title="r.name">{{r.name}}<small>{{r.category}}</small></th>
-      <td v-for="key in columns" :key="key"><small v-if="r.status==='更新'">{{price(r.before?.prices[key])}}</small>{{price(r.after?.prices[key])}}</td>
-      <td><b :class="{warning:r.status==='跳过'}">{{r.status}}</b><small v-if="r.note">{{r.note}}</small></td>
-     </tr></template></tbody>
+      <tr><th colspan="7" class="company"><button class="plain" type="button" :aria-expanded="expanded.has(name)" @click="toggle(name)">{{expanded.has(name)?'▾':'▸'}}　{{name}}　{{list.length}} 条报价</button></th></tr>
+      <template v-if="expanded.has(name)"><template v-for="r in list" :key="r.i"><tr :class="{selected:checked.has(r.i)}">
+      <td><input v-if="r.selectable" type="checkbox" :checked="checked.has(r.i)" @change="choose(r.i)" :aria-label="'选择 '+r.name+(r.chooseChannel?' '+r.channel:'')" :disabled="!!busy"/></td>
+      <th :title="r.name">{{r.name}}<small>{{r.category}}</small><small v-if="r.channel" :class="{warning:r.chooseChannel}">{{r.channel}}</small></th>
+      <td v-for="key in columns" :key="key"><small v-if="r.status==='更新'">{{money(r.before?.prices[key],'')}}</small>{{money(r.after?.prices[key],'')}}</td>
+      <td><b :class="{warning:r.status==='跳过'}">{{r.status}}</b><small v-if="r.note" :class="{warning:r.review}">{{r.note}}</small></td>
+     </tr>
+     <template v-if="r.status==='更新'">
+      <tr v-for="step in rules(r.before)" class="rule old"><td></td><th>原 · {{step.title}}</th><td v-if="step.factor!=null" colspan="4">各档原价 × {{step.factor}}</td><template v-else><td v-for="k in columns">{{money(step.prices?.[k],'')}}</td></template><td>本地旧价</td></tr>
+     </template>
+     <tr v-for="step in rules(r.after)" class="rule" :class="{selected:checked.has(r.i)}"><td></td><th>{{step.title}}</th><td v-if="step.factor!=null" colspan="4">各档原价 × {{step.factor}}</td><template v-else><td v-for="k in columns">{{money(step.prices?.[k],'')}}</td></template><td>{{r.status==='相同'?'现有规则':'拟写入规则'}}</td></tr>
+     </template></template></tbody>
     </table>
     <div class="empty" v-else>没有符合筛选条件的模型</div>
    </div>
-   <small>更新行上方为本地旧价，下方为拟写入原价。全选包含所有匹配项，切换筛选保留选择。已有价格组和历史账单不变。</small>
+   <small>更新行上方为本地旧价，下方为拟写入原价。分时按账务时间，金额最多显示四位小数，导入保留原精度。已有价格组和历史账单不变。</small>
    <div class="spread wrap commit">
     <span>已选 {{checked.size}} 个，其中更新 {{updates}} 个</span>
     <div class="row"><button type="button" @click="close" :disabled="!!busy">关闭</button>
@@ -169,6 +193,8 @@ function price(value?:string|null){
 .prices thead th{z-index:1}
 .prices tbody th{text-align:left;font-weight:600}
 .prices small{font-weight:400}
+.prices .rule :is(td,th){font-size:12px;padding-block:5px;white-space:normal;overflow-wrap:anywhere}
+.prices .old{color:var(--muted)}
 .prices .selected{background:var(--soft)}
 .commit{position:sticky;bottom:-24px;padding:12px 0;background:var(--surface);border-top:1px solid var(--line)}
 </style>

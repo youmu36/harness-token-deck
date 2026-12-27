@@ -20,7 +20,7 @@ async function preview(undo=false){
  if(!expected)return
  const args={provider,expected,target:undo?null:target.value}
  const p=await call<Line>('calibrate',{...args,confirm:false})
- if(selected.value!==expected||!await ask((undo?'撤销校准':'应用校准')+'？时段本地消费 '+expected.effective+' → '+p.effective+'，本地余额 '+expected.balance+' → '+p.balance+' '+currency+'。仅调整钱包和日账。'))return
+ if(selected.value!==expected||!await ask((undo?'撤销校准':'应用校准')+'？时段本地消费 '+money(expected.effective,currency)+' → '+money(p.effective,currency)+'，本地余额 '+money(expected.balance,currency)+' → '+money(p.balance,currency)+' '+currency+'。仅调整钱包和日账。'))return
  if(await save('calibrate',{...args,confirm:true})){selected.value=undefined;await reload()}
 }
 </script>

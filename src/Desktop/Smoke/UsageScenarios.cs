@@ -34,7 +34,7 @@ internal partial class Shell
             [...document.querySelectorAll('.picker [role=option]')].every(x=>{
               const [head,stats]=x.children, t=stats.querySelector('[title$=" Token"]');
               const count=Number(t.title.replace(/,| Token/g,''));
-              return x.children.length===2&&head.offsetHeight<=22&&stats.offsetHeight<=19&&
+              return x.clientWidth<=500 && x.children.length===2&&head.offsetHeight<=22&&stats.offsetHeight<=19&&
                 x.scrollWidth<=x.clientWidth&&stats.scrollWidth<=stats.clientWidth&&
                 t.innerText===Math.floor(count/1000000)+'.'+String(Math.floor(count/10000)%100).padStart(2,'0')+'M Token'
             })

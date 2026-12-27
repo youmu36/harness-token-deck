@@ -13,3 +13,9 @@ Windows 宿主、账本引擎和本地 Vue 页面通过消息桥协作。新增�
 | 日级同步 | [同步引擎](src/Engine/Sync)、[传输与授权](src/Desktop/Sync)、[设备视图](src/Web/src/sync) | [同步范围](docs/guide/statistics.md) |
 | 桌面与界面 | [Desktop](src/Desktop)、[Web](src/Web/src) | [窗口及显示](docs/guide/desktop.md) |
 | 验证 | [Checks](tests/Checks)、[Smoke](src/Desktop/Smoke)、[tools](tools) | [按改动选择检查](docs/guide/checks.md) |
+
+## 工程约束
+
+- 金额从引擎到页面以十进制字符串传递。统一用 [format.ts](src/Web/src/format.ts) 的 money 或 amounts 显示，向零截断至多四位。仅用量账本余额栏和托盘固定两位。输入框、计算、比较、预览提交和同步文件保留原精度。
+- 远程价格先解析为[本地报价](src/Engine/Pricing/Quote.cs)，逐行预览并复核选择。禁止执行站点表达式、从调用密钥推断原价或将分组倍率并入模型池。公开报价不附带账户凭据。
+- 批量创建价格组在单一事务内完成。密钥和倍率关联在创建成功后逐组处理，取消不会回滚已建分组。活动分支只阻止自动定时同步，手动操作仍可用。

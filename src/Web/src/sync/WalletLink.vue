@@ -83,9 +83,9 @@ async function submit() {
             云钱包开账于 {{ date(preview.link.cutoff,true) }}。只合并此后可核实的资金变化，本机原有用量按账务日保留。
           </small>
           <div class="fields">
-            <div v-if="preview.link.mode === 'local'"><small>共同期初</small><strong>{{ money(preview.opening, preview.link.unit, 10) }}</strong></div>
-            <div><small>历史充值</small><strong>{{ money(preview.pastCredit, preview.link.unit, 10) }}</strong></div>
-            <div><small>历史消费</small><strong>{{ money(preview.pastSpent, preview.link.unit, 10) }}</strong></div>
+            <div v-if="preview.link.mode === 'local'"><small>共同期初</small><strong>{{ money(preview.opening, preview.link.unit) }}</strong></div>
+            <div><small>历史充值</small><strong>{{ money(preview.pastCredit, preview.link.unit) }}</strong></div>
+            <div><small>历史消费</small><strong>{{ money(preview.pastSpent, preview.link.unit) }}</strong></div>
           </div>
         </div>
         <span>{{ preview.days }} 个账务日{{ preview.first ? ' · ' + preview.first + ' 至 ' + preview.last : '' }} · {{ status.identity?.settings.models ? '包含模型名' : '不含模型名' }}</span>

@@ -41,13 +41,13 @@ function next(){
    <div class="spread"><button type="button" @click="emit('close')">取消</button><button class="primary" :disabled="saving">{{down?'预览切换':'预览补记'}}</button></div>
  </form>
  <div class="stack" v-else>
-  <div class="spread"><span>{{down?'远程余额':'已记金额'}}</span><b>{{money(preview.before,currency,10)}}</b></div>
-  <div class="spread"><span>{{down?'新期初余额':'核对总额'}}</span><b>{{money(preview.after,currency,10)}}</b></div>
+  <div class="spread"><span>{{down?'远程余额':'已记金额'}}</span><b>{{money(preview.before,currency)}}</b></div>
+  <div class="spread"><span>{{down?'新期初余额':'核对总额'}}</span><b>{{money(preview.after,currency)}}</b></div>
   <template v-if="!down">
-   <div class="spread"><span>差额</span><strong>{{money(preview.delta,currency,10)}}</strong></div>
+   <div class="spread"><span>差额</span><strong>{{money(preview.delta,currency)}}</strong></div>
    <p class="warning" v-if="preview.outcome==='rejected'">低于已记金额，请复核范围。历史只能补增，原值保留。</p>
    <p v-else-if="preview.outcome==='aligned'">金额已对齐。确认后标记此项已核对，不会生成补记金额。</p>
-   <p v-else>确认后不可调低。站点余额仍为 {{money(account.available.amount,currency,10)}}。</p>
+   <p v-else>确认后不可调低。站点余额仍为 {{money(account.available.amount,currency)}}。</p>
   </template>
   <div class="spread"><button @click="back" :disabled="saving">返回修改</button>
     <button v-if="preview.outcome!=='rejected'" class="primary" :disabled="saving" @click="commit(down?'已切回本地记账':'历史已核对')">

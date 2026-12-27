@@ -17,8 +17,8 @@ internal partial class Shell
         await Check("""
             (()=>{
                 const bar=document.querySelector('.bar[aria-label*=上下文压缩]');
-                const marker=bar?.querySelector('.cache-bust');
-                return !!marker && !bar.querySelector('i') && Math.abs(marker.offsetHeight-bar.offsetHeight*.05)<1 &&
+                const marker=bar?.querySelector('.context-compact');
+                return !!marker && getComputedStyle(marker).backgroundImage.includes('rgb(255, 138, 29)') && !bar.querySelector('i') && Math.abs(marker.offsetHeight-bar.offsetHeight*.05)<1 &&
                     document.querySelectorAll('.bar em').length===1 && bar.ariaLabel.includes('命中率 —');
             })()
             """);

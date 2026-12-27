@@ -27,8 +27,8 @@ async function apply(){
  <small>仅当迟到的凭据确实属于已补记的金额，才确认覆盖。关联后保留真实发生日，累计总额扣除重叠部分。</small>
  <div class="empty" v-if="!data?.length">暂无补记</div>
  <div class="spread wrap movement" v-for="s in data" :key="s.id">
-   <div><b>{{s.axis==='credit'?'充值':'消费'}} +{{money(s.delta,unit,10)}}</b><small>{{date(s.createdAt,true)}} 补记 · 核对至 {{date(s.through,true)}}</small></div>
-   <span>未覆盖 {{money(s.remaining,unit,10)}}</span>
+   <div><b>{{s.axis==='credit'?'充值':'消费'}} +{{money(s.delta,unit)}}</b><small>{{date(s.createdAt,true)}} 补记 · 核对至 {{date(s.through,true)}}</small></div>
+   <span>未覆盖 {{money(s.remaining,unit)}}</span>
    <button v-if="Number(s.remaining)>0&&s.through>account.snapshot.cutoff&&account.provider.state==='active'"
      @click="proofPage=0;selected=s">关联迟到凭据</button>
  </div>
@@ -38,7 +38,7 @@ async function apply(){
 <Sheet v-if="selected" title="核对重叠金额" @close="selected=undefined">
  <form class="stack" @submit.prevent="apply">
   <label>选择原凭据<select v-model="proof" required><option value="">请选择</option>
-   <option v-for="e in evidence.data.value" :value="e.id">{{date(e.at,true)}} · {{money(e.available,unit,10)}}</option>
+   <option v-for="e in evidence.data.value" :value="e.id">{{date(e.at,true)}} · {{money(e.available,unit)}}</option>
   </select></label>
   <small v-if="!evidence.data.value?.length">此范围暂无未覆盖的凭据</small>
   <div v-if="proofPage||evidence.data.value?.length===25" class="row">

@@ -12,10 +12,11 @@ public sealed partial class Ledger
             {
                 cancel.ThrowIfCancellationRequested();
                 var provider=Find<Provider>("providers",selected);
-                var wallet=WalletOf(selected);
+                var snapshot=Snapshot(selected,cancel);
+                var wallet=snapshot.Wallet;
                 var available=Balance(selected,wallet);
                 var (pendingSpend,pendingReceipt,pendingRemote)=PendingAmounts(selected,available,cancel);
-                var account=new {provider,wallet,available,pendingSpend,pendingReceipt,pendingRemote,wallet.Credit,wallet.TotalCredit,
+                var account=new {provider,wallet,available,snapshot,pendingSpend,pendingReceipt,pendingRemote,wallet.Credit,wallet.TotalCredit,
                     postedSpend=wallet.NetSpent-pendingSpend,postedTotal=wallet.TotalSpent-pendingSpend};
                 return new {accounts=new[]{account},overview=Array.Empty<Summary>()};
             }
@@ -27,18 +28,21 @@ public sealed partial class Ledger
     (decimal Spend,decimal Receipt,decimal? Remote) PendingAmounts(string id,BalanceInfo available,CancellationToken cancel)
     {
         // SQLite SUM would round decimal amounts to doubles.
-        var pending=StreamRows("""
-            SELECT amount FROM facts INDEXED BY pending WHERE provider=$0 AND settled=0
-            AND branch IS NOT NULL AND amount IS NOT NULL
-            """,cancel,id).Sum(x=>decimal.Parse((string)x[0]!,System.Globalization.CultureInfo.InvariantCulture));
+        var pending=PendingSpend(id,cancel);
         var receipts=StreamRows("""
             SELECT r.data FROM config c JOIN remote_reports r ON r.id=substr(c.k,9)
+            JOIN wallet_entry e ON e.kind='report' AND e.id=r.id JOIN wallet_state s ON s.activePeriod=e.period
             WHERE c.k LIKE 'pending:%' AND c.v=$0 AND r.provider=$1
             """,cancel,Pack(id),id).Sum(x=>Unpack<Evidence>(x[0]).Net??0);
         decimal? remote=available.Remote is {Period:{} period,Last:{} last}
             ?period.Debit??Math.Max(0,period.Opening+period.Receipts-last.Balance):null;
         return (pending,receipts,remote);
     }
+    decimal PendingSpend(string id,CancellationToken cancel)=>StreamRows("""
+            SELECT amount FROM facts INDEXED BY pending WHERE provider=$0 AND settled=0
+            AND branch IS NOT NULL AND amount IS NOT NULL
+            """,cancel,id).Sum(x=>decimal.Parse((string)x[0]!,System.Globalization.CultureInfo.InvariantCulture));
+
     public WalletReport Wallets(CancellationToken cancel=default,string? selected=null)=>ReadWallets(cancel,selected,false);
     WalletReport ReadWallets(CancellationToken cancel,string? selected,bool cards)
     {
@@ -47,7 +51,9 @@ public sealed partial class Ledger
             var today = DayAgo(0); var first = today[..8] + "01";
             var accounts = StreamRows("SELECT providers.data,wallets.data FROM providers JOIN wallets USING(id) WHERE $0 IS NULL OR id=$0",cancel,selected).Select(r =>
             {
-                var provider = Unpack<Provider>(r[0]); var wallet = Unpack<Wallet>(r[1]);
+                var provider = Unpack<Provider>(r[0]);
+                var period=Period(provider.Id);
+                var wallet=DisplayWallet(period,Unpack<Wallet>(r[1]),cancel);
                 var day = new Totals(); var month = new Totals(); var paid = new Dictionary<string, decimal>();
                 decimal dayCorrection=0,monthCorrection=0;
                 foreach (var x in StreamRows("SELECT data,day FROM buckets WHERE provider=$0 AND day BETWEEN $1 AND $2 AND history=0", cancel,provider.Id, first, today))
@@ -57,6 +63,7 @@ public sealed partial class Ledger
                 foreach (var x in StreamRows("SELECT data FROM movements WHERE provider=$0 AND day BETWEEN $1 AND $2",cancel,provider.Id,first,today))
                 {
                     var m = Unpack<Movement>(x[0]);
+                    if(!LegacyJournal(period) && m.Period!=period.Id)continue;
                     if(m.Kind=="本地消费校准")
                     {
                         monthCorrection+=m.Amount;
@@ -66,6 +73,7 @@ public sealed partial class Ledger
                 }
                 Charge For(Totals t,string start)
                 {
+                    if(!LegacyJournal(period))return WalletCharge(period,start,today,cancel);
                     var correction=start==today?dayCorrection:monthCorrection;
                     var result=Expense(provider.Id,start,today,t.Cost.TryGetValue(provider.Currency,out var amount)?amount-correction:null,t.Unknown,cancel);
                     return correction!=0 && result.Source=="本地估算"?result with {Source="本地校准"}:result;
@@ -86,8 +94,11 @@ public sealed partial class Ledger
                 static decimal? Total(Charge[] values)=>values.Any(v=>v.Amount!=null)?values.Sum(v=>v.Amount):null;
                 static string Basis(Charge[] values)
                 {
+                    var distinct=values.Where(x=>x.Amount!=null).Select(x=>x.Source).Distinct().ToArray();
+                    if(distinct.Length==1)return distinct[0];
+                    if(distinct.Length==0 && values.Any(x=>x.Source=="暂无结算"))return "暂无结算";
                     var actual=values.Count(x=>x.Source=="实扣");
-                    return actual==0?"本地估算":actual==values.Count(x=>x.Amount!=null)?"实扣":"部分实扣";
+                    return actual==0?"多种口径":actual==values.Count(x=>x.Amount!=null)?"实扣":"部分实扣";
                 }
                 var days=group.Select(a=>a.Today).ToArray();var months=group.Select(a=>a.ThisMonth).ToArray();
                 return new Summary(unit,active.Length==0?null:active.Sum(a=>a.Available.Amount),Total(days),Total(months),
@@ -99,9 +110,12 @@ public sealed partial class Ledger
     }
     public Movement[] Receipts(string provider,int page,CancellationToken cancel=default)
     {
-        lock(gate)return StreamRows("SELECT data FROM movements WHERE provider=$0 ORDER BY rowid DESC",cancel,provider)
-            .Select(r=>Unpack<Movement>(r[0])).Where(m=>m.Kind=="入账" || m.Id.StartsWith("remote:",StringComparison.Ordinal))
-            .Skip(Math.Max(page,0)*25).Take(25).ToArray();
+        lock(gate)return StreamRows("""
+            SELECT m.data FROM movements m JOIN wallet_entry e ON e.id=m.id AND e.kind='movement'
+            JOIN wallet_state s ON s.provider=m.provider AND s.activePeriod=e.period
+            WHERE m.provider=$0 AND (m.id GLOB 'remote:*' OR json_extract(m.data,'$.kind')='入账')
+            ORDER BY m.rowid DESC LIMIT 25 OFFSET $1
+            """,cancel,provider,Math.Max(page,0)*25L).Select(r=>Unpack<Movement>(r[0])).ToArray();
     }
     public Movement[] Movements(string id, int page = 0,CancellationToken cancel=default)
     {

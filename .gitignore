@@ -28,6 +28,7 @@
 *.db3*
 *.deck
 *.protected
+*.protected.*
 *.log
 *.bak
 *.zip

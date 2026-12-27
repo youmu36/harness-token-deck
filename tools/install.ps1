@@ -5,6 +5,9 @@ $source=Join-Path $PSScriptRoot 'payload'
 if (![IO.File]::Exists((Join-Path $source 'app\ui\index.html')) -or ![IO.File]::Exists((Join-Path $source 'Uninstall.exe'))) { throw '安装文件不完整' }
 $incoming=@(Get-ChildItem -LiteralPath $source -File -Recurse | ForEach-Object { $_.FullName.Substring($source.Length+1) })
 $incoming+='app\installed.txt'
+if ($owned.Count -and $owned -notcontains 'app\deck-v2.txt') {
+    throw '上一代程序请保留原目录，选择新的安装位置'
+}
 foreach($name in $incoming) {
     $target=Get-DeckPath $name
     if ((Test-Path -LiteralPath $target) -and $owned -notcontains $name) { throw "目标文件冲突，已保留原文件 $name" }
@@ -34,9 +37,9 @@ try {
     }
     if (!$Isolated -and $oldExe -ne $exe) {
         $run='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-        $startup=if(Test-Path -LiteralPath $run){ (Get-Item -LiteralPath $run).GetValue('HarnessDeck.Local.V1') }
+        $startup=if(Test-Path -LiteralPath $run){ (Get-Item -LiteralPath $run).GetValue('HarnessDeck.Local.V2') }
         if ($startup -and $startup.StartsWith('"'+$oldExe+'" --tray --data "',[StringComparison]::OrdinalIgnoreCase)) {
-            Set-ItemProperty -LiteralPath $run -Name HarnessDeck.Local.V1 -Value ('"'+$exe+$startup.Substring($oldExe.Length+1))
+            Set-ItemProperty -LiteralPath $run -Name HarnessDeck.Local.V2 -Value ('"'+$exe+$startup.Substring($oldExe.Length+1))
         }
     }
     if ($DesktopLink) {

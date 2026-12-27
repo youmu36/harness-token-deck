@@ -41,12 +41,9 @@ internal partial class Shell
         await web.ExecuteScriptAsync("document.querySelector('[aria-label=调整历史充值]').click()");
         await Task.Delay(140);
         await Check("document.querySelector('dialog select').value==='历史充值'");
-        await web.ExecuteScriptAsync("document.querySelector('dialog [aria-label=关闭]').click();document.querySelector('.flow-settings input').click()");
-        await Task.Delay(160);
-        await Check("!document.querySelector('.subnav').innerText.includes('本地资金流水')");
-        await web.ExecuteScriptAsync("document.querySelector('.flow-settings input').click()");
-        await Task.Delay(140);
-        await Click("本地资金流水");
+        await web.ExecuteScriptAsync("document.querySelector('dialog [aria-label=关闭]').click()");
+        await Task.Delay(180);
+        await Click("资金流水");
         await Click("更正与校准");
         await Check("['0.1','0.2','68.001'].every((n,i)=>document.querySelectorAll('form input')[i].value===n)");
         await web.ExecuteScriptAsync("document.querySelector('dialog button[aria-label=关闭]').click()");
@@ -90,21 +87,15 @@ internal partial class Shell
         await Click("日记账本");
         await Check("!!document.querySelector('table') && document.body.innerText.includes('$55')");
         await Check("document.querySelector('thead').innerText.includes('原始估算') && !!document.querySelector('[aria-label=账本月份]')");
-        await Click("远程账本");
-        await Check("document.querySelector('thead').innerText.includes('待核对') && !document.querySelector('thead').innerText.includes('原始估算') && localStorage.getItem('diaryView')==='remote'");
-        await CheckDeviceDiary();
-        await Capture("diary-remote");
-        await Click("本地资金流水");
+        await Check("!document.body.innerText.includes('远程账本') && document.body.innerText.includes('本地日账')");
+        await Click("资金流水");
         await Check("!document.querySelector('[aria-label=每页天数]')");
         await Click("日记账本");
-        await Check("document.querySelector('thead').innerText.includes('待核对')");
-        await Click("本地账本");
         await Capture("diary-local");
-        foreach(var pane in new[]{"日记账本","本地消费校准","远程观测流水","本地资金流水"})
+        foreach(var pane in new[]{"日记账本","本地消费校准","资金流水"})
         {
             await Click(pane);
             await Check("getComputedStyle(document.querySelector('.ledger-scroll')).overflowY==='auto' && document.querySelector('.ledger-scroll').clientHeight<=innerHeight*0.6");
-            if(pane=="远程观测流水")await CheckRemoteConsumption();
             if(pane=="本地消费校准")
             {
                 await Click("调整充值与赠送");

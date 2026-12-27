@@ -76,6 +76,7 @@ public sealed partial class Ledger
                     if(days.Length==0){result=result with {Pending=HasPending};return;}
                     var revision=(long?)One("SELECT max(revision) FROM progress")??0;
                     var through=Now;
+                    SyncPublication(today,complete);
                     Run("""
                         DELETE FROM published WHERE (day,source,model,provider,version,history) IN
                             (SELECT day,source,model,provider,version,history FROM staged WHERE hour=-1);

@@ -7,6 +7,7 @@ export type UsagePreferences = {
   rolling: boolean
   session?: string
   hours: boolean
+  sessions?: boolean
   providers: string[]
   balance?: string
 }

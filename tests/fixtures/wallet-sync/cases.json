@@ -1,0 +1,111 @@
+{
+  "format": 1,
+  "purpose": "合成验收数据，供后续开发转入测试。没有真实订单、个人信息或授权。",
+  "defaults": { "unit": "USD", "paidUnit": "CNY", "offsetMinutes": 480, "timeUnit": "unix-ms" },
+  "cases": [
+    {
+      "id": "W01", "name": "本地空白开账后更正历史",
+      "input": { "opening": "0", "changes": [
+        { "axis": "credit", "from": "0", "to": "100", "linked": false },
+        { "axis": "spend", "from": "0", "to": "30", "linked": false },
+        { "axis": "spend", "from": "30", "to": "25", "linked": true }
+      ] },
+      "expected": { "balance": "5", "pastCredit": "100", "pastSpent": "25", "todaySpent": "0" }
+    },
+    {
+      "id": "W02", "name": "升级时跳过历史充值，后来补回开账前部分",
+      "input": { "choice": "Skip", "balance": "80", "observedTotalCredit": "120", "afterT": "20", "manualPast": "60" },
+      "expected": { "pendingHistoryAtStart": true, "delta": "40", "totalCredit": "120", "repeatDelta": "0", "balance": "80" }
+    },
+    {
+      "id": "W03", "name": "历史消费补记后收到已经覆盖的迟到实扣",
+      "input": { "past": "100", "recorded": "20", "target": "125", "newSpend": "2", "lateSpend": "5", "confirmedOverlap": "5" },
+      "expected": { "delta": "5", "pastShown": "105", "totalSpent": "127", "remaining": "0", "balanceChangeFromSupplement": "0" }
+    },
+    {
+      "id": "W04", "name": "同一分支在升级前后均有请求",
+      "input": { "t": 1798329600000, "localOpening": "30", "remoteBalance": "80", "live": [
+        { "at": 1798329600000, "amount": "3" }, { "at": 1798329600001, "amount": "2" }
+      ], "settleAfterUpgrade": true },
+      "expected": { "frozenLocalBalance": "27", "remoteBalance": "80", "estimate": "5", "oldPostings": 1, "remoteLocalPostings": 0 }
+    },
+    {
+      "id": "W05", "name": "远程更正只增且提交幂等",
+      "input": { "current": "120", "attempts": [
+        { "command": "a", "target": "125" }, { "command": "a", "target": "125" },
+        { "command": "b", "target": "125" }, { "command": "c", "target": "119" }
+      ] },
+      "expected": { "outcomes": ["applied", "replayed", "aligned", "rejected"], "writes": 1, "end": "125" }
+    },
+    {
+      "id": "R01", "name": "全角符号与不同精度的两个金额",
+      "input": { "type": "充值", "details": "使用在线充值成功，充值金额: ＄12.345678 额度，支付金额：68.00", "fee": null, "paidUnitSelection": "CNY" },
+      "expected": { "amount": "12.345678", "paid": "68.00", "paidUnit": "CNY" }
+    },
+    {
+      "id": "R02", "name": "一条未配对到账由用户确认赠送",
+      "input": { "order": { "id": "demo-a", "paid": "68", "createdSecond": 100, "state": "completed" },
+        "activity": [{ "second": 142, "amount": "10" }, { "second": 800, "amount": "2" }],
+        "userConfirmed": ["credit", "gift"] },
+      "expected": { "suggestedPairs": 1, "unmatchedBeforeReview": 1, "credit": "10", "gift": "2", "paid": "68", "gross": "12" }
+    },
+    {
+      "id": "R03", "name": "两笔同额独立订单的候选交叉",
+      "input": { "orderSeconds": [100, 109], "activitySeconds": [125, 140], "windowSeconds": 120 },
+      "expected": { "uniquePairs": 0, "reviewActivityCount": 2, "autoGiftCount": 0 }
+    },
+    {
+      "id": "R04", "name": "一小时只有正常消费",
+      "input": { "polls": 60, "intervalSeconds": 60, "balanceDeltaPerPoll": "-0.30", "debitDeltaPerPoll": "0.30" },
+      "expected": { "detailRuns": 0, "browserWindows": 0 }
+    },
+    {
+      "id": "R05", "name": "消费掩盖充值，有可信累计扣费",
+      "input": { "balanceBefore": "80", "balanceAfter": "78", "usedBefore": "100", "usedAfter": "107", "alreadyExplained": "0" },
+      "expected": { "candidate": "5", "detailRuns": 1, "candidateWithoutCounter": "0" }
+    },
+    {
+      "id": "R06", "name": "同批合并、执行中再到账、失败重启",
+      "input": { "signalSeconds": [0, 12, 35], "delaySeconds": 30, "durationSeconds": 10, "lastResult": "failed", "restartSecond": 100 },
+      "expected": { "runStartSeconds": [30, 65], "attemptedSignals": 3, "automaticRetries": 0, "pendingReviewRuns": 1 }
+    },
+    {
+      "id": "S01", "name": "重复同步与旧修订晚到",
+      "input": { "updates": [
+        { "device": "a", "rev": "1", "tokens": "20" }, { "device": "b", "rev": "1", "tokens": "30" },
+        { "device": "a", "rev": "2", "tokens": "50" }, { "device": "a", "rev": "2", "tokens": "50" },
+        { "device": "a", "rev": "1", "tokens": "20" }
+      ] },
+      "expected": { "tokens": "80", "afterRemovingADay": "30" }
+    },
+    {
+      "id": "S02", "name": "按分子分母重算比率并分币种",
+      "input": { "rows": [
+        { "read": "90", "covered": "100", "input": "100", "output": "10", "millis": "1000", "cost": { "USD": "0.000001" } },
+        { "read": "100", "covered": "900", "input": "900", "output": "50", "millis": "2000", "cost": { "CNY": "0.12" } }
+      ] },
+      "expected": { "tokens": "1060", "hitPercent": "19", "tps": "20", "cost": { "USD": "0.000001", "CNY": "0.12" } }
+    },
+    {
+      "id": "S03", "name": "同一远程账户两份完整证据只取一次",
+      "input": { "estimates": ["3", "2"], "sameAccountFullDay": ["5.50", "5.50"], "newerPartial": "1" },
+      "expected": { "estimate": "5", "actual": "5.50", "difference": "0.50" }
+    },
+    {
+      "id": "S04", "name": "共享期初和两台设备的本地贡献",
+      "input": { "opening": "100", "credit": ["50", "0"], "spent": ["20", "15"], "pendingAlreadyInSpent": ["2", "1"] },
+      "expected": { "balance": "115", "postedSpend": "32", "pending": "3" }
+    },
+    {
+      "id": "S05", "name": "相同基线的离线补记",
+      "input": { "base": "120", "sameTargets": ["125", "125"], "conflictingTargets": ["125", "128"] },
+      "expected": { "sameResult": "125", "conflictVisible": true, "lastCommonBeforeResolution": "120" }
+    },
+    {
+      "id": "S06", "name": "发布中断、响应丢失与上传期间新增修改",
+      "input": { "visibleSequence": "7", "uploadSequence": "8", "capturedRev": "16", "currentRev": "17",
+        "faults": ["afterPartBeforeManifest", "afterManifestBeforeAck"] },
+      "expected": { "visibleAfterFirstFault": "7", "visibleAfterRetry": "8", "publishedCopies": 1, "dirtyRevAfterAck": "17" }
+    }
+  ]
+}

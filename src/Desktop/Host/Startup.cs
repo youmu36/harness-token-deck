@@ -8,7 +8,15 @@ namespace Deck;
 
 internal partial class Shell
 {
-    static string DefaultHome=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"HarnessDeck.Local","v1");
+    static string DataRoot=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"HarnessDeck.Local");
+#if DECK_INSTALLED
+    static bool Trial=>false;
+#else
+    static bool Trial=>true;
+#endif
+    static string DefaultHome=>Path.Combine(DataRoot,Trial?"trial":"v2");
+    static void CheckLocation(string path)=>Ledger.CheckDesktopLocation(path,Path.Combine(DataRoot,"v1"),
+        Environment.GetEnvironmentVariable("OneDriveConsumer")??Environment.GetEnvironmentVariable("OneDrive"),Path.Combine(DataRoot,Trial?"v2":"trial"));
     static string? InstalledUninstaller()
     {
         var file=Path.Combine(AppContext.BaseDirectory,"Uninstall.exe");
@@ -18,12 +26,12 @@ internal partial class Shell
         {
             if(File.GetAttributes(file).HasFlag(FileAttributes.ReparsePoint))return null;
             var entries=File.ReadAllLines(manifest);
-            return entries.Contains("Harness Token Deck.exe") && entries.Contains(@"app\ui\index.html")?file:null;
+            return entries.Contains("Harness Token Deck.exe") && entries.Contains(@"app\deck-v2.txt") && entries.Contains(@"app\ui\index.html")?file:null;
         }
         catch(Exception e) when(e is IOException or UnauthorizedAccessException){return null;}
     }
     const string Origin = "https://deck.invalid/";
-    const string StartupName = "HarnessDeck.Local.V1";
+    static string StartupName=>Trial?"HarnessDeck.Local.Trial":"HarnessDeck.Local.V2";
     static readonly System.Collections.Generic.List<string> stages=[];
     static void Stage(string name)
     {
@@ -46,14 +54,18 @@ internal partial class Shell
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var baseDir = DefaultHome;
         var index = Array.IndexOf(args, "--data");
-        var root = index >= 0 && index + 1 < args.Length ? Path.GetFullPath(args[index + 1]) : baseDir;
         try
         {
+            Rules.Require(index<0 || index+1<args.Length && !string.IsNullOrWhiteSpace(args[index+1]) &&
+                !args[index+1].StartsWith("--",StringComparison.Ordinal),"请在 --data 后指定独立的本机数据目录");
+            var root=index>=0?Path.GetFullPath(args[index+1]):baseDir;
 #if DEBUG
-            if (args.Contains("--smoke")) { root = Path.Combine(Path.GetFullPath(".verify"), "window-" + Guid.NewGuid().ToString("N")); Seed(root); SeedLegacyReview(root); }
+            if (args.Contains("--smoke")) { root = Path.Combine(Path.GetFullPath(".verify"), "window-" + Guid.NewGuid().ToString("N")); Seed(root); if(!Option("--sync"))SeedLegacyReview(root); }
 #endif
             if (args.Contains("--verify-start"))
             {
+                if(args.Contains("--verify-trial") && (!Trial || baseDir!=Path.Combine(DataRoot,"trial") || InstalledUninstaller()!=null))return 5;
+                if(args.Contains("--verify-installed") && (Trial || baseDir!=Path.Combine(DataRoot,"v2")))return 5;
                 root=Path.Combine(Path.GetFullPath(".verify"),"launch-"+Guid.NewGuid().ToString("N"));
                 var check=new Shell(root); app.MainWindow=check;
                 check.VerifyLaunch();

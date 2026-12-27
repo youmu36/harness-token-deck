@@ -16,7 +16,12 @@
 pwsh -NoProfile -File tools/build.ps1 -Long -Package
 ```
 
-默认执行前端类型检查与生产构建、.NET 编译、引擎回归、独立 WebView2 窗口验证与文档检查。`-Long` 增加托盘、挂起恢复和长列表验证。`-Package` 生成自包含 x64 包并验证独立安装、升级、启动和卸载。已有依赖缓存时可加 `-Offline`。产物位于 `main/` 和 `release/`。
+默认执行前端类型检查与生产构建、.NET 编译、引擎回归、独立 WebView2 窗口验证与文档检查。`-Long` 增加托盘、挂起恢复和长列表验证。`-Package` 生成自包含 x64 包并验证独立安装、升级、启动和卸载。已有依赖缓存时可加 `-Offline`。发布构建只生成两项交付物，不再生成便携 ZIP。
+
+- `release/*-Setup.exe` 是唯一上传 GitHub Release 的安装文件。程序使用 `%LOCALAPPDATA%\HarnessDeck.Local\v2`。
+- `main/<构建名称>/Harness Token Deck.exe` 供本地试用，保留同级 `app/`。试用版及开发构建使用 `%LOCALAPPDATA%\HarnessDeck.Local\trial`。两版的默认数据库、授权、浏览器档案和自启动项必须隔离。
+
+构建脚本分别编译两版，安装版设置 `DeckInstalled=true`。发布前分别运行启动检查，确认安装与试用的数据目录选择。不得将安装包、试用目录或测试数据提交到源码仓库。
 
 ## 提交前
 

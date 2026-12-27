@@ -29,7 +29,7 @@ public sealed partial class Ledger
             var m=Unpack<Movement>(row[0]);
             if(m.Synced)continue;
             var w=WalletOf(m.Provider);
-            SaveWallet(m.Provider,w with {Credit=w.Credit+m.Credit,Gift=w.Gift+m.Gift,Adjust=w.Adjust-m.Credit-m.Gift});
+            Run("UPDATE wallets SET data=$0 WHERE id=$1",Pack(w with {Credit=w.Credit+m.Credit,Gift=w.Gift+m.Gift,Adjust=w.Adjust-m.Credit-m.Gift}),m.Provider);
         }
         Run("DELETE FROM movements WHERE id LIKE 'period:%'");
         foreach(var row in Rows("SELECT k,v FROM config WHERE k LIKE 'mark:%'"))

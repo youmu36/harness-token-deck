@@ -1,0 +1,114 @@
+using static Deck.Rules;
+
+namespace Deck;
+
+public sealed partial class Ledger
+{
+    void SaveHead(SyncManifest m,string json)=>Run("""
+        INSERT OR REPLACE INTO sync_heads VALUES($0,$1,$2,$3,$4,$5,$6)
+        """,m.Space,m.Device,m.Lineage,m.Sequence,m.CommitId,m.GeneratedAt,json);
+
+    internal PartRef[] NeededParts(SyncIdentity owner,SyncManifest m)
+    {
+        lock(gate)
+        {
+            RequireScope(owner);
+            var allowed=SyncLinks().Select(x=>x.WalletId).ToHashSet();
+            if(owner.Settings.Unassigned)allowed.Add("unassigned");
+            var cache=Rows("""
+                SELECT path FROM sync_cache WHERE space=$0 AND device=$1 AND lineage=$2
+                """,owner.Space,m.Device,m.Lineage).Select(r=>(string)r[0]!).ToHashSet();
+            return m.Files.Where(f=>allowed.Contains(f.WalletId) && !cache.Contains(f.Path)).ToArray();
+        }
+    }
+    internal HashSet<string> StagedParts(SyncIdentity owner,SyncManifest m,PartRef[] required)
+    {
+        var needed=required.Select(x=>x.Path).ToHashSet();
+        var staged=new HashSet<string>();
+        Write(()=>
+        {
+            RequireScope(owner);
+            foreach(var row in Rows("""
+                SELECT DISTINCT path FROM sync_inbox WHERE space=$0 AND device=$1 AND lineage=$2
+                """,m.Space,m.Device,m.Lineage))
+            {
+                var path=(string)row[0]!;
+                if(needed.Contains(path))staged.Add(path);
+                else Run("DELETE FROM sync_inbox WHERE space=$0 AND device=$1 AND lineage=$2 AND path=$3",
+                    m.Space,m.Device,m.Lineage,path);
+            }
+        });
+        return staged;
+    }
+
+    // Freeze one validated part on disk. No network or JSON encoding inside the write transaction.
+    internal void StagePart(SyncIdentity owner,SyncManifest m,PartRef file,MonthPart part,CancellationToken cancel)
+    {
+        var data=part.Days.Select(d=>(Day:d,Json:Pack(d))).ToArray();
+        Write(()=>
+        {
+            RequireScope(owner);
+            foreach(var (d,json) in data)
+            {
+                cancel.ThrowIfCancellationRequested();
+                Run("INSERT INTO sync_inbox VALUES($0,$1,$2,$3,$4,$5,$6,$7,$8,$9)",
+                    m.Space,m.Device,m.Lineage,file.Path,d.WalletId,d.PeriodId,d.Day,d.Stream,d.Revision,json);
+            }
+        });
+    }
+
+    internal void ApplyPeer(SyncIdentity owner,SyncManifest m,PartRef[] changes,CancellationToken cancel)
+    {
+        Require(owner.Device!=m.Device,"不能导入本机提交");
+        var header=Pack(m);
+        var states=m.Wallets.Select(w=>(Wallet:w,Data:Pack(w))).ToArray();
+        Write(()=>
+        {
+            RequireScope(owner);
+            var old=LastHead(owner,m.Device,m.Lineage);
+            if(old!=null && old.Sequence>m.Sequence)return;
+            Require(old==null || old.Sequence!=m.Sequence || old.CommitId==m.CommitId,"同世代存在并发发布，请复核设备");
+            var links=SyncLinks().ToDictionary(l=>l.WalletId);
+            var prefix=new object?[]{m.Space,m.Device,m.Lineage};
+            var staged=Rows("SELECT DISTINCT path FROM sync_inbox WHERE space=$0 AND device=$1 AND lineage=$2",prefix)
+                .Select(r=>(string)r[0]!).ToHashSet();
+            Require(NeededParts(owner,m).SequenceEqual(changes) && staged.SetEquals(changes.Select(f=>f.Path)),
+                "分片不完整，保留上一版");
+            Run("DELETE FROM sync_peer_state WHERE space=$0 AND device=$1 AND lineage=$2",prefix);
+            foreach(var (state,data) in states)
+            {
+                cancel.ThrowIfCancellationRequested();
+                Run("INSERT INTO sync_peer_state VALUES($0,$1,$2,$3,$4)",[..prefix,state.WalletId,data]);
+                if(!links.TryGetValue(state.WalletId,out var link))continue;
+                Require(link.PeriodId==state.PeriodId && link.Unit==state.Unit && link.AccountRef==state.AccountRef &&
+                    link.Mode==state.Mode && link.Offset==state.Offset && link.Cutoff==state.Cutoff &&
+                    (state.Hint==null || CurrentHint(link.Provider) is not {} hint || hint==state.Hint),"钱包关联或账务偏移发生冲突");
+                var known=SharedValues(state.WalletId).ToDictionary(v=>v.Id);
+                foreach(var value in state.Values)
+                {
+                    if(known.TryGetValue(value.Id,out var existing))
+                        Require(Pack(existing)==Pack(value),"同一共享版本内容已改变");
+                    else StoreShared(state.WalletId,value);
+                }
+            }
+            cancel.ThrowIfCancellationRequested();
+            Require(One("""
+                SELECT 1 FROM sync_inbox i JOIN sync_peer_day d USING(space,device,lineage,wallet,period,day,stream)
+                WHERE i.space=$0 AND i.device=$1 AND i.lineage=$2 AND
+                    (i.revision<d.revision OR i.revision=d.revision AND i.data<>d.data) LIMIT 1
+                """,prefix)==null,"日数据倒退或同一修订内容不一致");
+            Run("""
+                INSERT OR REPLACE INTO sync_peer_day
+                SELECT space,device,lineage,wallet,period,day,stream,revision,data FROM sync_inbox
+                WHERE space=$0 AND device=$1 AND lineage=$2;
+                DELETE FROM sync_inbox WHERE space=$0 AND device=$1 AND lineage=$2;
+                """,prefix);
+            foreach(var file in changes)
+            {
+                cancel.ThrowIfCancellationRequested();
+                Run("INSERT OR REPLACE INTO sync_cache VALUES($0,$1,$2,$3,$4,$5)",[..prefix,file.WalletId,file.Slot,file.Path]);
+            }
+            SaveHead(m,header);
+        });
+    }
+}

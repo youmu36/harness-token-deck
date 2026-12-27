@@ -8,6 +8,13 @@ namespace Deck;
 
 public sealed partial class RemoteClient
 {
+    public Task<Reading> QueryCandidate(Binding account,string authorization,CancellationToken cancel)
+    {
+        Require(!string.IsNullOrWhiteSpace(authorization),"请提供账户授权");
+        var isolated=new RemoteClient(http,_=>authorization,_=>account.Id);
+        return isolated.Query(account,cancel);
+    }
+
     public async Task<Reading> Query(Binding account,CancellationToken cancel)
     {
         using var timeout=TimeoutFor(cancel);

@@ -1,8 +1,6 @@
-using System.Text.Json;
 namespace Deck;
 
-public sealed class BalanceClock(Ledger ledger,TimeProvider time,Func<Binding,CancellationToken,Task<Reading>> query,
-    Func<Binding,Reading,long,CancellationToken,Task<ReceiptBatch>>? receipts=null) : IAsyncDisposable
+public sealed class BalanceClock(Ledger ledger,TimeProvider time,Func<Binding,CancellationToken,Task<Reading>> query) : IAsyncDisposable
 {
     sealed class Slot
     {
@@ -24,6 +22,7 @@ public sealed class BalanceClock(Ledger ledger,TimeProvider time,Func<Binding,Ca
     long Now=>time.GetTimestamp();
     long Seconds(int n)=>n*time.TimestampFrequency;
     public event Action? Changed;
+    public event Action<BalanceWarning>? Warning;
     // A working-set check on the UI thread must never wait behind ledger access.
     public bool Busy
     {
@@ -34,6 +33,8 @@ public sealed class BalanceClock(Ledger ledger,TimeProvider time,Func<Binding,Ca
             finally{System.Threading.Monitor.Exit(sync);}
         }
     }
+    static bool AwaitingLogin(Binding b)=>b.NeedsLogin && b.Failures>=2;
+
     public void Start()
     {
         lock(sync)
@@ -44,6 +45,7 @@ public sealed class BalanceClock(Ledger ledger,TimeProvider time,Func<Binding,Ca
             int delay=3;
             foreach(var b in ledger.Bindings())
             {
+                if(AwaitingLogin(b))continue;
                 ledger.RemoteState(b,"等待启动同步");
                 var silence=Silence(b);
                 slots[b.Id]=new(){Due=Now+Seconds(delay++),Silence=silence,Interval=silence!=null?ledger.Settings.Interval:5};
@@ -68,12 +70,12 @@ public sealed class BalanceClock(Ledger ledger,TimeProvider time,Func<Binding,Ca
         timer.Change(next==long.MaxValue?Timeout.InfiniteTimeSpan:
             TimeSpan.FromMilliseconds(Math.Max(1,Math.Ceiling((next-Now)*1000d/time.TimestampFrequency))),Timeout.InfiniteTimeSpan);
     }
-    public Task Refresh(string provider,bool verify=false)
+    public Task Refresh(string provider)
     {
         lock(sync)
         {
-            if(stop.IsCancellationRequested || ledger.Remote(provider) is not Binding b)return Task.CompletedTask;
-            var task=Schedule(b,true,verify);
+            if(stop.IsCancellationRequested || ledger.Remote(provider) is not Binding b || AwaitingLogin(b))return Task.CompletedTask;
+            var task=Schedule(b,true);
             Arm();
             return task;
         }
@@ -96,7 +98,7 @@ public sealed class BalanceClock(Ledger ledger,TimeProvider time,Func<Binding,Ca
         lock(sync)
         {
             if(stop.IsCancellationRequested)return;
-            var bindings=ledger.Bindings();
+            var bindings=ledger.Bindings().Where(b=>!AwaitingLogin(b)).ToArray();
             foreach(var (key,slot) in slots.ToArray())
                 if(bindings.All(b=>b.Id!=key))
                 {
@@ -107,9 +109,14 @@ public sealed class BalanceClock(Ledger ledger,TimeProvider time,Func<Binding,Ca
             Arm();
         }
     }
-    Task Schedule(Binding b,bool force,bool verify=false)
+    Task Schedule(Binding b,bool force)
     {
-        if(!slots.TryGetValue(b.Id,out var s))slots[b.Id]=s=new();
+        if(!slots.TryGetValue(b.Id,out var s))
+        {
+            slots[b.Id]=s=new();
+            // A just-verified candidate already has the first observation.
+            if(b.Last!=null && !force && started)s.Due=Now+Seconds(60*(ledger.Active(b.Provider)?ledger.Settings.Interval:5));
+        }
         var silence=Silence(b);
         bool active=silence!=null;
         int interval=active?ledger.Settings.Interval:5;
@@ -119,7 +126,6 @@ public sealed class BalanceClock(Ledger ledger,TimeProvider time,Func<Binding,Ca
         s.Silence=silence;s.Interval=interval;
         if(s.Running)
         {
-            if(verify)throw new InvalidDataException("余额同步正在进行，请完成后再核对到账");
             return s.Job;
         }
         if(s.AwaitSilence && ledger.CaughtUp(b.Provider)){force=true;s.AwaitSilence=false;}
@@ -136,37 +142,20 @@ public sealed class BalanceClock(Ledger ledger,TimeProvider time,Func<Binding,Ca
         s.Job=Task.Run(async ()=>
         {
             bool retry=false;
+            BalanceWarning? warning=null;
             try
             {
                 var reading=(await query(b,request.Token)) with {At=ledger.Now};
-                ReceiptBatch? details=null;
-                string? issue=null;
-                if(receipts!=null && ledger.DetailWindow(b,reading,verify) is long from)
-                {
-                    try{details=await receipts(b,reading,from,request.Token);}
-                    catch(Exception ex) when(!request.IsCancellationRequested)
-                    {
-                        issue="明细不可用，保留余额观测 · "+RemoteClient.Failure(ex);
-                    }
-                }
-                if(!request.IsCancellationRequested)
-                {
-                    try{ledger.Observe(b,reading,details,issue);}
-                    catch(Exception ex) when(details!=null && ex is InvalidDataException or OverflowException or JsonException)
-                    {
-                        ledger.Observe(b,reading,detailFailure:"明细未通过核对，已保留余额观测");
-                    }
-                }
+                if(!request.IsCancellationRequested)ledger.Observe(b,reading);
             }
-            catch(Exception ex) when(!stop.IsCancellationRequested)
+            catch(Exception ex) when(!request.IsCancellationRequested)
             {
-                if(RemoteClient.Unauthorized(ex))ledger.RevokeIfCurrent(b);
                 bool transient=ex is OperationCanceledException or TimeoutException ||
                     ex is HttpRequestException h && (h.StatusCode==null || (int)h.StatusCode>=500 || (int)h.StatusCode is 408 or 429);
                 retry=transient && interval>=3 && s.Attempts<3;
-                ledger.RemoteState(b,retry?"15 秒后重试":transient?"同步失败":ex.Message==RemoteClient.NewLoginRequired?RemoteClient.NewLoginRequired:"请检查绑定或站点格式",!retry);
+                warning=ledger.RecordBalanceFailure(b,ex,retry);
             }
-            catch(OperationCanceledException){ }
+            catch(Exception) when(request.IsCancellationRequested){ }
             finally
             {
                 lock(sync)
@@ -174,14 +163,18 @@ public sealed class BalanceClock(Ledger ledger,TimeProvider time,Func<Binding,Ca
                     s.Request=null;request.Dispose();s.Running=false;
                     if(!stop.IsCancellationRequested)
                     {
-                        if(ledger.Remote(b.Provider)?.Id!=b.Id)slots.Remove(b.Id);
+                        if(ledger.Remote(b.Provider) is not {} live || live.Id!=b.Id || AwaitingLogin(live))slots.Remove(b.Id);
                         else if(s.AwaitSilence && ledger.CaughtUp(b.Provider))s.Due=Now;
                         else if(retry && s.Interval>=3)s.Retry=Now+Seconds(15);
                         Arm();
                     }
                 }
             }
-            if(!stop.IsCancellationRequested)Changed?.Invoke();
+            if(!stop.IsCancellationRequested)
+            {
+                if(warning!=null)Warning?.Invoke(warning);
+                Changed?.Invoke();
+            }
         });
         var job=s.Job;
         _=job.ContinueWith(done=>{

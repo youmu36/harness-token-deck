@@ -3,8 +3,14 @@ namespace Deck;
 
 public sealed partial class Ledger
 {
-    static BranchSlice CostSlice(Fact f)=>new(1,f.U.Tokens.Input+f.U.Tokens.Output,f.Amount==null?1:0,
-        f.Amount!=null?f.Currency:null,f.Amount??0,f.U.At,f.U.At);
+    static BranchSlice CostSlice(Fact f)
+    {
+        var t=new SessionTiming();
+        var u=f.U;
+        t.Add(u.Tokens,u.Duration,u.Started,u.At,u.EstimateMs,u.OutputEnd);
+        return new(1,u.Tokens.Input+u.Tokens.Output,f.Amount==null?1:0,
+            f.Amount!=null?f.Currency:null,f.Amount??0,u.At,u.At,t);
+    }
     void Archive(long branch,string day,string model,string provider,string version,BranchSlice slice)
     {
         var old=One("""

@@ -11,6 +11,12 @@ if (args is ["--sqlite", var library, ..])
     args=args[2..];
     legacy=true;
 }
+// Explicit opt-in only. Ordinary groups never touch a cloud-synced directory.
+if(args is ["--onedrive-folder-test",var run])
+{
+    await OneDriveRoundTrip.Run(run);
+    return;
+}
 string? group=args switch
 {
     []=>null,

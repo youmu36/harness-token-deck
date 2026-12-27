@@ -47,10 +47,10 @@ export function money(n: number | string | null | undefined, c = 'USD', places =
     (digits ? '.' + digits : '')
   )
 }
-export function amounts(map: Record<string, string>) {
+export function amounts(map: Record<string, string>, places = 4) {
   return (
     Object.entries(map)
-      .map(([c, v]) => money(v, c))
+      .map(([c, v]) => money(v, c, places))
       .join(' / ') || '—'
   )
 }

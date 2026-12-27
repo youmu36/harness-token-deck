@@ -59,7 +59,7 @@ sealed partial class CheckSuite
             time.Step(14);remoteClock.Tick();await remoteClock.Wait();
             Assert(tries==1 && Account().Available.Amount==126,"R-02 retry retains remote");
             time.Step(1);remoteClock.Tick();await remoteClock.Wait();time.Step(15);remoteClock.Tick();await remoteClock.Wait();
-            Assert(tries==3 && Account().Available is {Amount:130,Source:"本地回退"},"R-01 two retries then fallback");
+            Assert(tries==3 && Account().Available is {Amount:126,Source:"远程 · 已过期"},"R-01 two retries then stale last reading");
             time.Step(270);remoteClock.Tick();await remoteClock.Wait();
             Assert(tries==4 && Account().Available.Amount==84,"R-02 recovery on original cycle");
             var range=db.Reconcile("p",db.Now-10000,db.Now,12,true);

@@ -74,7 +74,9 @@ sealed partial class CheckSuite
             Assert(db.WalletOf("a").Balance == 88 && db.WalletOf("b").Balance == 20,"money rolled back");
             db.Run("DROP TRIGGER abort_test"); db.Confirm(preview.Id); db.Confirm(preview.Id);
             Assert(db.WalletOf("a").Balance == 90 && db.WalletOf("b").Balance == 16 && db.Get("Codex").Version == a.Id, "locked members, idempotent confirmation");
-            Assert(db.PublishedStats(new(Analysis:true,IncludeToday:true)).Total.Cost["USD"] == 14, "updated aggregate");
+            var analysis=db.PublishedStats(new(Analysis:true,IncludeToday:true));
+            Assert(analysis.Total.Cost["USD"]==14 && analysis.Providers.ContainsKey("") && !analysis.Actual.ContainsKey(""),
+                "updated aggregate keeps unassigned usage separate from wallet evidence");
             db.Fund("fund","a",100,0,68,"CNY"); db.Fund("fund","a",100,0,60,"CNY");
             Assert(db.WalletOf("a").Balance == 190 && db.Movements("a").Single().Paid == 60, "payment edit");
             time.Step(480); db.Scan(); db.Scan(); Assert(db.Movements("a").Length == 5 && db.WalletOf("a").Balance==190, "settlement does not double charge");

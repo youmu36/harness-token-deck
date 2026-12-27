@@ -56,17 +56,35 @@ public sealed partial class Ledger
             foreach(var slot in TraySlots())
             {
                 var remote=Remote(slot.Provider);
-                if(remote==null || remote.Id!=slot.Binding)continue;
+                if(remote==null?!Period(slot.Provider).Remote:remote.Id!=slot.Binding)continue;
                 var p=Find<Provider>("providers",slot.Provider);
                 if(p.State!="active")continue;
-                var value=Available(remote,()=>WalletOf(p.Id).Balance);
+                var value=BalanceValue(p.Id);
                 lines.Add($"{p.Name} · {value.Source} {decimal.Round(value.Amount,2,MidpointRounding.ToZero):0.00} {p.Currency}");
             }
             return lines.ToArray();
         }
     }
 
-    static (decimal Amount,string Source) Available(Binding? binding,Func<decimal> local) =>
-        binding is {Stale:false,Last:Reading last} ? (last.Balance,"远程") :
-        (local(),binding is {Stale:true}?"本地回退":"本地估算");
+    internal readonly record struct DisplayBalance(decimal Amount,string Source,LoginOrigin? PreviousSite=null);
+    internal DisplayBalance BalanceValue(string provider)
+    {
+        lock(gate)return Available(provider,Remote(provider),()=>WalletOf(provider).Balance);
+    }
+
+    DisplayBalance Available(string provider,Binding? binding,Func<decimal> local)
+    {
+        if(binding?.Last is {} reading)return new(reading.Balance,binding.Stale?"远程 · 已过期":"远程");
+        if(One("SELECT status FROM wallet_state WHERE provider=$0",provider) is string status && status!="local")
+        {
+            var period=Period(provider);
+            if(period.Replica)
+            {
+                var replica=ReplicaReading(period);
+                return new(replica.Balance,replica.Source);
+            }
+            return new(period.Data.Last!.Balance,"远程 · 待登录",period.Data.Site);
+        }
+        return new(local(),"本地估算");
+    }
 }

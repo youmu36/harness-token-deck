@@ -1,5 +1,14 @@
 import { computed, ref, reactive } from 'vue'
 import type { State, Summary, Catalog, AccountRow, NavigationAccount, SupplierAccount, Version } from './contracts'
+export interface BalanceWarning {
+  provider: string
+  name: string
+  reason: string
+  needsLogin: boolean
+  lastSuccess: number | null
+}
+export const balanceWarnings = ref<BalanceWarning[]>([])
+export const loginTarget = ref('')
 export const overview = ref<Summary[]>([])
 export const error = ref(''),
   notice = ref(''),
@@ -14,7 +23,16 @@ export const page = ref('用量账本'),
   walletId = ref(''),
   priceTab = ref('模型池'),
   statTab = ref('用量与成本')
+export type CloudEvent = {
+  jobId: string
+  busy: boolean
+  result?: { uploaded: number; downloaded: number; skipped: number; pending: number; conflicts: number }
+  issue?: string
+}
+export const cloudEvent = ref<CloudEvent>()
+export const cloudRevision = ref(0)
 export const state = reactive<State>({
+  cloudConnected: false,
   canUninstall: false,
   customHome: false,
   catalogRevision: 0,
@@ -41,13 +59,12 @@ export const catalog = reactive<Catalog>({
 export const publication = ref<{ revision: number; days: string[]; official: boolean; pending: boolean }>()
 export const current = computed(() => state.sources.find((x) => x.name === source.value)),
   visible = computed(() => state.sources.filter((x) => x.visible))
-export const names = ['用量账本', '价格与模型', '供应商与钱包', '数据统计与分析', '设置']
+export const names = ['用量账本', '价格与模型', '供应商与钱包', '数据统计与分析', '跨设备汇总', '设置']
 export const loginState = reactive({
   provider: '',
   kind: '',
   request: 0,
   busy: false,
-  cancellable: false,
   text: '',
   status: ''
 })

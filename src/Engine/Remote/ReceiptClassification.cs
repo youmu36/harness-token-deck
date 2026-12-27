@@ -6,13 +6,25 @@ namespace Deck;
 
 public sealed partial class Ledger
 {
-    public void Annotate(string id, Marker mark,decimal? total=null,long? expected=null)=>Write(()=>
+    public void Annotate(string id, Marker mark,decimal? total=null,long? expected=null)=>Write(()=>ClassifyCurrent(id,mark,total,expected));
+
+    void ClassifyCurrent(string id,Marker mark,decimal? total,long? expected)
     {
         var receipt=Receipt(id);
+        Require(CurrentEntry("report",id,receipt.Provider),"该期间已封存");
         Require(expected==null || receipt.Revision==expected,"到账记录已更新，请重新打开");
         var amount=total??receipt.Net;
         Require(amount>0 && (total==null || expected!=null),"请输入有效到账金额并重新核对");
         var prior=MarkOf(id);
+        if(Period(receipt.Provider) is {Remote:true} state)
+        {
+            Require(One("SELECT 1 FROM wallet_coverage WHERE evidence=$0","remote:"+id)==null,"此笔到账已经确认补记覆盖，不能重复变更");
+            Require(mark.Kind!="关联","封存的本地到账不可用于远程核对");
+            var d=DayOf(state.Id,receipt.Day);
+            SaveDay(state.Id,receipt.Day,d with {IncomeComplete=false,Unclassified=d.Unclassified-(prior==null?receipt.Net!.Value:0),
+                Refund=d.Refund-(prior?.Kind=="退款"?receipt.Net!.Value:0)+(mark.Kind=="退款"?amount!.Value:0)});
+            Revise(receipt.Provider);
+        }
         if(amount!=receipt.Net)
         {
             Require(prior?.Kind!="关联","请先解除关联，再更正到账金额");
@@ -24,7 +36,7 @@ public sealed partial class Ledger
         Run("UPDATE remote_reports SET data=$0 WHERE id=$1",Pack(receipt),id);
         Classify(receipt,mark);
         Run("DELETE FROM config WHERE k=$0","small:"+id);
-    });
+    }
     public Movement[] SmallReceipts(string provider)
     {
         lock(gate) return Rows("""
@@ -35,6 +47,7 @@ public sealed partial class Ledger
     public void DismissSmall(string provider,string[] ids)=>Write(()=>
     {
         ActiveProvider(provider);
+        RequireLocal(provider);
         var candidates=SmallReceipts(provider).ToDictionary(m=>m.Id);
         Require(ids.Length>0 && ids.Distinct().Count()==ids.Length);
         foreach(var key in ids)
@@ -57,6 +70,11 @@ public sealed partial class Ledger
     }
     void RemoveReceipt(Movement old)
     {
+        if(Period(old.Provider).Remote)
+        {
+            ChangeMovement(old,-1);
+            return;
+        }
         var w=WalletOf(old.Provider);
         SaveWallet(old.Provider,w with {Credit=w.Credit-old.Credit,Gift=w.Gift-old.Gift,
             Adjust=w.Adjust+(old.Synced?0:old.Credit+old.Gift)});
@@ -86,7 +104,8 @@ public sealed partial class Ledger
         else
         {
             // The face value of an order or a redeemed code is not proof of a cash payment.
-            var unit=credit==0 || e.PaymentUnknown && mark.Paid==null?null:mark.Paid==null?p.Currency:Currency(mark.Unit??p.Currency);
+            var remote=Period(p.Id).Remote;
+            var unit=credit==0 || (remote || e.PaymentUnknown) && mark.Paid==null?null:mark.Paid==null?p.Currency:Currency(mark.Unit??p.Currency);
             mark=mark with {Credit=credit,Paid=credit>0?mark.Paid:null,Unit=unit,Link=null};
             if(mark.Kind is "充值" or "混合" or "赠送")
             {
@@ -96,8 +115,11 @@ public sealed partial class Ledger
                     var legacy=WalletOf(p.Id);
                     SaveWallet(p.Id,legacy with {Adjust=legacy.Adjust+amount-prior.Amount});
                 }
-                var w=WalletOf(p.Id);
-                SaveWallet(p.Id,w with {Credit=w.Credit+credit,Gift=w.Gift+amount-credit,Adjust=w.Adjust-(synced?0:amount)});
+                if(!remote)
+                {
+                    var w=WalletOf(p.Id);
+                    SaveWallet(p.Id,w with {Credit=w.Credit+credit,Gift=w.Gift+amount-credit,Adjust=w.Adjust-(synced?0:amount)});
+                }
                 Move(new(key,p.Id,e.Day,"远程"+mark.Kind,amount,credit,mark.Paid,mark.Unit,mark.Note,e.At,Synced:synced));
             }
         }

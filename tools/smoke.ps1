@@ -1,4 +1,4 @@
-param([switch]$Long,[ValidateSet('memory','early-memory','markers')][string]$Scenario)
+param([switch]$Long,[ValidateSet('memory','early-memory','markers','sessions','wallet-v2','sync')][string]$Scenario)
 if ($Long -and $Scenario) { throw '定向检查和长测请选择其一' }
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot)

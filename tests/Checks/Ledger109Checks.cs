@@ -65,6 +65,18 @@ static class Ledger109Checks
                 db.One("SELECT 1 FROM facts")==null,"seven-day metadata only, case folding, deduplication and no historical costs");
             check(Rules.Group("GLM_4.5")=="智谱" && Rules.Group("MiniMax M2")=="MiniMax" &&
                 Rules.Group("GROK_4")=="xAI" && Rules.Group("gemini-3")=="Google" && Rules.Group("ungpt")=="待分组","built-in family rules");
+            File.AppendAllText(codex,JsonSerializer.Serialize(new{type="turn_context",timestamp=now-6*86400000L-36000000,payload=new{model="Manual_Model"}})+"\n"+
+                JsonSerializer.Serialize(new{type="turn_context",timestamp=now-6*86400000L-36000001,payload=new{model="TooEarly"}})+"\n"+
+                JsonSerializer.Serialize(new{type="turn_context",timestamp=now+1,payload=new{model="TooLate"}})+"\n");
+            var cursors=db.Rows("SELECT * FROM checkpoints").Select(row=>JsonSerializer.Serialize(row)).ToArray();
+            var scan=db.ScanLocalModels();
+            check(scan.Names.Length==7 && scan.Names.Contains("manual-model") && scan.Skipped==0 && scan.Sources.Length==5 &&
+                db.One("SELECT 1 FROM models WHERE name='manual-model'")==null && db.One("SELECT 1 FROM facts")==null &&
+                cursors.SequenceEqual(db.Rows("SELECT * FROM checkpoints").Select(row=>JsonSerializer.Serialize(row))),
+                "manual model scan respects exact calendar boundaries and leaves facts, pool and cursors alone");
+            db.AddLocalModels(["manual-model","GPT 5.4","manual_model"],"待分组");
+            check(db.One("SELECT category FROM models WHERE name='gpt-5.4'") as string=="OpenAI" &&
+                (long)db.One("SELECT count(*) FROM models")! ==7,"manual model import skips existing entries and duplicates");
             db.Category("Anthropic",null);
             time.Step(2);
             File.AppendAllText(claude,JsonSerializer.Serialize(new{type="assistant",timestamp=db.Now,sessionId="s",
@@ -81,6 +93,7 @@ static class Ledger109Checks
             check((long)db.One("SELECT count(*) FROM facts WHERE source='Zcode' AND model='glm-4.7'")! ==1 &&
                 db.One("SELECT category FROM models WHERE name='glm-4.7'") as string=="智谱","Zcode in-place completion after first discovery collected once");
             db.Configure("Codex",GetDirectoryName(codex)!,true,true);
+            check(!db.ScanLocalModels().Names.Contains("manual-model"),"manual scan skips paused sources");
         }
         using(var db=new Ledger(Lab("first"),time))
         {
@@ -187,7 +200,7 @@ static class Ledger109Checks
         }
         using(var reopened=new Ledger(Lab("calendar"),time))
         {
-            check((long)reopened.One("PRAGMA user_version")! ==109 && Directory.GetFiles(Lab("calendar"),"before-108-*").Length==1,
+            check((long)reopened.One("PRAGMA user_version")! ==Ledger.SchemaVersion && Directory.GetFiles(Lab("calendar"),"before-108-*").Length==1,
                 "mixed line endings reopen without a second upgrade");
             reopened.Run("ALTER TABLE buckets ADD COLUMN unexpected TEXT");
         }

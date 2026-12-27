@@ -126,6 +126,12 @@ internal partial class Shell
         var at=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()-60000;
         string day=Rules.Day(at,480);
         cmd.CommandText="""
+            DROP INDEX session_page; DROP INDEX history_window; DROP TABLE sync_identity; DROP TABLE sync_link; DROP TABLE sync_dirty; DROP TABLE sync_outbox;
+            DROP TABLE sync_sent_day; DROP TABLE sync_part; DROP TABLE sync_inbox; DROP TABLE sync_cache; DROP TABLE sync_heads; DROP TABLE sync_peer_day; DROP TABLE sync_peer_state;
+            DROP TABLE sync_shared; DROP TABLE sync_retired; DROP TABLE sync_exclusion;
+            DROP TABLE receipt_signal; DROP TABLE receipt_evidence; DROP TABLE receipt_run;
+            DROP TABLE frozen_pending; DROP TABLE wallet_entry; DROP TABLE wallet_coverage; DROP TABLE wallet_supplement; DROP TABLE wallet_baseline;
+            DROP TABLE wallet_command; DROP TABLE wallet_day; DROP TABLE wallet_state; DROP TABLE wallet_period;
             DROP TABLE branch_archive; DROP TABLE receipt_sources; DROP TABLE session_numbers; DROP TABLE manual_routes; DROP TABLE remote_days;
             DROP INDEX adjustment_day; DROP TABLE route_proof; DROP TABLE dirty; DROP TABLE staged;
             DROP TABLE published; DROP TABLE progress; DROP TABLE speed_input; DROP TABLE speed_dirty;
@@ -165,6 +171,28 @@ internal partial class Shell
         }
         db.Close();
         SeedCalibration(root);
+        using var ready=new Ledger(root);
+        ready.Run("""
+            INSERT INTO wallet_entry SELECT 'report',r.id,s.activePeriod,r.day,0
+            FROM remote_days r JOIN wallet_state s ON s.provider=r.provider WHERE r.id IN ('settled','away')
+            """);
+        ready.Bind("connected","New API","https://example.invalid","22");
+        if(Option("--markers"))SeedRemoteMarker(ready);
+    }
+
+    static void SeedRemoteMarker(Ledger db)
+    {
+        const string provider="remote-marker";
+        db.Create(new(provider,"远程样例","USD"),30);
+        var at=db.Now-90000;
+        var c=db.StageWallet(db.PrepareBinding(provider,"New API","https://example.invalid","22"),
+            new(at,50,0,500000));
+        var draft=db.PreviewUpgrade(new(provider,c.Revision,c.CandidateId,new("skip"),new("skip")));
+        db.ConfirmWallet(new(draft.PreviewId,"marker"));
+        var binding=db.Remote(provider)!;
+        db.Observe(binding,new(at+30000,49.25m,.75m,500000));
+        db.Observe(binding,new(at+60000,49.25m,.75m,500000));
+        db.Unbind(provider);
     }
 }
 #endif

@@ -22,7 +22,17 @@ internal partial class Shell
         await web.ExecuteScriptAsync("document.querySelector('main details summary').click()");
         await Task.Delay(110);
         await Check("document.querySelector('main details[open]').innerText.includes('分支 1')");
+        await CheckSessionDetails();
         await Capture("session-details");
+        if(Option("--sessions"))
+        {
+            await Check("document.querySelectorAll('.session-details summary').length===25");
+            await Click("下一页");
+            await WaitForUi("document.querySelector('.session-details .pagination')?.innerText.includes('第 2 页')");
+            await Check("!document.querySelector('.session-details details[open]')");
+            await Click("上一页");
+            await WaitForUi("document.querySelectorAll('.session-details summary').length===25");
+        }
         await Click("用量概览");
         await web.ExecuteScriptAsync("""
             const historyDay=document.querySelector('[aria-label=展开账务日]');

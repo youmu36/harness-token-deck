@@ -113,7 +113,7 @@ internal partial class Shell
             // The standalone lookup route loads the site's client without mounting the keys table or sidebar.
             web.Navigate(site+"/key-usage");
             await ready.Task.WaitAsync(ct);
-            return await ReadGroups(web,site,ct);
+            return await ReadGroups(web,site,ct,!Option("--serial-groups"));
         }
         finally {web.NavigationCompleted-=Loaded;}
     }

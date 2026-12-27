@@ -59,13 +59,13 @@ const options = {
       ><button @click="call<string>('backup').then((r) => (result = r))">创建备份</button
       ><button @click="call<string>('restore').then((r) => (result = r))">恢复至独立目录</button>
     </div>
-    <small>备份包含本地路径和账户账目，请妥善保管。恢复后须逐一复核来源。</small>
+    <small>备份包含本地路径和账户账目，请妥善保管。恢复后须复核来源、授权及设备共享范围。</small>
     <p v-if="result">{{ result }}</p>
   </section>
   <section class="panel spread wrap">
     <div>
       <h2>卸载软件</h2>
-      <small v-if="!state.canUninstall">当前目录没有安装清单或卸载程序。便携版可在退出后移除程序目录。</small>
+      <small v-if="!state.canUninstall">当前目录没有安装清单或卸载程序。本地试用版可在退出后移除程序目录。</small>
       <small v-else-if="state.customHome">当前使用独立数据目录。卸载仅移除程序，保留所有数据。</small>
       <small v-else>退出后打开卸载向导。默认保留数据，也可选择删除当前账本和本机设置。</small>
     </div>

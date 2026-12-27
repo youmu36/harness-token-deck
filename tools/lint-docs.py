@@ -40,7 +40,7 @@ def main():
 
     for pattern in ('src/**/*.cs', 'tests/**/*.cs', 'tools/*.py', 'tools/*.ps1',
                     'tools/*.cjs', 'tools/installer/*.nsi', 'src/**/*.vue',
-                    'src/**/*.ts', 'src/**/*.css', 'src/**/*.html'):
+                    'src/**/*.ts', 'src/Desktop/Receipts/*.js', 'src/**/*.css', 'src/**/*.html'):
         for path in ROOT.glob(pattern):
             if {'obj', 'bin', 'node_modules', 'dist'}.intersection(path.parts) or not path.is_file():
                 continue

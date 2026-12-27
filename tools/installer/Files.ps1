@@ -39,7 +39,7 @@ function Get-DeckOwnedFiles {
     $entry=if($legacy){'HarnessDeck.dll'}elseif($binary -eq 'HarnessDeck'){'app\HarnessDeck.dll'}else{'app\ui\index.html'}
     if ($names -notcontains $entry -or $names -notcontains "$binary.exe") { throw '安装清单不属于此应用' }
     foreach($name in $names) {
-        if ($name -match '(?i)(^|\\)(WebProfile|deck\.sqlite.*|.*\.protected|.*\.deck)(\\|$)') { throw '程序清单不能含用户数据' }
+        if ($name -match '(?i)(^|\\)(WebProfile|deck\.sqlite.*|.*\.protected(?:\..*)?|.*\.deck)(\\|$)') { throw '程序清单不能含用户数据' }
         if (!$legacy -and $name -ne "$binary.exe" -and !$name.StartsWith('app\')) { throw '程序清单路径不正确' }
         if ($legacy -and $name -notmatch '^(HarnessDeck\.exe|createdump\.exe|install\.ps1|uninstall\.ps1|README\.md|LICENSE|HarnessDeck\.(runtimeconfig|deps)\.json|[^\\]+\.(dll|xml)|[^\\]+\\.*\.(dll|css|js|html))$') { throw '旧版清单含未知文件' }
         $null=Get-DeckPath $name

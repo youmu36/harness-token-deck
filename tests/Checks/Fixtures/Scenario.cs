@@ -5,9 +5,19 @@ static class Scenario
     // Synthetic databases only. Keep version boundaries independent of the production migration code.
     public static void Downgrade(Ledger db,int version)
     {
-        if(version is <101 or >108 || (long?)db.One("PRAGMA user_version")!=109)
+        if(version is <101 or >109 || (long?)db.One("PRAGMA user_version")!=Ledger.SchemaVersion)
             throw new ArgumentOutOfRangeException(nameof(version));
-        db.Run("DROP TABLE branch_archive; DROP TABLE receipt_sources");
+        db.Run("""
+            DROP INDEX session_page; DROP INDEX history_window; DROP TABLE sync_identity; DROP TABLE sync_link; DROP TABLE sync_dirty; DROP TABLE sync_outbox;
+            DROP TABLE sync_sent_day; DROP TABLE sync_part; DROP TABLE sync_inbox; DROP TABLE sync_cache; DROP TABLE sync_heads; DROP TABLE sync_peer_day; DROP TABLE sync_peer_state;
+            DROP TABLE sync_shared; DROP TABLE sync_retired; DROP TABLE sync_exclusion;
+            """);
+        db.Run("DROP TABLE receipt_signal; DROP TABLE receipt_evidence; DROP TABLE receipt_run");
+        db.Run("""
+            DROP TABLE frozen_pending; DROP TABLE wallet_entry; DROP TABLE wallet_coverage; DROP TABLE wallet_supplement; DROP TABLE wallet_baseline;
+            DROP TABLE wallet_command; DROP TABLE wallet_day; DROP TABLE wallet_state; DROP TABLE wallet_period;
+            """);
+        if(version<109)db.Run("DROP TABLE branch_archive; DROP TABLE receipt_sources");
         if(version<108)db.Run("DROP TABLE remote_days; DROP TABLE session_numbers; DROP TABLE manual_routes");
         if(version==107)db.Run("""
             CREATE TABLE session_slots(session TEXT PRIMARY KEY,slot INTEGER NOT NULL) WITHOUT ROWID;

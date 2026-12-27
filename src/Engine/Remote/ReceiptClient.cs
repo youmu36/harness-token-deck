@@ -11,12 +11,12 @@ public record ReceiptBatch(string Account,Deposit[] Items,string State);
 public sealed partial class RemoteClient
 {
     // A truncated page, wrong owner or inconsistent response is never a complete batch.
-    async Task<List<JsonElement>> Orders(Binding b,string path,bool sub,CancellationToken cancel)
+    async Task<List<JsonElement>> Orders(Binding b,string path,bool sub,CancellationToken cancel,int pages)
     {
         var result=new List<JsonElement>();
         HashSet<long> ids=[];
         int? total=null;
-        for(int page=1;page<=10;page++)
+        for(int page=1;page<=pages;page++)
         {
             var raw=await Read(b,path+(sub?"?page=":"?p=")+page+"&page_size=100",true,cancel);
             var data=sub?SubData(raw):Data(raw);
@@ -48,9 +48,9 @@ public sealed partial class RemoteClient
         return (items.Length,items.Count(row=>Money(row,"quota")>0));
     }
 
-    public async Task<ReceiptBatch> Deposits(Binding b,Reading reading,long from,CancellationToken cancel)
+    public async Task<ReceiptBatch> Deposits(Binding b,Reading reading,long from,CancellationToken cancel,int pages=10)
     {
-        Require(b.Currency=="USD" && b.Kind is "New API" or "sub2api 账户");
+        Require(pages is >0 and <=10 && b.Currency=="USD" && b.Kind is "New API" or "sub2api 账户");
         using var timeout=TimeoutFor(cancel);
         var ct=timeout.Token;
         var list=new List<Deposit>();
@@ -58,7 +58,7 @@ public sealed partial class RemoteClient
         if(b.Kind=="New API")
         {
             Require(reading.Scale>0 && b.User!=null);
-            foreach(var item in await Orders(b,"/api/user/topup/self",false,ct))
+            foreach(var item in await Orders(b,"/api/user/topup/self",false,ct,pages))
             {
                 if(Text(item,"status")!="success")continue;
                 Require(item.GetProperty("user_id").GetRawText()==b.User);
@@ -99,7 +99,7 @@ public sealed partial class RemoteClient
         int unavailable=0;
         async Task<List<JsonElement>> Optional(string path)
         {
-            try{return await Orders(b,path,true,ct);}
+            try{return await Orders(b,path,true,ct,pages);}
             catch(Exception ex) when(!cancel.IsCancellationRequested && ex is HttpRequestException or InvalidDataException or JsonException or KeyNotFoundException or InvalidOperationException)
             {unavailable++;return [];}
         }

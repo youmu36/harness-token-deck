@@ -27,6 +27,7 @@ sealed partial class CheckSuite(bool legacySQLite)
         {
             ["usage"]=()=>Sync(UsageChecks),
             ["wallet"]=WalletChecks,
+            ["sync"]=()=>SyncChecks.Run(dir,Assert,Reject),
             ["accounts"]=AccountChecks,
             ["pricing"]=PriceChecks,
             ["reports"]=Reports,
@@ -65,6 +66,11 @@ sealed partial class CheckSuite(bool legacySQLite)
 
     async Task WalletChecks()
     {
+        ReceiptParsingChecks.Run(Assert,Reject);
+        ReceiptReviewChecks.Run(dir,Assert,Reject);
+        WalletHistoryChecks.Run(dir,Assert,Reject);
+        WalletEvidenceChecks.Run(dir,Assert,Reject);
+        WalletTransitionChecks.Run(dir,Assert,Reject);
         await RemoteBalances();
         RemoteConsumption();
         new FieldChecks(dir,time,Assert,Reject).Run();
@@ -90,6 +96,7 @@ sealed partial class CheckSuite(bool legacySQLite)
     async Task Reports()
     {
         StatisticsChecks.Run(dir,Assert);
+        SessionDetailChecks.Run(dir,Assert);
         await ReportChecks.Run(Make("reports"),time,Assert,Reject);
     }
 
@@ -100,12 +107,15 @@ sealed partial class CheckSuite(bool legacySQLite)
         Upgrade();
         new ReleaseChecks(dir,time,Assert,Reject).Run();
         Ledger109Checks.Run(dir,Assert,Reject);
+        WalletStorageChecks.Run(dir,Assert,Reject);
     }
 
     async Task ClockChecks()
     {
         time.Set("2026-12-17T10:00:00+08:00");
         await Scheduling();
+        await BalanceFailureChecks.Run(dir,Assert);
+        await ReceiptSignalChecks.Run(dir,Assert);
         await RemoteFactors();
         TrayChecks.Run(dir,time,Assert);
         await OptimizationChecks.Run(dir,time,Assert,Reject);

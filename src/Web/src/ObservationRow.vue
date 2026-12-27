@@ -17,7 +17,7 @@ const emit=defineEmits<{open:[id:string]}>()
         <small v-if="o.proof">{{o.proof}} {{o.verifiedAmount?' · 核实金额 '+o.verifiedAmount:''}}</small>
         <small v-if="o.paymentUnknown&&m&&!m.paid&&['充值','混合'].includes(m.kind)">实付未知，暂未计入</small>
         <small v-if="o.original!=null">原到账 {{o.original}}</small>
-        <small v-if="o.candidate!=null">余额变动 {{money(o.balanceDelta,currency,10)}} · {{o.debit!=null?'累计消费差额 '+money(o.debit,currency,10):o.localEstimate!=null?'同期本地估算 '+money(o.localEstimate,currency,10):'仅余额推算'}} · 取整前 {{money(o.candidate,currency,10)}}</small>
+        <small v-if="o.candidate!=null">余额变动 {{money(o.balanceDelta,currency,10)}} · {{o.debit!=null?'累计消费差额 '+money(o.debit,currency,10):o.localEstimate!=null?'同期本地估算 '+money(o.localEstimate,currency,10):'仅余额推算'}} · 核对前 {{money(o.candidate,currency,10)}}</small>
        </span>
      <button v-if="active" @click="emit('open',o.id)" >{{m?'更正与校准':'核对到账'}}</button>
     </template>

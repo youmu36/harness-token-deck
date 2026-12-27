@@ -11,7 +11,7 @@ const moves = ref<Movement[]>([]),
   gift = ref('')
 const emit = defineEmits<{ close: [] }>()
 const currency = props.account.provider.currency
-const blank = (): Mark => ({ kind: '充值', credit: '0', paid: null, unit: currency, link: null, note: null })
+const blank = (): Mark => ({ kind: '充值', credit: '0', paid: null, unit: props.account.snapshot.paidUnit||currency, link: null, note: null })
 const mark = reactive(blank()),
   amount = ref('')
 watch(
@@ -46,7 +46,7 @@ function edit(row: Row) {
   selected.value = row
   amount.value = row.observation.net ?? ''
   Object.assign(mark, blank(), row.mark || {})
-  mark.unit ||= currency
+  mark.unit ||= props.account.snapshot.paidUnit||currency
   gift.value = ''
   void split(false)
 }
@@ -80,7 +80,7 @@ async function annotate() {
         amount.value +
         ' ' +
         currency +
-        '。将按新分类更新本地账目，保留原观测。确认更正？'
+        '。将更新到账分类，保留原观测。确认更正？'
     ))
   )
     return
@@ -108,7 +108,7 @@ async function annotate() {
       <div class="fields">
         <label
           >资金类型<select v-model="mark.kind" aria-label="资金类型" @change="split(false)">
-            <option v-for="k in ['充值', '赠送', '混合', '退款', '其他', '关联']">{{ k }}</option>
+            <option v-for="k in ['充值', '赠送', '混合', '退款', '其他', ...(account.snapshot.mode==='local'?['关联']:[])]">{{ k }}</option>
           </select></label
         >
         <label
@@ -139,7 +139,7 @@ async function annotate() {
             >实际支付<input
               v-model="mark.paid"
               inputmode="decimal"
-              :placeholder="selected.observation.paymentUnknown ? '留空不计入实付' : '默认等额同币种'" /></label
+              :placeholder="account.snapshot.mode==='remote'||selected.observation.paymentUnknown ? '留空不计入实付' : '默认等额同币种'" /></label
           ><label
             >支付币种<select aria-label="支付币种" v-model="mark.unit">
               <option>USD</option>
@@ -152,7 +152,7 @@ async function annotate() {
       <small>{{
         selected.mark?.kind === '关联'
           ? '已关联手工到账，金额锁定。'
-          : '充值和赠送按差额更新本地余额，保留原始远程余额与消费。'
+          : account.snapshot.mode==='remote'?'按核对结果更新分类和实付，保留站点余额和原始观测。':'充值和赠送按差额更新本地余额，保留原始远程余额与消费。'
       }}</small>
       <div class="row">
         <button class="primary">保存更正</button><button type="button" @click="close">取消</button>

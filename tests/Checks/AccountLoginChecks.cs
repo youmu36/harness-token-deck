@@ -5,79 +5,56 @@ using System.Text.Json;
 static class AccountLoginChecks
 {
     const string Site="https://new.invalid";
-    const string Login="fixture-account";
-    const string Password="fixture-password";
-
     public static async Task Run(Action<bool,string> check)
     {
-        await SubAccountTimeouts(check);
         var server=new SiteHandler();
         using var http=new HttpClient(server);
         string saved="";
         int saves=0;
         var client=new RemoteClient(http,_=>saved,saveGrant:(_,grant)=>{saved=grant;saves++;});
         var account=new Binding("fixture","p","New API",Site,"17","USD");
-        Task<(string User,string Grant)> SignIn(bool remember=true)=>client.SignInNewApi(
-            Site,Login,Password,remember,()=>"123456",default);
         async Task Reject(Func<Task> action,string reason)
         {
             try {await action();throw new Exception("Not rejected: "+reason);}
-            catch(Exception ex) when(ex is InvalidDataException or OperationCanceledException or RemoteClient.NewApiWebLoginRequired)
-            {check(!ex.Message.Contains(Password),reason);}
+            catch(InvalidDataException ex){check(!ex.Message.Contains("fixture-private"),reason);}
         }
-
-        server.Captcha=true;
-        await Reject(()=>SignIn(),"New API refuses automated challenge");
-        check(server.Logins==0,"no password submitted when verification is required");
-        server.Captcha=false;
-        saved=(await SignIn(false)).Grant;
-        check((await client.Query(account,default)).Balance==3 && client.RememberedLogin(account,Site)==null,
-            "password-only login works without saving the password");
-        server.TwoFactor=true;
-        await Reject(()=>client.SignInNewApi(Site,Login,Password,true,()=>null,default),"cancel New API OTP");
-        var initial=await SignIn(false);
+        var challenge=JsonSerializer.SerializeToElement(new{id=17,require_2fa=true});
+        await Reject(()=>client.CompleteNewApiWebLogin(Site,challenge,"pending",null,default),"incomplete second factor cannot authorize");
+        var verified=JsonSerializer.SerializeToElement(new{id=17,password="fixture-private"});
+        var initial=await client.CompleteNewApiWebLogin(Site,verified,"verified",null,default);
         saved=initial.Grant;
-        check(initial.User=="17" && !saved.Contains(Password) && !saved.Contains(Login) && !saved.Contains("123456"),
-            "legacy login returns user ID without remembering input by default");
+        check(initial.User=="17" && !saved.Contains("fixture-private") && !saved.Contains("password"),
+            "legacy web response retains only the verified grant");
         check((await client.Query(account,default)).Balance==3 && (await client.Groups(account,default)).Single().Factor==2,
             "cookie login supports balance and groups");
         check((await client.Tokens(account,[],default)).Single().Id==42 &&
             (await client.ModelPrices(account,default)).Models.Length==1,"authenticated alias and price reads");
         await client.ModelPrices(RemoteClient.PublicPrices(Site),default);
         check(server.Anonymous==1,"same-origin public pricing stays anonymous");
-        saved=(await SignIn()).Grant;
-        check(client.RememberedLogin(account,Site)==(Login,Password) &&
-            client.RememberedLogin(account,"https://other.invalid")==null,"saved login restricted to bound site");
         await Reject(()=>client.Groups(account with {Address="https://other.invalid"},default),"reject grant reuse on another site");
         await Reject(()=>client.Groups(account with {User="7"},default),"reject grant reuse for another owner");
         server.WrongOwner=true;
-        await Reject(()=>SignIn(),"reject login when profile ID does not match");
+        await Reject(()=>client.CompleteNewApiWebLogin(Site,verified,"verified",null,default),"reject a different profile owner");
         server.WrongOwner=false;
-        server.Modern=true;
-        saved=(await SignIn()).Grant;
-        var reads=await Task.WhenAll(Enumerable.Range(0,3).Select(_=>client.Query(account,default)));
-        check(reads.All(r=>r.Balance==3) && server.Refreshes==1 && saves==1 &&
-            client.RememberedLogin(account,Site)==(Login,Password),"modern access refresh rotates once, preserves opt-in");
         server.Deny=true;
-        await Reject(()=>client.Query(account,default),"expired interactive session asks for explicit re-login");
-        check(server.Logins==6 && saves==1,"background reads never replay password");
+        await Reject(()=>client.Query(account,default),"expired interactive session requires explicit re-login");
         server.Deny=false;
-        server.RequireSessionId=true;
-        using var web=JsonDocument.Parse("""
-            {"user":{"id":17},"access_token":"temporary","access_expires_at":1,"session":{"sid":"browser-session"}}
-            """);
-        saved=(await client.CompleteNewApiWebLogin(Site,web.RootElement,null,"initial",default)).Grant;
+        var web=JsonSerializer.SerializeToElement(new{user=new{id=17},access_token="temporary",access_expires_at=1,
+            session=new{sid="browser-session"}});
+        saved=(await client.CompleteNewApiWebLogin(Site,web,null,"initial",default)).Grant;
         var restarted=new RemoteClient(http,_=>saved,saveGrant:(_,grant)=>{saved=grant;saves++;});
         var balances=await Task.WhenAll(Enumerable.Range(0,3).Select(_=>restarted.Query(account,default)));
-        check(balances.All(r=>r.Balance==3) && server.Refreshes==2 && saves==2 &&
-            restarted.RememberedLogin(account,Site)==null && server.Logins==6,
-            "browser session reloads and rotates once after restart without saving password");
+        check(balances.All(r=>r.Balance==3) && server.Refreshes==1 && saves==1 &&
+            !saved.Contains("password"),"browser session reloads and rotates once after restart");
+        var token=new RemoteClient(http,_=>"temporary");
+        check((await token.Query(account,default)).Balance==3 && (await token.Groups(account,default)).Single().Factor==2,
+            "manual access token uses the same balance and rate endpoints");
     }
 
     sealed class SiteHandler : HttpMessageHandler
     {
-        public bool Captcha, TwoFactor, Modern, WrongOwner, Deny, RequireSessionId;
-        public int Logins, Refreshes, Anonymous;
+        public bool WrongOwner, Deny;
+        public int Refreshes, Anonymous;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage r,CancellationToken token)
         {
             if(r.RequestUri!.GetLeftPart(UriPartial.Authority)!=Site)throw new Exception("wrong origin");
@@ -91,40 +68,18 @@ static class AccountLoginChecks
                 if(set!=null)response.Headers.Add("Set-Cookie",set+"; HttpOnly; Secure");
                 return response;
             }
-            HttpResponseMessage Bundle(bool fresh)
-            {
-                var expiry=DateTimeOffset.UtcNow.ToUnixTimeSeconds()+(fresh?3600:2);
-                var access=fresh?"renewed":"temporary";
-                object data=RequireSessionId?new{user=new{id=17},access_token=access,access_expires_at=expiry,
-                    session=new{sid="browser-session"}}:new{user=new{id=17},access_token=access,access_expires_at=expiry};
-                return Reply(data,"new_api_refresh="+(fresh?"next":"initial")+"; Path=/api/user/auth");
-            }
             if(path=="/api/status" && bearer==null && owner==null && cookie==null)
-                return Reply(new{quota_per_unit=100,turnstile_check=Captcha});
-            if(r.Method==HttpMethod.Post && bearer==null && owner==null)
+                return Reply(new{quota_per_unit=100});
+            if(r.Method==HttpMethod.Post)
             {
-                using var doc=JsonDocument.Parse(await r.Content!.ReadAsStringAsync(token));
-                var body=doc.RootElement;
-                if(path=="/api/user/login" && cookie==null && body.GetProperty("username").GetString()==Login &&
-                    body.GetProperty("password").GetString()==Password)
-                {
-                    Logins++;
-                    if(Modern)return Reply(new{require_verification=true,flow_token="challenge",methods=new[]{new{method="2fa",available=true}}});
-                    return TwoFactor ? Reply(new{require_2fa=true},"session=pending; Path=/")
-                        : Reply(new{id=17},"session=verified; Path=/");
-                }
-                if(path=="/api/user/auth/refresh" && cookie=="new_api_refresh=initial")
-                {
-                    if(RequireSessionId && (!r.Headers.TryGetValues("X-Auth-Session",out var session) ||
-                        session.Single()!="browser-session"))throw new Exception("refresh session ID missing");
-                    Refreshes++;
-                    await Task.Delay(25,token);
-                    return Bundle(true);
-                }
-                if(path=="/api/user/login/verify" && body.GetProperty("flow_token").GetString()=="challenge"
-                    && body.GetProperty("code").GetString()=="123456")return Bundle(false);
-                if(path=="/api/user/login/2fa" && cookie=="session=pending" && body.GetProperty("code").GetString()=="123456")
-                    return Reply(new{id=17},"session=verified; Path=/");
+                if(path!="/api/user/auth/refresh" || cookie!="new_api_refresh=initial" || owner!=null || bearer!=null ||
+                    !r.Headers.TryGetValues("X-Auth-Session",out var session) || session.Single()!="browser-session")
+                    throw new Exception("unexpected authentication attempt");
+                Refreshes++;
+                await Task.Delay(25,token);
+                return Reply(new{user=new{id=17},access_token="renewed",
+                    access_expires_at=DateTimeOffset.UtcNow.ToUnixTimeSeconds()+3600,session=new{sid="browser-session"}},
+                    "new_api_refresh=next; Path=/api/user/auth");
             }
             if(path=="/api/pricing" && bearer==null && owner==null && cookie==null)Anonymous++;
             else if(owner!="17" || !(cookie=="session=verified" && bearer==null ||
@@ -139,51 +94,5 @@ static class AccountLoginChecks
                 _=>throw new Exception("unexpected request "+path)
             };
         }
-    }
-    sealed class Endpoint(Func<string,string> respond):HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancel)
-        {
-            var path=request.RequestUri!.AbsolutePath;
-            if(request.RequestUri.Host!="example.invalid")throw new Exception("unexpected host");
-            return Task.FromResult(new HttpResponseMessage {Content=new StringContent(respond(path))});
-        }
-    }
-
-    static async Task SubAccountTimeouts(Action<bool,string> check)
-    {
-        const string host="https://example.invalid",email="sample@example.invalid";
-        int posts=0;
-        var fail="public";
-        using var http=new HttpClient(new Endpoint(path=>{
-            if(path.Contains("login"))posts++;
-            if(path.EndsWith(fail,StringComparison.Ordinal))throw new TaskCanceledException();
-            if(fail=="me" && path.EndsWith("login",StringComparison.Ordinal))
-                return """{"code":0,"data":{"user":{"id":1},"access_token":"fixture"}}""";
-            return path.EndsWith("public",StringComparison.Ordinal)?"""{"code":0,"data":{}}""":
-                """{"code":0,"data":{"temp_token":"temporary","requires_2fa":true}}""";
-        }));
-        var client=new RemoteClient(http,_=>throw new Exception());
-        async Task<bool> Timeout(string stage)
-        {
-            try{await client.SignIn(host,email,"sample",()=>"123456",default);return false;}
-            catch(InvalidDataException ex){return ex.Message.Contains(stage+"超时")&&ex.Message.Contains("重试");}
-        }
-        check(!RemoteClient.ValidEmail("@bad")&&!RemoteClient.ValidEmail("A <a@x>")&&RemoteClient.ValidEmail(email),"local email validation");
-        check(await Timeout("读取站点设置")&&posts==0,"settings timeout before submitting password");
-        fail="login";
-        check(await Timeout("登录账户")&&posts==1,"login timeout never replays password");
-        fail="2fa";
-        check(await Timeout("核对动态码")&&posts==3,"2FA timeout never replays code");
-        try{await client.SignIn(host,email,"sample",()=>null,default);throw new Exception("cancel");}
-        catch(RemoteClient.LoginCancelled){check(posts==4,"2FA explicitly cancelled without second POST");}
-        try{await client.SignIn(host,email,"sample",()=>"12345x",default);throw new Exception("invalid OTP");}
-        catch(InvalidDataException){check(posts==5,"six digits only");}
-        fail="me";
-        check(await Timeout("核对账户")&&posts==6,"owner timeout has a distinct stage without replay");
-        fail="2fa";
-        using var stop=new CancellationTokenSource();
-        try{await client.SignIn(host,email,"sample",()=>{stop.Cancel();return "123456";},stop.Token);throw new Exception("cancel");}
-        catch(OperationCanceledException){check(posts==7,"external cancellation must not post a code or become a timeout");}
     }
 }

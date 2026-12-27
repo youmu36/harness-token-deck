@@ -1,0 +1,80 @@
+using Deck;
+using static WalletCases;
+
+static partial class SyncChecks
+{
+    static async Task RemoteExchange(string root,Action<bool,string> check,Action<Action,string> reject)
+    {
+        var time=new ManualClock();
+        time.Set("2026-12-26T10:00:00+08:00");
+        var space=Ledger.Id();
+        var store=new MemorySyncStore();
+        Ledger Demo(string name)
+        {
+            var db=new Ledger(Scenario.Folder(root,name),time);
+            db.ConnectSync(space,new(name));
+            db.Create(new("site",name,"USD"));
+            return db;
+        }
+        using var a=Demo("main-source");
+        using var b=Demo("second-source");
+        using var c=Demo("replica");
+        var first=new SyncCoordinator(a,store);
+        var second=new SyncCoordinator(b,store);
+        var copy=new SyncCoordinator(c,store);
+        a.Upgrade("site",80,20,credit:100,spend:20);
+        var link=a.ConfirmLink(a.PreviewLink("site","加速").PreviewId,"link");
+        await first.RunAsync();
+        check(!System.Text.Encoding.UTF8.GetString(store.Files.Single().Value).Contains("example.invalid"),
+            "remote wallet is published without verified site or account by default");
+        a.ChangeSync(a.Identity!.Settings with {MatchAccounts=true});
+        await first.RunAsync();
+        time.Step(60);
+        b.Upgrade("site",80,20,credit:0,spend:0);
+        b.Create(new("other","另一账户","USD"));
+        b.Upgrade("other",80,20,"777");
+        await second.RunAsync(pullOnly:true);
+        check(b.CloudOptions("site").Single().Matched && b.CloudOptions("other").Length==0,
+            "opt-in account hint recommends only a verified match, never auto-links");
+        reject(()=>b.PreviewLink("other","不应合并",link.WalletId),"mismatched verified identities cannot force a link");
+        b.ConfirmLink(b.PreviewLink("site","家用",link.WalletId).PreviewId,"link");
+        await second.RunAsync();
+        await first.RunAsync();
+        await copy.RunAsync(pullOnly:true);
+        var p=c.PreviewLink("site","只读",link.WalletId,true);
+        check(p.Replica && p.PastCredit==100 && p.PastSpent==20,"replica adopts existing baseline and original cutoff");
+        c.ConfirmLink(p.PreviewId,"replica-link");
+        var state=c.Period("site");
+        check(state.Replica && c.Remote("site")==null && c.DeviceView("site") is {Balance:80,TotalCredit:100,TotalSpent:20},
+            "unauthorized local replica contributes no duplicate observation or opening");
+        reject(()=>c.PreviewSupplement(new("site",state.Id,state.Revision,"credit",state.Start,99)),"replica cannot supplement");
+        reject(()=>c.Reconcile("site",state.Start+1,c.Now,1,true),"replica cannot write charges");
+        await copy.RunAsync();
+        time.Step(60);
+        a.Observe(a.Remote("site")!,new(a.Now,85,25,500000));
+        var receipt=a.PendingFunds("site",0).Single().Observation;
+        a.Annotate(receipt.Id,new("充值",Paid:68,Unit:"CNY"));
+        await first.RunAsync();await copy.RunAsync();
+        check(c.DeviceView("site") is {Balance:85,Credit:10,Actual:5,TotalCredit:110,TotalSpent:25} &&
+            c.DeviceView("site").Paid["CNY"]==68 && c.Snapshot("site").Balance==85,
+            "replica displays latest peer balance without uploading it as its own observation");
+        var snapshot=c.Snapshot("site");
+        check(snapshot.PaidByUnit.GetValueOrDefault("CNY")==68 && snapshot.Actual==5 && snapshot.Difference==null &&
+            !snapshot.CreditPending && !snapshot.SpendPending,"a read-only wallet shows the same paid units and partial charge as its device view");
+        var uploaded=c.LastHead(c.Identity!,c.Identity!.Device,c.Identity.Lineage)!.Wallets.Single();
+        check(uploaded.Balance==null && uploaded.ObservedAt==0 && uploaded.Hint==null,"replica never re-exports a downloaded balance or identity");
+        await second.RunAsync();
+        void TopUp(Ledger db,decimal target)
+        {
+            var period=db.Period("site");
+            var view=db.PreviewSupplement(new("site",period.Id,period.Revision,"credit",period.Start,target));
+            db.ConfirmWallet(new(view.PreviewId,Ledger.Id()));
+        }
+        TopUp(a,125);TopUp(b,125);
+        await second.RunAsync();await first.RunAsync();await second.RunAsync();
+        check(a.DeviceView("site").TotalCredit==135 && b.DeviceView("site").TotalCredit==135 &&
+            a.SyncConflicts().Length==0,"two real nodes setting the same remote history keep one amount despite different local openings");
+        b.ChangeState("site",null,"archived");
+        check(b.SyncLinks().Length==0,"archiving suspends the cloud scope in the same transaction");
+    }
+}

@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { type Charge, type Wallet, hidden, revision, walletId, money, date } from './store'
+import { type Charge, type PeriodOption, type Wallet, hidden, revision, walletId, money, date } from './store'
 import { useRead } from './useRead'
 import StatementDate from './StatementDate.vue'
-const props = defineProps<{ provider: Wallet['provider'] }>()
+const props = defineProps<{ provider: Wallet['provider']; selected:PeriodOption }>()
 const section = '日记账本',
   period = ref('')
 type Entry = {
@@ -20,8 +20,7 @@ type Entry = {
   refund: string
   missing: number
 }
-const diaryRemote = ref(localStorage.getItem('diaryView') === 'remote')
-watch(diaryRemote, (remote) => localStorage.setItem('diaryView', remote ? 'remote' : 'local'))
+const diaryRemote = computed(()=>props.selected.mode==='remote')
 const query = useRead<Entry[]>('diary'),
   readingDiary = query.loading
 const diary = computed(() => query.data.value ?? [])
@@ -41,7 +40,7 @@ watch(
       query.cancel()
       return
     }
-    return query.read({ provider: props.provider.id, month: period.value, remote: diaryRemote.value })
+    return query.read({ provider: props.provider.id, month: period.value, periodId:props.selected.id, remote: diaryRemote.value })
   },
   { immediate: true }
 )
@@ -49,16 +48,12 @@ watch(
 <template>
   <section class="panel stack">
     <div class="spread wrap">
-      <div class="tabs" aria-label="日记账本视图">
-        <button :class="{ active: !diaryRemote }" :aria-pressed="!diaryRemote" @click="diaryRemote = false">
-          本地账本
-        </button>
-        <button :class="{ active: diaryRemote }" :aria-pressed="diaryRemote" @click="diaryRemote = true">
-          远程账本
-        </button>
+      <div><h2>{{diaryRemote?'远程日账':'本地日账'}}</h2>
+        <small v-if="selected.start>=0">{{date(selected.start,true)}} 之后 · {{selected.end?date(selected.end,true)+' 截止':'当前期间'}}</small>
       </div>
       <StatementDate
         :key="walletId + diaryRemote"
+        :period-id="selected.id"
         v-model="period"
         :provider="walletId"
         :remote="diaryRemote"
@@ -67,8 +62,8 @@ watch(
     </div>
     <small>{{
       diaryRemote
-        ? '优先显示覆盖当日的实扣，否则汇总已结区间。跨日区间计入结束日，余额推算仅供参考。'
-        : '按请求发生日汇总。充值和赠送包含已同步到账，消费采用校准后的本地金额。'
+        ? '优先显示已核实的实扣。区间跨日时请在流水中查看起止时间，余额推算仅供参考。'
+        : '按请求发生日汇总，保留本地更正和校准记录。'
     }}</small>
     <div class="ledger-scroll" :key="section + period + diaryRemote" tabindex="0" :aria-label="section">
       <div class="table" v-if="diary.length">

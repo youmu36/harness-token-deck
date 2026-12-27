@@ -96,7 +96,7 @@ function price(value?:string|null){
    <div class="row wrap">
     <label v-if="accounts.length" class="source">已绑定账户
      <select :disabled="!!busy||!!address" v-model="provider" @change="invalidate" aria-label="报价来源">
-      <option v-for="a in accounts" :value="a.provider.id" :key="a.provider.id">{{a.provider.name}} · {{a.available!.remote!.kind}}</option>
+      <option v-for="a in accounts" :value="a.provider.id" :key="a.provider.id">{{a.provider.name}} · {{a.available!.remote!.kind==='sub2api 账户'?'sub2api':a.available!.remote!.kind}}</option>
      </select>
     </label>
     <label class="grow">中转站网址{{accounts.length?'（可选）':''}}

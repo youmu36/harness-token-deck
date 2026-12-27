@@ -1,0 +1,171 @@
+using static Deck.Rules;
+using static Deck.SyncFormat;
+
+namespace Deck;
+
+public sealed partial class Ledger
+{
+    // Inactive ledgers have no sync timer, network work or per-fact bookkeeping.
+    string? syncSpace;
+    readonly Dictionary<string,(SyncLinkPreview View,long Scope,string Space,CloudWallet? Shared)> linkDrafts=[];
+    internal SyncIdentity SyncOwner()
+    {
+        var row=Rows("""
+            SELECT device,lineage,sequence,head,scope,settings,lastSuccess FROM sync_identity WHERE space=$0
+            """,syncSpace).SingleOrDefault()??throw new InvalidDataException("尚未连接同步空间");
+        return new(syncSpace!, (string)row[0]!, (string)row[1]!, (long)row[2]!, (string?)row[3],
+            (long)row[4]!,Unpack<SyncSettings>(row[5]),(long)row[6]!);
+    }
+    public SyncIdentity? Identity {get{lock(gate)return syncSpace==null?null:SyncOwner();}}
+    public SyncLink[] SyncLinks()
+    {
+        lock(gate)return syncSpace==null?[]:Rows("SELECT data FROM sync_link WHERE space=$0",syncSpace)
+            .Select(r=>Unpack<SyncLink>(r[0])).ToArray();
+    }
+    public SyncPreferences SyncStatus()
+    {
+        lock(gate)
+        {
+            var owner=Identity;
+            if(owner==null)return new(null,[],0,[],false);
+            var devices=Rows("""
+                SELECT h.device,h.lineage,json_extract(h.manifest,'$.alias'),h.stamp,r.through FROM sync_heads h
+                LEFT JOIN sync_retired r USING(space,device,lineage)
+                WHERE h.space=$0 AND h.device<>$1 ORDER BY h.stamp DESC
+                """,owner.Space,owner.Device)
+                .Select(r=>new SyncDevice((string)r[0]!, (string)r[1]!,(string)r[2]!,(long)r[3]!,r[4]!=null,(string?)r[4])).ToArray();
+            return new(owner,SyncLinks(),(int)(long)One("SELECT count(*) FROM sync_dirty WHERE space=$0",syncSpace)!,devices,true);
+        }
+    }
+    public SyncExclusion[] Exclusions()
+    {
+        lock(gate)return syncSpace==null?[]:Rows("SELECT device,lineage,source,first,last FROM sync_exclusion WHERE space=$0",syncSpace)
+            .Select(r=>new SyncExclusion((string)r[0]!, (string)r[1]!, (string)r[2]!, (string)r[3]!, (string)r[4]!)).ToArray();
+    }
+    public void ConnectSync(string space,SyncSettings settings)
+    {
+        Require(ValidId(space) && ValidAlias(settings.Alias) && settings.Transport is "folder" or "graph" &&
+            settings.Environment is "test" or "production","请填写设备别名并核对空间");
+        lock(gate)
+        {
+            Write(()=>
+            {
+                Require(syncSpace==null,"请先断开上一个账户");
+                if(One("SELECT settings FROM sync_identity WHERE space=$0",space) is string json)
+                {
+                    var prior=Unpack<SyncSettings>(json);
+                    Require(prior.Environment==settings.Environment && prior.Transport==settings.Transport,
+                        "另一环境或传输方式已使用同一空间标识，请检查同步目录");
+                }
+                Run("INSERT OR IGNORE INTO sync_identity VALUES($0,$1,$2,0,NULL,1,$3,0)",space,Id(),Id(),Pack(settings));
+                Run("UPDATE sync_identity SET settings=$0 WHERE space=$1",Pack(settings),space);
+                Put("active-sync",space);
+                if(settings.Unassigned)MarkAll(UnassignedLink(),space);
+            });
+            syncSpace=space;
+        }
+    }
+    public void DisconnectSync()
+    {
+        lock(gate)
+        {
+            Write(()=>
+            {
+                ClearScope();
+                Run("DELETE FROM config WHERE k='active-sync'");
+                Run("DELETE FROM sync_link WHERE space=$0; DELETE FROM sync_dirty WHERE space=$0",syncSpace);
+                if(syncSpace!=null)
+                {
+                    var settings=SyncOwner().Settings;
+                    Run("UPDATE sync_identity SET settings=$0 WHERE space=$1",Pack(new SyncSettings(settings.Alias,Transport:settings.Transport,Environment:settings.Environment)),syncSpace);
+                }
+            });
+            linkDrafts.Clear();balanceDrafts.Clear();
+            syncSpace=null;
+        }
+    }
+
+    public void ChangeSync(SyncSettings next)
+    {
+        Write(()=>
+        {
+            var current=SyncOwner();
+            Require(next.Environment==current.Settings.Environment && next.Transport==current.Settings.Transport,"请先断开再切换传输方式");
+            Require(ValidAlias(next.Alias),"设备别名限 1 至 48 字");
+            if(current.Settings==next)return;
+            Run("UPDATE sync_identity SET settings=$0 WHERE space=$1",Pack(next),syncSpace);
+            var before=current.Settings;
+            if(next.Alias==before.Alias && next.Models==before.Models && next.Unassigned==before.Unassigned &&
+                next.MatchAccounts==before.MatchAccounts)return;
+            ClearScope();
+            if(next.Models!=current.Settings.Models)
+                foreach(var link in SyncLinks())MarkAll(link);
+            if(next.Models!=current.Settings.Models && current.Settings.Unassigned && next.Unassigned)MarkAll(UnassignedLink());
+            if(next.Unassigned!=current.Settings.Unassigned)
+            {
+                if(next.Unassigned)MarkAll(UnassignedLink());
+                else Run("DELETE FROM sync_dirty WHERE space=$0 AND wallet='unassigned'",syncSpace);
+            }
+            MarkSync("","state");
+        });
+    }
+    void ClearScope()
+    {
+        balanceDrafts.Clear();
+        RememberWithdrawnCommit();
+        Run("""
+            UPDATE sync_identity SET scope=scope+1 WHERE space=$0;
+            DELETE FROM sync_part WHERE space=$0; DELETE FROM sync_outbox WHERE space=$0;
+            DELETE FROM sync_inbox WHERE space=$0;
+            """,syncSpace);
+    }
+    SyncLink UnassignedLink()=>new("","unassigned","all","","未归属","usage","",Settings.Offset);
+    void MarkSync(string wallet,string month)=>Run("INSERT OR REPLACE INTO sync_dirty(space,wallet,month) VALUES($0,$1,$2)",syncSpace,wallet,month);
+    void MarkAll(SyncLink link,string? space=null)
+    {
+        space??=syncSpace;
+        Run("""
+            INSERT OR REPLACE INTO sync_dirty(space,wallet,month)
+            SELECT $0,$1,month FROM (
+                SELECT DISTINCT substr(day,1,7) AS month FROM published WHERE provider=$2 AND hour=-1
+                UNION SELECT DISTINCT substr(day,1,7) FROM wallet_day WHERE period=$3
+                UNION SELECT DISTINCT substr(day,1,7) FROM sync_sent_day WHERE space=$0 AND wallet=$1)
+            """,space,link.WalletId,link.Provider,link.LocalPeriod);
+        Run("INSERT OR REPLACE INTO sync_dirty(space,wallet,month) VALUES($0,'','state')",space);
+    }
+
+    void SyncWalletChanged(string provider)
+    {
+        if(syncSpace!=null && One("SELECT 1 FROM sync_link WHERE space=$0 AND provider=$1",syncSpace,provider)!=null)
+            MarkSync("","state");
+    }
+    void SyncDayChanged(string period,string day)
+    {
+        if(syncSpace==null)return;
+        Run("""
+            INSERT OR REPLACE INTO sync_dirty(space,wallet,month)
+            SELECT space,wallet,$2 FROM sync_link WHERE space=$0 AND localPeriod=$1
+            """,syncSpace,period,day[..7]);
+    }
+    void SyncPublication(string today,bool complete)
+    {
+        if(syncSpace==null)return;
+        Run("""
+            INSERT OR REPLACE INTO sync_dirty(space,wallet,month)
+            SELECT DISTINCT l.space,l.wallet,substr(s.day,1,7) FROM staged s JOIN sync_link l ON l.provider=s.provider
+            WHERE s.hour=-1 AND l.space=$0
+            """,syncSpace);
+        if(complete)Run("""
+            INSERT OR REPLACE INTO sync_dirty(space,wallet,month)
+            SELECT DISTINCT l.space,l.wallet,substr(p.day,1,7) FROM progress p JOIN published u USING(day)
+            JOIN sync_link l ON l.provider=u.provider
+            WHERE l.space=$0 AND p.official=0 AND p.day<$1 AND u.hour=-1
+            """,syncSpace,today);
+        if(SyncOwner().Settings.Unassigned)Run("""
+            INSERT OR REPLACE INTO sync_dirty(space,wallet,month)
+            SELECT DISTINCT $0,'unassigned',substr(day,1,7) FROM staged WHERE provider='' AND hour=-1
+            UNION SELECT DISTINCT $0,'unassigned',substr(p.day,1,7) FROM progress p JOIN published u USING(day)
+            WHERE $2 AND p.official=0 AND p.day<$1 AND u.hour=-1 AND u.provider=''
+            """,syncSpace,today,complete);
+    }
+}

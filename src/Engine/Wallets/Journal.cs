@@ -18,12 +18,15 @@ public sealed partial class Ledger
         Write(()=>
         {
             ActiveProvider(provider);
+            var period=Period(provider);
+            Require(!period.Replica,"该云钱包为只读副本");
             Require(records.Length is >0 and <=500,"每批限 1 至 500 行");
             long previous=-1;
             foreach(var row in records.OrderBy(x=>x.From))
             {
                 var (from,until,actual)=row;
                 Require(from<until && until<=Now && actual>=0 && from>=0,"请检查对账时间和实扣");
+                Require(from>period.Start,"区间跨越钱包开账时间，请按期间拆分");
                 Require(from>=previous,"批次内实扣区间重叠");
                 previous=until;
                 var id=Pack(new{provider,from,until});
@@ -42,7 +45,13 @@ public sealed partial class Ledger
                 }
                 if(string.CompareOrdinal(Day(from,Settings.Offset),DayAgo(7))<0) { estimate=null;missing=-1; }
                 var entry=new Reconciliation(id,provider,from,until,actual,estimate,missing,Day(from,Settings.Offset));
-                if(confirm) StoreActual(entry);
+                if(confirm)
+                {
+                    StoreActual(entry);
+                    TagEntry("actual",entry.Id,provider,entry.Day,until-1);
+                    Revise(provider);
+                    SaveDay(period.Id,entry.Day,DayOf(period.Id,entry.Day));
+                }
                 processed.Add(entry);
             }
         });
@@ -50,7 +59,7 @@ public sealed partial class Ledger
     }
     public Reconciliation[] Reconciliations(string provider,int page=0,CancellationToken cancel=default)
     {
-        lock(gate) return StreamRows("SELECT data FROM actuals WHERE provider=$0 ORDER BY start DESC LIMIT 100 OFFSET $1",cancel,provider,Math.Max(page,0)*100L)
+        lock(gate) return StreamRows("SELECT a.data FROM actuals a JOIN wallet_entry e ON e.kind='actual' AND e.id=a.id JOIN wallet_state s ON s.activePeriod=e.period WHERE a.provider=$0 ORDER BY a.start DESC LIMIT 100 OFFSET $1",cancel,provider,Math.Max(page,0)*100L)
             .Select(r=>Unpack<Reconciliation>(r[0])).ToArray();
     }
     public void Refund(string id,decimal expected,decimal amount)
@@ -59,8 +68,14 @@ public sealed partial class Ledger
         {
             var entry=Find<Reconciliation>("actuals",id);
             ActiveProvider(entry.Provider);
+            Require(CurrentEntry("actual",entry.Id,entry.Provider),"该实扣已经封存");
+            var period=Period(entry.Provider);
+            Require(!period.Replica && entry.Actual-amount>=CoveredExpense(period.Id,id),"退款超出尚未覆盖的实扣金额");
             Require(amount>=0 && amount<=entry.Actual && expected==entry.Refund && amount!=expected,"请核对已退款金额与原实扣");
             Run("UPDATE actuals SET data=$0 WHERE id=$1",Pack(entry with { Refund=amount }),id);
+            Revise(entry.Provider);
+            var d=DayOf(period.Id,entry.Day);
+            SaveDay(period.Id,entry.Day,d with {Refund=d.Refund+amount-expected});
             Move(new(Id(),entry.Provider,Day(Now,Settings.Offset),"实扣退款核销",amount-expected,Note:entry.Day+" · "+entry.From,At:Now,Before:expected,After:amount));
         });
     }
@@ -72,7 +87,7 @@ public sealed partial class Ledger
         bool Complete(long at)=>at==end || at>=cutoff && at>start &&
             One("SELECT 1 FROM facts WHERE provider=$0 AND branch IS NOT NULL AND at>=$1 LIMIT 1",provider,at)==null;
         var fallback=new Charge(estimate,missing>0?"本地小计":"本地估算");
-        if(start>=end || One("SELECT v FROM config WHERE k LIKE 'zone:%' AND cast(substr(k,6) AS INTEGER)<=$0 ORDER BY cast(substr(k,6) AS INTEGER) DESC LIMIT 1",start) is string z && Unpack<int>(z)!=Settings.Offset ||
+        if(Period(provider).Start>=start || start>=end || One("SELECT v FROM config WHERE k LIKE 'zone:%' AND cast(substr(k,6) AS INTEGER)<=$0 ORDER BY cast(substr(k,6) AS INTEGER) DESC LIMIT 1",start) is string z && Unpack<int>(z)!=Settings.Offset ||
             One("SELECT 1 FROM config WHERE k LIKE 'zone:%' AND cast(substr(k,6) AS INTEGER)>$0 AND cast(substr(k,6) AS INTEGER)<$1 LIMIT 1",start,end)!=null) return fallback;
         // Only whole, contiguous intervals count. Never allocate a cross-day net change.
         long cursor=start;
@@ -110,7 +125,9 @@ public sealed partial class Ledger
             {
                 cancel.ThrowIfCancellationRequested();
                 var day=DayAgo(page*size+i);
-                var entry=remote?RemoteDay(provider,day,cancel):LocalDay(p,day,cancel);
+                var state=Period(provider);
+                var entry=!LegacyJournal(state)?PeriodDay(state,day,cancel):
+                    remote?RemoteDay(provider,day,cancel):LocalDay(p,day,cancel);
                 if(entry!=null)list.Add(entry);
             }
             var before=DayAgo(page*size+size-1);
@@ -144,7 +161,7 @@ public sealed partial class Ledger
             moves.Sum(x=>x.Kind=="本地消费校准"?0:x.Kind=="校准"?x.Amount:x.BalanceDelta??0),0,corrected);
     }
 
-    DiaryEntry? RemoteDay(string provider,string day,CancellationToken cancel)
+    DiaryEntry? RemoteDay(string provider,string day,CancellationToken cancel,string? period=null)
     {
         decimal income=0,gift=0,pending=0,other=0,refund=0,suspected=0;
         decimal? closed=null;
@@ -152,7 +169,8 @@ public sealed partial class Ledger
         foreach(var row in StreamRows("""
             SELECT r.data,c.v FROM remote_days d JOIN remote_reports r USING(id)
             LEFT JOIN config c ON c.k='mark:'||d.id WHERE d.provider=$0 AND d.day=$1
-            """,cancel,provider,day))
+            AND ($2 IS NULL OR EXISTS(SELECT 1 FROM wallet_entry x WHERE x.kind='report' AND x.id=r.id AND x.period=$2))
+            """,cancel,provider,day,period))
         {
             var e=Unpack<Evidence>(row[0]);
             if(e.Kind=="静默汇总")
@@ -187,7 +205,7 @@ public sealed partial class Ledger
             }
         }
         // Prefer continuous full-day evidence. Never add a summary and its underlying debits.
-        var actual=Expense(provider,day,day,null,0,cancel);
+        var actual=period==null?Expense(provider,day,day,null,0,cancel):new Charge(null,"暂无结算");
         if(actual.Amount==null && !found)return null;
         if(actual.Amount==null)actual=new(closed,closed==null?"暂无结算":estimated?"含余额推算":"已结区间");
         return new(day,null,actual,0,income,gift,0,refund,null,pending,other,suspected);

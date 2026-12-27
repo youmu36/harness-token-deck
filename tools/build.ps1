@@ -38,10 +38,14 @@ $name = "Harness Token Deck-$version-win-x64-" + (Get-Date -Format yyyyMMdd-HHmm
 $lab = Join-Path $PWD ".verify/$name"
 $payload = Join-Path $lab 'package'
 if (Test-Path -LiteralPath $lab) { throw '临时目录已存在' }
-Invoke-CheckedProcess $dotnet @('publish','src/Desktop','-c','Release','-r','win-x64','--self-contained','true','--no-restore','-p:DebugType=None','-p:DeckLayout=true','-o',(Join-Path $payload 'app'))
-Copy-Item -LiteralPath LICENSE,README.md,VERSION,THIRD_PARTY_NOTICES.md,licenses -Destination (Join-Path $payload 'app') -Recurse
-[IO.File]::WriteAllText((Join-Path $payload 'app\build.txt'),$name.Substring($name.Length-15))
-if (Get-ChildItem $payload -Recurse -Force | Where-Object Name -Match '^(deck\.sqlite.*|WebProfile|.*\.(log|protected|deck))$') { throw '包内存在运行数据' }
+function Publish-DeckEdition([string]$Folder,[bool]$Installed) {
+    Invoke-CheckedProcess $dotnet @('publish','src/Desktop','-c','Release','-r','win-x64','--self-contained','true','--no-restore','-p:DebugType=None','-p:DeckLayout=true',"-p:DeckInstalled=$Installed",'-o',(Join-Path $Folder 'app'))
+    Copy-Item -LiteralPath LICENSE,README.md,VERSION,THIRD_PARTY_NOTICES.md,licenses -Destination (Join-Path $Folder 'app') -Recurse
+    [IO.File]::WriteAllText((Join-Path $Folder 'app\build.txt'),$name.Substring($name.Length-15))
+    [IO.File]::WriteAllText((Join-Path $Folder 'app\deck-v2.txt'),'HarnessDeck.Local.V2')
+    if (Get-ChildItem $Folder -Recurse -Force | Where-Object Name -Match '^(deck\.sqlite.*|WebProfile|.*\.(log|protected(?:\..*)?|deck))$') { throw '包内存在运行数据' }
+}
+Publish-DeckEdition $payload $true
 # The UI uses relative, dynamically imported chunks. Verify the entire dist tree.
 $sourceUi = (Resolve-Path 'src/Web/dist').Path
 foreach ($asset in Get-ChildItem -LiteralPath $sourceUi -File -Recurse) {
@@ -49,13 +53,14 @@ foreach ($asset in Get-ChildItem -LiteralPath $sourceUi -File -Recurse) {
     $published = Get-Item -LiteralPath (Join-Path $payload 'app/ui' $relative)
     if ($asset.Length -ne $published.Length) { throw "前端资源未完整发布 $relative" }
 }
-$archive = Join-Path $lab "$name.zip"
-[IO.Compression.ZipFile]::CreateFromDirectory($payload,$archive)
-$unpacked = Join-Path $lab 'unpacked'
-[IO.Compression.ZipFile]::ExtractToDirectory($archive,$unpacked)
-& (Join-Path $PSScriptRoot 'package.ps1') -Payload $unpacked -Lab $lab -Name $name -Version $version
+& (Join-Path $PSScriptRoot 'package.ps1') -Payload $payload -Lab $lab -Name $name -Version $version
+# The local launcher selects its own data root even when moved or renamed.
 foreach ($folder in 'main','release') { [IO.Directory]::CreateDirectory((Join-Path $PWD $folder)) | Out-Null }
-[IO.Directory]::Move($payload,(Join-Path $PWD "main/$name"))
-[IO.File]::Move($archive,(Join-Path $PWD "release/$name.zip"))
+$trialFolder=Join-Path $PWD "main/$name"
+if (Test-Path -LiteralPath $trialFolder) { throw '本地试用目录已存在' }
+Publish-DeckEdition $trialFolder $false
+$trial=Start-Process -FilePath (Join-Path $trialFolder 'Harness Token Deck.exe') -ArgumentList '--verify-start --verify-trial' -PassThru -WindowStyle Hidden
+if (!$trial.WaitForExit(90000)) { $trial.Kill();throw '本地试用版启动超时' }
+if ($trial.ExitCode) {throw "本地试用版或数据目录隔离检查失败 $($trial.ExitCode)"}
 [IO.File]::Move((Join-Path $lab "$name-Setup.exe"),(Join-Path $PWD "release/$name-Setup.exe"))
-Write-Output "release/$name-Setup.exe 和 release/$name.zip"
+Write-Output "release/$name-Setup.exe 和 main/$name/Harness Token Deck.exe"

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,ref,watch} from 'vue'
 import {call,hidden,revision} from './store'
-const props=defineProps<{provider:string;remote:boolean;monthly?:boolean}>()
+const props=defineProps<{provider:string;remote:boolean;monthly?:boolean;periodId?:string}>()
 const value=defineModel<string>({required:true})
 const keys=ref<string[]>([]),open=ref(false),month=ref(''),ready=ref(false)
 const trigger=ref<HTMLButtonElement>(),above=ref(false)
@@ -14,11 +14,11 @@ const days=computed(()=>{
  return Array.from({length:count},(_,i)=>month.value+'-'+String(i+1).padStart(2,'0'))
 })
 const start=computed(()=>(new Date(month.value+'-01T00:00Z').getUTCDay()+6)%7+1)
-watch([revision,hidden,()=>props.provider,()=>props.remote,()=>props.monthly],async(_,__,cleanup)=>{
+watch([revision,hidden,()=>props.provider,()=>props.remote,()=>props.monthly,()=>props.periodId],async(_,__,cleanup)=>{
  if(hidden.value)return
  let live=true
  cleanup(()=>{live=false})
- const data=await call<string[]>('statementDates',{provider:props.provider,remote:props.remote,monthly:!!props.monthly})
+ const data=await call<string[]>('statementDates',{provider:props.provider,periodId:props.periodId,remote:props.remote,monthly:!!props.monthly})
  if(!live)return
  const latest=!value.value||value.value===keys.value[0]
  keys.value=data;ready.value=true

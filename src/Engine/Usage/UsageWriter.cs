@@ -9,8 +9,8 @@ namespace Deck;
 
 public sealed partial class Ledger
 {
-    void Record(Fact f) => Run("INSERT INTO facts(source,at,day,branch,model,provider,version,amount,data) VALUES($0,$1,$2,$3,$4,$5,$6,$7,$8)",
-        f.Source, f.U.At, f.Day, f.Branch, f.U.Model, f.Provider, f.Version, f.Amount?.ToString(CultureInfo.InvariantCulture), Pack(f));
+    void Record(Fact f) => Run("INSERT INTO facts(source,at,day,branch,model,provider,version,amount,data,settled) VALUES($0,$1,$2,$3,$4,$5,$6,$7,$8,$9)",
+        f.Source, f.U.At, f.Day, f.Branch, f.U.Model, f.Provider, f.Version, f.Amount?.ToString(CultureInfo.InvariantCulture), Pack(f),f.Settled);
 
     internal int Commit(Source old, string path, Batch batch, bool history, string? target, Action<int>? checkpoint=null,
         HashSet<(string Provider,string Group)>? startedInRound=null,MatchRound? round=null)
@@ -100,6 +100,7 @@ public sealed partial class Ledger
             if (branch!=null && fact.Provider!=null && One("SELECT 1 FROM branches WHERE id=$0 AND number=1 AND first=$1",branch,u.At)!=null)
                 started.Add((fact.Provider,edition!.Group));
             if(branch!=null && fact.Provider!=null)activity[fact.Provider]=u.At;
+            fact=RouteMoney(fact,contributions);
             Record(fact);
             if(pair)
                 Run("INSERT INTO codex_pairs VALUES(last_insert_rowid(),$0,$1,$2)",CodexSignature(u),u.Response==null?u.Key:null,u.Response);

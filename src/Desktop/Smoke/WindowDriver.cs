@@ -42,13 +42,14 @@ internal partial class Shell
         await Check($"(() => {{ const button=[...document.querySelectorAll('button')].find(x=>!x.disabled && x.textContent.trim()==={name}); if (!button) return false; button.click(); return true; }})()");
         await Task.Delay(190);
     }
-    int monitors=0,fullReads=0,usageReads=0,balanceReads=0,analysisReads=0,sessionReads=0;
+    int monitors=0,fullReads=0,usageReads=0,balanceReads=0,analysisReads=0,sessionReads=0,ledgerSessions=0;
     void CountRequests(object? sender,CoreWebView2WebMessageReceivedEventArgs e)
     {
         using var message=JsonDocument.Parse(e.WebMessageAsJson);
         switch(message.RootElement.GetProperty("method").GetString())
         {
             case "monitor":monitors++;break;
+            case "usageSessions":ledgerSessions++;break;
             case "sessionCosts":sessionReads++;break;
             case "stats" or "details" or "modelsReport" or "actualCharges":analysisReads++;break;
             case "navigation" or "catalog" or "wallets" or "modelChanges":fullReads++;break;

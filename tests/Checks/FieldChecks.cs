@@ -173,7 +173,7 @@ sealed class FieldChecks(string root,ManualClock time,Action<bool,string> check,
             db.DismissSmall("p",["remote:jitter"]);
             check(db.Wallets().Accounts.Single().Paid["USD"]==.3m && db.Wallets().Accounts.Single().Credit==.030726m &&
                 !db.Observations("p").Any(r=>r.Observation.Id=="jitter") && db.SmallReceipts("p").Length==0 &&
-                db.WalletOf("p").Balance==30 && db.Remote("p")!.Last!.Balance==10 && db.Diary("p",0,default).Single().Income==.030726m,
+                db.WalletOf("p").Balance==30 && db.Remote("p")==null && db.Diary("p",0,default).Single().Income==.030726m,
                 "review removes false credit and default payment only");
             reject(()=>db.Annotate("jitter",new("充值")),"discarded noise cannot reappear");
         }

@@ -25,12 +25,12 @@ internal partial class Shell
         await Capture("markers-compact");
         await Click("供应商与钱包");
         await Click("钱包");
-        await web.ExecuteScriptAsync("[...document.querySelectorAll('.account')].find(b=>b.textContent.includes('示例账户')).click()");
+        await web.ExecuteScriptAsync("[...document.querySelectorAll('.account')].find(b=>b.textContent.includes('远程样例')).click()");
         await Task.Delay(230);
-        await Click("远程观测流水");
+        await Click("资金流水");
         await CheckRemoteConsumption();
         await Click("日记账本");
-        await Click("远程账本");
+        await Check("document.body.innerText.includes('远程日账')");
         await CheckDeviceDiary();
         await Capture("markers-diary");
         File.WriteAllText(Path.Combine(home,"smoke.txt"),"OK: minute markers, remote-only consumption, diary");
@@ -48,6 +48,21 @@ internal partial class Shell
                 await Task.Delay(100);
                 if (view?.CoreWebView2 is not { } ready || await ready.ExecuteScriptAsync("!!document.querySelector('.monitor')") != "true") continue;
                 web=ready;
+                if(Option("--sync"))
+                {
+                    await CloudScenarios();
+                    Exit(0);return;
+                }
+                if(Option("--wallet-v2"))
+                {
+                    await WalletWizardScenarios();
+                    Exit(0);return;
+                }
+                if(Option("--sessions"))
+                {
+                    await LedgerSessionScenarios();
+                    Exit(0);return;
+                }
                 if(Option("--markers"))
                 {
                     await MarkerScenarios();

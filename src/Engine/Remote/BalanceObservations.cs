@@ -6,11 +6,22 @@ namespace Deck;
 
 public sealed partial class Ledger
 {
-    public void Observe(Binding binding,Reading next,ReceiptBatch? details=null,string? detailFailure=null)=>Write(()=>
+    public event Action? ReceiptsQueued;
+
+    public void Observe(Binding binding,Reading next,ReceiptBatch? details=null,string? detailFailure=null)
     {
-        if(Remote(binding.Provider) is not Binding current || current.Id!=binding.Id) return;
+        bool queued=false;
+        Write(()=>queued=ObserveCore(binding,next,details,detailFailure));
+        if(queued)ReceiptsQueued?.Invoke();
+    }
+
+    bool ObserveCore(Binding binding,Reading next,ReceiptBatch? details,string? detailFailure)
+    {
+        if(Remote(binding.Provider) is not Binding current || current.Id!=binding.Id) return false;
+        bool queued=false;
+        var state=Period(current.Provider);
         var old=current.Last;
-        if(old!=null && next.At<=old.At) return;
+        if(old!=null && next.At<=old.At) return false;
         Require(next.Used is not <0);
         Require(old?.AccountId==null || next.AccountId==old.AccountId,"账户身份已改变，请重新绑定");
         var (comparable,debit,net)=BalanceDelta.Between(old,next);
@@ -29,6 +40,7 @@ public sealed partial class Ledger
                 Run("UPDATE evidence SET data=$0 WHERE id=$1",Pack(edge),edge.Id);
             }
             else Run("INSERT INTO evidence VALUES($0,$1,$2,$3,$4)",edge.Id,edge.Provider,edge.Binding,day,Pack(edge));
+            if(state.Remote)TagEntry("counter",edge.Id,edge.Provider,day,edge.At,state.Id);
         }
         RemotePeriod? period=current.Period;
         if(!comparable)
@@ -39,7 +51,7 @@ public sealed partial class Ledger
         else
         {
             var changed=next.Balance!=old!.Balance || debit>0;
-            var estimate=debit==null?IntervalSpend(e.Provider,old.At,next.At):null;
+            var estimate=!state.Remote && debit==null?IntervalSpend(e.Provider,old.At,next.At):null;
             var increase=old.AccountId!=null?next.Recharged-old.Recharged:null;
             if(changed || period!=null || estimate>0 || increase>0 || details?.Items.Length>0)
             {
@@ -49,17 +61,18 @@ public sealed partial class Ledger
                 var residual=next.Balance-period.Opening+(period.Debit??0)-period.Receipts+period.Rounding;
                 var candidate=net!.Value+(estimate??0);
                 if(period.Debit!=null)candidate=Math.Min(candidate,residual);
-                var verified=details!=null && MergeDeposits(current,next,details,e,ref period);
+                var verified=!state.Remote && details!=null && MergeDeposits(current,next,details,e,ref period);
                 // The upstream counter covers all positive credits. Treat it as an interval total,
                 // never a payment receipt or proof of the number of orders.
-                if(!verified && (increase>0 || candidate>=1m))
+                if(!verified && (increase>0 || (state.Remote?increase==null && candidate>0:candidate>=1m)))
                 {
-                    var incoming=increase>0?increase.Value:decimal.Ceiling(candidate);
+                    var incoming=increase>0?increase.Value:state.Remote?candidate:decimal.Ceiling(candidate);
                     var receipt=e with {Id=Id(),Net=incoming,BalanceDelta=next.Balance-old.Balance,
-                        LocalEstimate=estimate,Candidate=increase>0?null:candidate,Proof=increase>0?"账户累计增加 · 区间合计":null};
-                    if(Candidates(receipt).Length>0 || increase>0 && Math.Abs(candidate-incoming)>.000001m) Put("pending:"+receipt.Id,e.Provider);
+                        LocalEstimate=estimate,PaymentUnknown=state.Remote,Candidate=increase>0?null:candidate,Proof=increase>0?"账户累计增加 · 区间合计":null};
+                    if(state.Remote || Candidates(receipt).Length>0 || increase>0 && Math.Abs(candidate-incoming)>.000001m) Put("pending:"+receipt.Id,e.Provider);
                     else Classify(receipt,new("充值"));
                     ReportObservation(receipt,"远程到账");
+                    if(state.Remote)queued=SignalReceipt(state,current,receipt,incoming);
                     period=period with { Receipts=period.Receipts+incoming,Rounding=period.Rounding+(increase>0?0:incoming-candidate) };
                 }
                 // No posting on every poll. Close once after the last branch and a stable reading.
@@ -79,10 +92,27 @@ public sealed partial class Ledger
                 }
             }
         }
-        Put("binding:"+current.Provider,current with {Last=next,State="已同步",Stale=false,Period=period,
+        Put("binding:"+current.Provider,current with {Last=next,State="已同步",Stale=false,Failures=0,LastFailure=null,NeedsLogin=false,Period=period,
             DetailSince=!comparable?next.At:current.DetailSince??old!.At,
             DetailState=detailFailure??(details==null?current.DetailState:details.State+" · "+details.Items.Length+" 条候选")});
-    });
+        if(state.Remote)
+        {
+            if(debit>0)
+            {
+                var d=DayOf(state.Id,day);
+                if(Day(e.From,state.Offset)==day)
+                    SaveDay(state.Id,day,d with {Actual=(d.Actual??0)+debit,Through=next.At});
+                Revise(current.Provider);
+            }
+            var interrupted=old!=null && (!comparable || old.Used.HasValue!=next.Used.HasValue);
+            Run("UPDATE wallet_period SET data=$0 WHERE id=$1",Pack(state.Data with
+                {Last=next,Open=period,CounterInterrupted=state.Data.CounterInterrupted || interrupted,
+                    Site=new(current.Kind,current.Address)}),state.Id);
+            if(old?.Balance!=next.Balance || interrupted || old?.Used!=next.Used)SyncWalletChanged(current.Provider);
+            Run("UPDATE wallet_state SET readingRevision=readingRevision+1,status='connected' WHERE provider=$0",current.Provider);
+        }
+        return queued;
+    }
     // Same boundaries as calibration. Only priced live facts from this provider are evidence.
     decimal? IntervalSpend(string provider,long from,long until)
     {
@@ -101,7 +131,21 @@ public sealed partial class Ledger
         var report=e with {Kind=kind};
         if(kind=="静默汇总")report=WithDeviceHint(report);
         Run("INSERT INTO remote_reports VALUES($0,$1,$2)",e.Id,e.Provider,Pack(report));
-        if((long)One("PRAGMA user_version")!>=108)IndexReport(e);
+        var version=(long)One("PRAGMA user_version")!;
+        if(version>=108)IndexReport(e);
+        if(version>=110)
+        {
+            TagEntry("report",e.Id,e.Provider,e.Day,e.At);
+            if(kind is "远程到账" or "静默汇总" && Period(e.Provider) is {Remote:true} state)
+            {
+                Revise(e.Provider);
+                var d=DayOf(state.Id,e.Day);
+                if(kind=="远程到账")d=d with {IncomeComplete=false,Unclassified=d.Unclassified+(e.Net??0)};
+                else if(e.Debit==null && e.Net<0 && Day(e.From,state.Offset)==e.Day)
+                    d=d with {Inferred=(d.Inferred??0)-e.Net};
+                SaveDay(state.Id,e.Day,d with {Through=Math.Max(d.Through,e.At)});
+            }
+        }
     }
 }
 

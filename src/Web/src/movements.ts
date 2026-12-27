@@ -1,3 +1,5 @@
+import { compareMoney } from './format'
+
 export type Movement = {
   id: string
   revision: number
@@ -14,6 +16,11 @@ export type Movement = {
   after: string | null
   balanceDelta: string | null
 }
+export type LocalEdit =
+  | { kind: 'fund'; movement?: Movement }
+  | { kind: 'correct'; field?: string }
+  | { kind: 'adjust' | 'small' | 'receipts' }
+
 export function label(m: Movement) {
-  return m.kind === '入账' ? (+m.credit === 0 ? '赠送' : +m.gift === 0 ? '充值' : '充值与赠送') : m.kind
+  return m.kind === '入账' ? (compareMoney(m.credit, '0') === 0 ? '赠送' : compareMoney(m.gift, '0') === 0 ? '充值' : '充值与赠送') : m.kind
 }

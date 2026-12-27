@@ -2,7 +2,7 @@
 import {computed,nextTick,ref,watch} from 'vue'
 import {hidden,revision} from './store'
 import {useRead} from './reports'
-const props=defineProps<{provider:string;remote:boolean;day:string;label:string}>()
+const props=defineProps<{provider:string;remote:boolean;periodId?:string;day:string;label:string}>()
 defineSlots<{default(props:{row:T}):any}>()
 const page=ref(0),box=ref<HTMLElement>(),first=ref(0),heights=ref<number[]>([])
 const {read,data,loading,cancel}=useRead<{rows:T[];more:boolean}>('statement')
@@ -35,7 +35,7 @@ watch([()=>props.provider,()=>props.day,()=>props.remote,revision,page,hidden],(
  const same=old?.[0]===props.provider&&old[1]===props.day&&old[2]===props.remote&&old[4]===page.value
  if(!same){first.value=0;heights.value=[];box.value?.scrollTo(0,0)}
  cancel(!same)
- void read({provider:props.provider,remote:props.remote,day:props.day,page:page.value},({rows:items})=>{
+ void read({provider:props.provider,periodId:props.periodId,remote:props.remote,day:props.day,page:page.value},({rows:items})=>{
   if(!items.length&&page.value>0){page.value--;return false}
   if(first.value>=items.length)first.value=0
   return true

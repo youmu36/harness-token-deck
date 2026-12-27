@@ -69,6 +69,7 @@ public sealed partial class Ledger
                 Require(p.State!="deleted" && state!=p.State);
                 Run("UPDATE providers SET data=$0 WHERE id=$1",Pack(p with { State=state }),provider);
                 RemoveWebAccount(provider);
+                if(state!="active")SuspendLink(provider);
                 if (Remote(provider) is Binding b)
                 {
                     if(b.KeyGroup==null)remove.Add(b.Id);

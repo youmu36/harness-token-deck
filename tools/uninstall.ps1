@@ -1,9 +1,9 @@
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$Destination,[switch]$Isolated,[switch]$RemoveDatabase)
 . (Join-Path $PSScriptRoot 'Files.ps1')
-if ($owned -notcontains 'app\installed.txt') { throw '未找到本程序的安装清单' }
+if ($owned -notcontains 'app\installed.txt' -or $owned -notcontains 'app\deck-v2.txt') { throw '未找到本程序的安装清单' }
 if ($RemoveDatabase) {
-    $base=if($Isolated){Join-Path (Split-Path -Parent $root) 'test-database'}else{Join-Path $env:LOCALAPPDATA 'HarnessDeck.Local\v1'}
+    $base=if($Isolated){Join-Path (Split-Path -Parent $root) 'test-database'}else{Join-Path $env:LOCALAPPDATA 'HarnessDeck.Local\v2'}
     function Assert-DeckDataPath([string]$Path) {
         if ($Path -notmatch '^[a-zA-Z]:\\' -or $Path -ne [IO.Path]::GetFullPath($Path) -or $Path.Length -le 3 -or $Path.Substring(3).Contains(':')) { throw '数据库路径无效' }
         if ($Isolated -and !$Path.StartsWith((Split-Path -Parent $root)+'\',[StringComparison]::OrdinalIgnoreCase)) { throw '隔离测试路径无效' }
@@ -16,6 +16,10 @@ if ($RemoveDatabase) {
     Assert-DeckDataPath $pointer
     $folder=if([IO.File]::Exists($pointer)){[IO.File]::ReadAllText($pointer)}else{$base}
     Assert-DeckDataPath $folder
+    if (!$Isolated) {
+        $trial=Join-Path $env:LOCALAPPDATA 'HarnessDeck.Local\v1'
+        if ($folder -eq $trial -or $folder.StartsWith($trial+'\',[StringComparison]::OrdinalIgnoreCase)) { throw '保留旧版数据目录' }
+    }
     $database=Join-Path $folder 'deck.sqlite'
     foreach ($suffix in '','-wal','-shm','-journal') { Assert-DeckDataPath ($database+$suffix) }
     $webData=Join-Path $base 'WebProfile'
@@ -24,7 +28,7 @@ if ($RemoveDatabase) {
     Assert-DeckDataPath $webData
     $privateFiles=@()
     if ([IO.Directory]::Exists($base)) {
-        $privateFiles=@(Get-ChildItem -LiteralPath $base -File -Force | Where-Object Name -Match '^[0-9a-f]{32}\.protected$')
+        $privateFiles=@(Get-ChildItem -LiteralPath $base -File -Force | Where-Object Name -Match '^(?:[0-9a-f]{32}\.protected(?:\.(?:pending|[0-9a-f]{32}))?|onedrive\.protected(?:\.new)?)$')
         foreach($file in $privateFiles){ Assert-DeckDataPath $file.FullName }
     }
     if ([IO.Directory]::Exists($webData)) {
@@ -51,7 +55,7 @@ if ($RemoveDatabase) {
             try {
                 $header=New-Object byte[] 64
                 if ($stream.Read($header,0,64) -ne 64 -or [Text.Encoding]::ASCII.GetString($header,0,15) -ne 'SQLite format 3' -or
-                    $header[60] -or $header[61] -or $header[62] -or $header[63] -notin 101,102,103,104,105,106,107,108,109) { throw '未识别当前应用账本' }
+                    $header[60] -or $header[61] -or $header[62] -or $header[63] -notin 110,111,112) { throw '未识别当前应用账本' }
             } finally { $stream.Dispose() }
             foreach ($suffix in '-wal','-shm','-journal','') { [IO.File]::Delete($database+$suffix) }
             [IO.File]::Delete($pointer)
@@ -63,9 +67,9 @@ if ($RemoveDatabase) {
 }
 if (!$Isolated) {
     $run='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-    $startup=if(Test-Path -LiteralPath $run){ (Get-Item -LiteralPath $run).GetValue('HarnessDeck.Local.V1') }
+    $startup=if(Test-Path -LiteralPath $run){ (Get-Item -LiteralPath $run).GetValue('HarnessDeck.Local.V2') }
     if ($startup -and $startup.StartsWith('"'+$exe+'" --tray --data "',[StringComparison]::OrdinalIgnoreCase)) {
-        Remove-ItemProperty -LiteralPath $run -Name HarnessDeck.Local.V1
+        Remove-ItemProperty -LiteralPath $run -Name HarnessDeck.Local.V2
     }
 }
 if ($related) { Remove-Item -LiteralPath $shortcut }

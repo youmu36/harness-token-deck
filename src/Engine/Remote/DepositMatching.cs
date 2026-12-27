@@ -3,20 +3,6 @@ namespace Deck;
 
 public sealed partial class Ledger
 {
-    internal long? DetailWindow(Binding b,Reading next,bool manual)
-    {
-        lock(gate)
-        {
-            if(b.Last is not {} old || b.Kind is not ("New API" or "sub2api 账户") ||
-                old.Scale!=next.Scale || next.Used<old.Used || next.Recharged<old.Recharged || next.At<=old.At)return null;
-            var change=next.Balance-old.Balance;
-            var debit=next.Used-old.Used;
-            if(!manual && !(next.Recharged>old.Recharged) && change+(debit??0)<=0 &&
-                (debit!=null || IntervalSpend(b.Provider,old.At,next.At) is not >0))return null;
-            return Math.Max(b.DetailSince??old.At,manual?Math.Min(old.At,Midnight(DayAgo(6))):old.At-600000);
-        }
-    }
-
     // This is called inside the observation transaction. A failed lookup never invalidates the balance.
     bool MergeDeposits(Binding b,Reading next,ReceiptBatch batch,Evidence edge,ref RemotePeriod period)
     {

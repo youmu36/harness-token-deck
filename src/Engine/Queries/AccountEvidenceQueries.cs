@@ -8,6 +8,7 @@ public sealed partial class Ledger
         foreach(var provider in providers)
         {
             cancel.ThrowIfCancellationRequested();
+            if(string.IsNullOrEmpty(provider))continue; // Usage without a supplier has no account evidence.
             var actual=Expense(provider,from,to,null,0,cancel);
             if(actual.Source=="实扣")target[provider]=actual;
         }

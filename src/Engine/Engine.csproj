@@ -4,5 +4,6 @@
     <PackageReference Include="SQLitePCLRaw.provider.winsqlite3" Version="2.1.11" />
     <PackageReference Include="ZstdSharp.Port" Version="0.8.8" />
     <InternalsVisibleTo Include="Checks" />
+    <InternalsVisibleTo Include="Harness Token Deck" Condition="'$(Configuration)'=='Debug'" />
   </ItemGroup>
 </Project>

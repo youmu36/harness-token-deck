@@ -69,6 +69,8 @@ $sample=Get-ChildItem -LiteralPath (Join-Path $PWD '.verify') -Directory -Filter
 Copy-Item -LiteralPath (Join-Path $sample.FullName 'deck.sqlite') -Destination $database
 Set-Content -LiteralPath (Join-Path $custom '保留.deck') -Value 'backup'
 $protected=Join-Path $dataRoot '12345678123456781234567812345678.protected'
+$privateFixtures=@('onedrive.protected','onedrive.protected.new','12345678123456781234567812345678.protected.pending')
+foreach($file in $privateFixtures){[IO.File]::WriteAllText((Join-Path $dataRoot $file),'fixture')}
 $webData=Join-Path $dataRoot 'WebProfile'
 [IO.Directory]::CreateDirectory($webData) | Out-Null
 [IO.File]::WriteAllText((Join-Path $webData 'mock'),'fixture')
@@ -76,6 +78,7 @@ $webData=Join-Path $dataRoot 'WebProfile'
 [IO.File]::WriteAllText((Join-Path $dataRoot 'window.json'),'{}')
 [IO.File]::WriteAllText((Join-Path $dataRoot 'neighbor.txt'),'keep')
 Invoke-DeckTest $uninstaller "/S /ISOLATED"
+foreach($file in $privateFixtures){if (!(Test-Path -LiteralPath (Join-Path $dataRoot $file))){throw '默认卸载不应删除授权文件'}}
 if (!(Test-Path -LiteralPath $database) -or !(Test-Path -LiteralPath $webData) -or !(Test-Path -LiteralPath $protected)) {throw '默认卸载没有保留数据库和设置'}
 if (((Get-ChildItem -LiteralPath $target -Name) -join ',') -ne 'my-notes.txt' -or (Get-Content -LiteralPath (Join-Path $target 'my-notes.txt')) -ne 'keep') { throw '卸载应仅保留用户文件' }
 # Simulate the flat install manifest written by the previous trial.
@@ -84,10 +87,13 @@ $legacy=Join-Path $Lab 'HarnessDeck.Local.V1'
 $oldFiles='HarnessDeck.exe','HarnessDeck.dll','Engine.dll','install.ps1','uninstall.ps1'
 foreach($file in $oldFiles){ Set-Content -LiteralPath (Join-Path $legacy $file) -Value 'previous' }
 $oldFiles | Set-Content -LiteralPath (Join-Path $legacy 'installed.txt')
-Invoke-DeckTest $setup "/S /ISOLATED /D=$legacy"
-if ((Test-Path -LiteralPath (Join-Path $legacy 'Engine.dll')) -or !(Test-Path -LiteralPath (Join-Path $legacy 'app\ui\index.html'))) { throw '旧版升级失败' }
-Invoke-DeckTest (Join-Path $legacy 'Uninstall.exe') "/S /ISOLATED /REMOVEDATABASE"
+Invoke-DeckTest $setup "/S /ISOLATED /D=$legacy" 3
+if (!(Test-Path -LiteralPath (Join-Path $legacy 'Engine.dll')) -or (Test-Path -LiteralPath (Join-Path $legacy 'app\ui\index.html'))) { throw '旧版目录保护失败' }
+$fresh=Join-Path $Lab 'HarnessDeck.Local.V2'
+Invoke-DeckTest $setup "/S /ISOLATED /D=$fresh"
+Invoke-DeckTest (Join-Path $fresh 'Uninstall.exe') "/S /ISOLATED /REMOVEDATABASE"
+foreach($file in $privateFixtures){if (Test-Path -LiteralPath (Join-Path $dataRoot $file)){throw '未按选择清理授权文件'}}
 if ((Test-Path -LiteralPath $webData) -or (Test-Path -LiteralPath $protected) -or (Test-Path -LiteralPath (Join-Path $dataRoot 'window.json')) -or !(Test-Path -LiteralPath (Join-Path $dataRoot 'neighbor.txt'))) {throw '授权或本机配置清理边界错误'}
 if ((Test-Path -LiteralPath $database) -or (Test-Path -LiteralPath (Join-Path $dataRoot 'database.path')) -or !(Test-Path -LiteralPath (Join-Path $custom '保留.deck'))) {throw '自定义账本清理或邻接文件保护失败'}
-if ((Test-Path -LiteralPath $legacy) -or (Test-Path -LiteralPath $link) -or (Get-Content -LiteralPath (Join-Path $neighbor 'prefs')) -ne 'preserve') { throw '卸载验证失败' }
-Write-Output '通过自定义目录、空目录保护、快捷方式、覆盖升级、启动、卸载与原清单升级。'
+if ((Test-Path -LiteralPath $fresh) -or (Test-Path -LiteralPath $link) -or (Get-Content -LiteralPath (Join-Path $neighbor 'prefs')) -ne 'preserve') { throw '卸载验证失败' }
+Write-Output '通过自定义目录、空目录保护、快捷方式、覆盖升级、启动、卸载与旧目录保护。'

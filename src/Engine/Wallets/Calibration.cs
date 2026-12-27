@@ -15,6 +15,8 @@ public sealed partial class Ledger
             var first=Midnight(DayAgo(6));
             return StreamRows("""
                 SELECT r.data FROM remote_days d JOIN remote_reports r USING(id)
+                JOIN wallet_entry e ON e.id=r.id AND e.kind='report'
+                JOIN wallet_state s ON s.activePeriod=e.period AND s.provider=d.provider
                 WHERE d.provider=$0 AND d.day BETWEEN $1 AND $2 ORDER BY d.day DESC,d.rowid DESC
                 """,cancel,provider,DayAgo(6),DayAgo(0))
                 .Select(r=>Unpack<Evidence>(r[0])).Where(e=>e.Kind=="静默汇总" && e.From>=first && e.At<=Now)
@@ -53,6 +55,8 @@ public sealed partial class Ledger
         Write(()=>
         {
             ActiveProvider(provider);
+            RequireLocal(provider);
+            Require(CurrentEntry("report",expected.Id,provider),"该期间已封存");
             var e=Find<Evidence>("remote_reports",expected.Id);
             Require(e.Provider==provider);
             var current=ComparisonFor(e,out var days,default);

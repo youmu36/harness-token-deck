@@ -28,7 +28,7 @@ public sealed partial class Ledger : IDisposable
     readonly string home;
     readonly LedgerSession session;
     public long Now => time.GetUtcNow().ToUnixTimeMilliseconds();
-    public Ledger(string folder, TimeProvider? clock = null,Func<string,string>? unlock=null)
+    public Ledger(string folder, TimeProvider? clock = null,Func<string,string>? unlock=null,bool desktop=false)
     {
         unlockKey=unlock;
         home = Path.GetFullPath(folder); Directory.CreateDirectory(home);
@@ -47,13 +47,14 @@ public sealed partial class Ledger : IDisposable
             db.Open();
             session = new LedgerSession(db);
             var version = (long)One("PRAGMA user_version")!;
-            Require(version is 101 or 102 or 103 or 104 or 105 or 106 or 107 or 108 or 109 || version == 0 && (long)One("SELECT count(*) FROM sqlite_master")! == 0, "不支持的库格式");
+            Require(version is >=101 and <=SchemaVersion || version == 0 && (long)One("SELECT count(*) FROM sqlite_master")! == 0, "不支持的库格式");
+            Require(!desktop || version==0 || version>=110,LegacyHelp);
             Fresh=version==0;
             if(version!=0)
             {
                 CheckSchema(db,version);
                 Require(One("PRAGMA quick_check") as string=="ok" && One("PRAGMA foreign_key_check")==null,"账本一致性检查失败");
-                if(version<109)SaveRollback(version);
+                if(version<SchemaVersion)SaveRollback(version);
             }
             Run("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;");
             if (version == 0) Write(() =>
@@ -75,6 +76,11 @@ public sealed partial class Ledger : IDisposable
             if (version < 107) Write(()=>Migrate107(version));
             if (version < 108) Write(Migrate108);
             if (version < 109) Write(Migrate109);
+            if (version < 110) Write(Migrate110);
+            if (version < 111) Write(()=>Run(Upgrade111));
+            if (version < 112) Write(()=>Run(Upgrade112));
+            if(One("SELECT 1 FROM receipt_run WHERE state='running' LIMIT 1")!=null)Write(RecoverReceipts);
+            if(One("SELECT v FROM config WHERE k='active-sync'") is string space)syncSpace=Unpack<string>(space);
             if(One("SELECT v FROM config WHERE k='model-spellings'") is string names)
                 oldSpellings=Unpack<Dictionary<string,string>>(names);
             if(All.Any(s=>s.AutoGroup))Write(InvalidateMatches);

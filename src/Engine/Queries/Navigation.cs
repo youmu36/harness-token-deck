@@ -6,7 +6,7 @@ public sealed partial class Ledger
     public object ReadState(ScanState scan,bool canUninstall,bool customHome)
     {
         lock(gate)return new {sources=All,settings=Settings,scan,home=DatabaseFolder,canUninstall,customHome,
-            now=Now,SettlementRevision,CatalogRevision,HasPending};
+            cloudConnected=syncSpace!=null,now=Now,SettlementRevision,CatalogRevision,HasPending};
     }
 
     sealed record Header(string Id,string GroupId,string Provider,string Group,decimal Factor);
@@ -15,7 +15,7 @@ public sealed partial class Ledger
         lock(gate)return StreamRows("SELECT id,data FROM wallets",cancel).Select(row=>
         {
             var id=(string)row[0]!;
-            var value=Available(Remote(id),()=>Unpack<Wallet>(row[1]).Balance);
+            var value=Available(id,Remote(id),()=>Unpack<Wallet>(row[1]).Balance);
             return new {id,value.Amount,value.Source};
         }).ToArray();
     }
@@ -31,7 +31,7 @@ public sealed partial class Ledger
                 if(!balances && page!="pricing")return (object)new {provider};
                 var account=Remote(provider.Id);
                 if(!balances)return new {provider,available=new {remote=account==null?null:new {account.Kind}}};
-                var value=Available(account,()=>Unpack<Wallet>(row[1]).Balance);
+                var value=Available(provider.Id,account,()=>Unpack<Wallet>(row[1]).Balance);
                 return new {provider,available=new {value.Amount,value.Source,remote=account==null?null:new {account.Kind}}};
             }).ToArray();
             var versions=StreamRows("""

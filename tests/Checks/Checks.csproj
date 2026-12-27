@@ -2,6 +2,8 @@
   <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Engine/Engine.csproj" />
+    <Compile Include="../../src/Desktop/Sync/OneDrive/OneDriveFolder.cs" Link="OneDrive/OneDriveFolder.cs" />
+    <Compile Include="../../src/Desktop/Sync/OneDrive/Graph*.cs" Link="OneDrive/%(Filename)%(Extension)" />
     <Content Include="../fixtures/**/*" Link="fixtures/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

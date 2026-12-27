@@ -29,14 +29,19 @@ public sealed partial class Ledger
         {
             var observation=Receipt(id);
             var mark=MarkOf(id);
-            var candidates=Candidates(observation);
+            Require(CurrentEntry("report",id,observation.Provider),"该期间已封存");
+            var candidates=Period(observation.Provider).Remote?[]:Candidates(observation);
             if(mark?.Link is string linked)candidates=[Find<Movement>("movements",linked),..candidates];
             return new { observation,mark,candidates };
         }
     }
     public Funds[] PendingFunds(string provider,int page,CancellationToken cancel=default)
     {
-        lock(gate) return StreamRows("SELECT k FROM config WHERE k LIKE 'pending:%' AND v=$0 ORDER BY rowid DESC LIMIT 100 OFFSET $1",cancel,Pack(provider),Math.Max(page,0)*100L).ToArray()
+        lock(gate) return StreamRows("""
+            SELECT c.k FROM config c JOIN wallet_entry e ON e.kind='report' AND e.id=substr(c.k,9)
+            JOIN wallet_state s ON s.activePeriod=e.period WHERE c.k LIKE 'pending:%' AND c.v=$0
+            ORDER BY c.rowid DESC LIMIT 100 OFFSET $1
+            """,cancel,Pack(provider),Math.Max(page,0)*100L).ToArray()
             .Select(r=>new Funds(Receipt(((string)r[0]!)[8..]),null)).ToArray();
     }
 }

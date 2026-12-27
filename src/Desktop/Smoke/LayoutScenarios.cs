@@ -26,18 +26,6 @@ internal partial class Shell
             encoder.Save(png);
             dialog.Close();
         }
-        var loginForm=new CredentialWindow(this,false,"https://keys.invalid","登录",false,false);
-        loginForm.Secret.Password="sample";loginForm.Email.Text="broken";
-        if(loginForm.Submit.IsEnabled)throw new Exception("invalid email enabled");
-        loginForm.Email.Text="test@example.invalid";
-        if(!loginForm.Submit.IsEnabled)throw new Exception("valid email disabled");
-        loginForm.Secret.Clear();loginForm.Close();
-        var codeForm=new CredentialWindow(this,false,"https://keys.invalid","动态码",false,false);
-        codeForm.Secret.Password="12345x";
-        if(codeForm.Submit.IsEnabled)throw new Exception("invalid code");
-        codeForm.Secret.Password="123456";
-        if(!codeForm.Submit.IsEnabled)throw new Exception("valid code");
-        codeForm.Secret.Clear();codeForm.Close();
         foreach (int size in new[]{1280,1200,1024})
         {
             Width += size - int.Parse(await web.ExecuteScriptAsync("innerWidth")); await Task.Delay(220);
@@ -46,11 +34,6 @@ internal partial class Shell
             await Capture(size.ToString());
         }
 
-        var form=new CredentialWindow(this,false,"https://new.invalid","New API 登录",false,false);
-        form.Secret.Password="sample";form.Email.Text="sample-user";
-        if(!form.Submit.IsEnabled || form.Remember.Visibility!=Visibility.Visible || form.Remember.IsChecked==true)
-            throw new Exception("New API opt-in");
-        form.Secret.Clear();form.Close();
     }
 }
 #endif

@@ -10,6 +10,7 @@ internal partial class Shell
     readonly HttpClient remoteHttp=new(new HttpClientHandler { AllowAutoRedirect=false,UseCookies=false });
     readonly RemoteClient client;
     readonly BalanceClock balances;
+    readonly ReceiptCoordinator receipts;
     readonly FactorClock factors;
     string KeyPath(string id)
     {
@@ -41,41 +42,47 @@ internal partial class Shell
         },provider);
         return result.GroupId==null && reason!=null?result with {Reason=reason}:result;
     }
-    bool Reuse(string provider,string kind,string host,string group)
+    string? ReadSecret(string target,string kind,bool group,bool replacing)
     {
-        Rules.Require(kind is "DeepSeek" or "sub2api","账户查询需要单独授权");
-        var site=Ledger.Site(kind,host);
-        var label=ledger.GroupLabel(provider,group);
-        var key=ledger.MatchCandidates().SingleOrDefault(g=>g.Group==group);
-        Rules.Require(key.File!=null,"请先为此价格组绑定密钥");
-        var old=ledger.Remote(provider);
-        if(MessageBox.Show(this,$"将向以下站点发送「{label}」的完整调用密钥以查询余额。\n\n{site}\n\n请核对这是签发密钥的站点。换绑将重新建立余额基线。确认授权？",
-            "确认复用价格组密钥",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return false;
-        ledger.Bind(provider,kind,site,null,keyGroup:group,expectedFile:key.File,confirmedSite:site);
-        if(old is {KeyGroup:null})File.Delete(KeyPath(old.Id));
+        var dialog=new CredentialWindow(this,ledger.Settings.Dark,target,kind,group,replacing);
+#if DEBUG
+        if(Option("--smoke") && !group && target.EndsWith(".invalid",StringComparison.Ordinal))
+        {
+            dialog.WindowStartupLocation=WindowStartupLocation.Manual;
+            dialog.Left=-15000;dialog.ShowActivated=false;dialog.ShowInTaskbar=false;
+            dialog.Loaded+=(_,_)=>{dialog.Secret.Password="fixture-token";dialog.Submit.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));};
+        }
+#endif
+        try{return dialog.ShowDialog()==true?dialog.Secret.Password.Trim():null;}
+        finally{dialog.Secret.Clear();}
+    }
+
+    bool ConnectGroup(string provider,string group)
+    {
+        var secret=ReadSecret(ledger.GroupLabel(provider,group),"",true,false);
+        if(secret==null)return false;
+        var id=Guid.NewGuid().ToString("N");
+        string? previous;
+        try
+        {
+            StoreProtected(id,secret);
+            previous=ledger.SetGroupKey(group,new(id,RemoteClient.MaskKey(secret)));
+        }
+        catch {File.Delete(KeyPath(id));throw;}
+        if(previous!=null)File.Delete(KeyPath(previous));
         return true;
     }
-    bool Connect(string provider,string kind,string host,string? user,string? group=null)
+
+    void StoreProtected(string id,string secret)
     {
-        var old=ledger.Remote(provider);
-        var target=group==null ? $"{kind}  ·  {Ledger.Site(kind,host)}" : ledger.GroupLabel(provider,group);
-        var dialog=new CredentialWindow(this,ledger.Settings.Dark,target,kind,group!=null,old!=null);
-        if(dialog.ShowDialog()!=true){dialog.Secret.Clear();return false;}
-        var secret=dialog.Secret.Password.Trim(); dialog.Secret.Clear();
-        var id=Guid.NewGuid().ToString("N");
         var bytes=Encoding.UTF8.GetBytes(secret);
-        string? previous=null;
         try
         {
             Rules.Require(bytes.Length>0);
-            File.WriteAllBytes(KeyPath(id),ProtectedData.Protect(bytes,null,DataProtectionScope.CurrentUser));
-            if(group==null) ledger.Bind(provider,kind,host,user,id);
-            else previous=ledger.SetGroupKey(group,new(id,RemoteClient.MaskKey(secret)));
+            using var file=new FileStream(KeyPath(id),FileMode.CreateNew,FileAccess.Write,FileShare.None);
+            file.Write(ProtectedData.Protect(bytes,null,DataProtectionScope.CurrentUser));
+            file.Flush(true);
         }
-        catch { File.Delete(KeyPath(id)); throw; }
-        finally { CryptographicOperations.ZeroMemory(bytes); }
-        if(group!=null) { if(previous!=null) File.Delete(KeyPath(previous)); return true; }
-        if(old is {KeyGroup:null})File.Delete(KeyPath(old.Id));
-        return true;
+        finally{CryptographicOperations.ZeroMemory(bytes);}
     }
 }

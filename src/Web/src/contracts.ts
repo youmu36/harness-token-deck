@@ -102,7 +102,29 @@ export type Minute = {
 }
 export type Monitor = { selected: string | null; sessions: SessionInfo[]; minutes: (Minute | null)[]; end: number }
 export type Charge = { amount: string | null; source: string; through: number | null }
+export type WalletMode = 'local' | 'remote'
+export type PeriodOption = {id:string; mode:WalletMode; start:number; end:number|null; closingBalance:string|null}
+export type WalletSnapshot = {
+  providerId:string
+  periodId:string
+  mode:WalletMode
+  status:'local'|'stale'|'connected'|'offline'|'expired'|'replica'
+  revision:number
+  observedAt:number|null
+  cutoff:number
+  creditPending:boolean
+  spendPending:boolean
+  paidUnit:string|null
+  periods:PeriodOption[]
+  estimate:string|null
+  actual:string|null
+  difference:string|null
+  basis:string
+  paidByUnit:Record<string,string>
+  receipts:{state:string;issue:string|null;through:number;count:number}|null
+}
 export type Wallet = {
+  snapshot:WalletSnapshot
   postedSpend: string
   postedTotal: string
   pendingSpend: string
@@ -115,7 +137,9 @@ export type Wallet = {
     smallCount: number
     smallTotal: string
     webSite: string | null
+    previousSite?: { kind: string; address: string } | null
     remote: {
+      needsLogin: boolean
       detailState: string | null
       keyGroup: string | null
       period: { from: number; debit: string | null } | null
@@ -195,6 +219,7 @@ export type Settings = {
   interval: number
 }
 export type State = {
+  cloudConnected: boolean
   balanceRevision?: number
   canUninstall: boolean
   customHome: boolean
@@ -242,7 +267,7 @@ export type SupplierSummary = Pick<Wallet, 'provider'> & {
 }
 
 export type SupplierAccount = Pick<Wallet, 'provider' | 'available'> &
-  Pick<SupplierSummary, 'groupCount' | 'wallet'>
+  Pick<SupplierSummary, 'groupCount' | 'wallet'> & {mode:WalletMode}
 export type WalletSummary = Pick<Wallet, 'provider'> & {
   wallet: Pick<Wallet['wallet'], 'missing'>
   available: Pick<Wallet['available'], 'amount' | 'source' | 'pending'>

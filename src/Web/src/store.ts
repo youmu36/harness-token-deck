@@ -2,9 +2,13 @@ import { watch, nextTick } from 'vue'
 import './preferences'
 import { call, listen } from './bridge'
 import { date } from './format'
+import { loadWarnings, showWarning } from './balanceWarnings'
 import {
   source,
   tab,
+  balanceWarnings,
+  cloudEvent,
+  cloudRevision,
   loginState,
   walletId,
   page,
@@ -22,7 +26,6 @@ import {
   catalog,
   accounts,
   navigation,
-  selectedAccount,
   revision,
   publication,
   overview,
@@ -30,7 +33,6 @@ import {
 } from './state'
 import type {
   Scan,
-  Wallet,
   Summary,
   Catalog,
   State,
@@ -72,6 +74,21 @@ function tick() {
   }
 }
 listen((d) => {
+  if (d.cloud) {
+    cloudEvent.value = d.cloud
+    if (!d.cloud.busy) {
+      cloudRevision.value++
+      if (d.cloud.result?.downloaded && !hidden.value && (page.value === names[2] || page.value === names[0])) {
+        balancePending = true
+        scheduleReads()
+      }
+    }
+    return
+  }
+  if (d.balanceWarning) {
+    showWarning(d.balanceWarning)
+    return
+  }
   if (
     d.login &&
     loginState.provider === d.login.provider &&
@@ -79,7 +96,6 @@ listen((d) => {
     loginState.busy
   ) {
     loginState.text = d.login.text
-    loginState.cancellable = d.login.cancellable
   }
   if (d.cleanup) error.value = d.cleanup
   const reopening = d.hidden === false && hidden.value
@@ -107,6 +123,7 @@ listen((d) => {
     return
   }
   if (d.refresh || (reopening && (refreshPending || loading || !ready.value))) {
+    if ((d.authorizationExpired || reopening) && ready.value && !balanceWarnings.value.length) void loadWarnings()
     void refresh()
     return
   }
@@ -114,6 +131,7 @@ listen((d) => {
     void updateFactor(d.factor.provider, d.factor.group)
     return
   }
+  if (reopening || (d.balances && balanceWarnings.value.length)) void loadWarnings()
   if (d.balances) {
     balancePending = true
     state.balanceRevision = (state.balanceRevision || 0) + 1
@@ -132,17 +150,6 @@ export function toast(text: string) {
   notice.value = text
   clearTimeout(toastTimer)
   toastTimer = window.setTimeout(() => (notice.value = ''), 3500)
-}
-export async function updateAuthorization(provider: string) {
-  const id = update
-  if (hidden.value || page.value !== names[2] || tab.value !== '供应商' || walletId.value !== provider) return
-  const data = await call<{ available: Wallet['available']; links: Catalog['links'] }>('supplierAuthorization', {
-    provider
-  })
-  if (id !== update || hidden.value || walletId.value !== provider) return
-  const account = selectedAccount.value
-  if (account && 'smallCount' in account.available) account.available = data.available
-  catalog.links = [...catalog.links.filter((l) => l.provider !== provider), ...data.links]
 }
 async function updateFactor(provider: string, group: string) {
   const id = update
@@ -269,6 +276,7 @@ export async function refresh() {
     return
   }
   refreshPending = false
+  if (!ready.value || balanceWarnings.value.length) void loadWarnings()
   const id = ++update
   loading = true
   localPending = balancePending = false
@@ -282,14 +290,14 @@ export async function refresh() {
     restoringUsage.value = false
     if (!visible.value.some((x) => x.name === source.value))
       source.value = (visible.value.find((x) => x.root) || visible.value[0])?.name || ''
-    if (!source.value && page.value === names[0]) page.value = names[4]
+    if (!source.value && page.value === names[0]) page.value = names[5]
     if (page.value !== names[2]) {
       const scope =
         page.value === names[1]
           ? 'pricing'
           : page.value === names[3]
             ? 'analysis'
-            : page.value === names[4]
+            : page.value === names[5] || page.value === names[4]
               ? 'settings'
               : ''
       const nav = await call<{

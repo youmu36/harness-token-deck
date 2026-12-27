@@ -29,12 +29,14 @@ internal partial class Shell : Window
     Shell(string root, RemoteClient? testClient=null)
     {
         Stage("host");home = root;
+        if(testClient==null)CheckLocation(root);
         environment=new(()=>CoreWebView2Environment.CreateAsync(null,Path.Combine(home,"WebProfile"),BrowserOptions()));
         if(!Environment.GetCommandLineArgs().Contains("--tray")) _=environment.Value;
-        Stage("environment-request");ledger = new Ledger(root,unlock:testClient==null?Unlock:null);ledger.ConfigurationStamp=Sources.Locations.Stamp;Stage("ledger"); ledger.Identify=s=>Detect(s); ledger.IdentifyProvider=Detect; clock = new(TimeProvider.System, ledger.Scan,ct=>ledger.Scan(true,ct));
+        Stage("environment-request");ledger = new Ledger(root,unlock:testClient==null?Unlock:null,desktop:testClient==null);ledger.ConfigurationStamp=Sources.Locations.Stamp;Stage("ledger"); ledger.Identify=s=>Detect(s); ledger.IdentifyProvider=Detect; clock = new(TimeProvider.System, ledger.Scan,ct=>ledger.Scan(true,ct));
+        CleanupPendingFiles();
         if(!CustomHome && testClient==null && ledger.Fresh)
             ledger.LocateFirstRun(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),Environment.GetEnvironmentVariable);
-        Title = "Harness Token Deck"; Width = 1320; Height = 880; MinWidth = 740; MinHeight = 580;
+        Title = Trial?"Harness Token Deck · 本地试用":"Harness Token Deck"; Width = 1320; Height = 880; MinWidth = 740; MinHeight = 580;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         PlaceWindow();
         Background = new SolidColorBrush(ledger.Settings.Dark ? Color.FromRgb(11,9,8) : Color.FromRgb(245,247,251));
@@ -51,10 +53,26 @@ internal partial class Shell : Window
         {
             if (closing) return;
             e.Cancel = true;
-            if (ledger.Settings.Tray) Hide(); else Exit();
+            if (ledger.Settings.Tray) Hide(); else Exit(userExit:true);
         };
         client=testClient??new RemoteClient(remoteHttp,Unlock,ledger.CredentialFile,SaveGrant);
+        receipts=new(ledger,TimeProvider.System,(run,ct)=>client.Deposits(run.Binding,run.Through,run.From,ct,2));
+        receipts.Changed+=()=>Dispatcher.InvokeAsync(()=>
+        {
+            if(hidden)hiddenBalances=true;
+            else Post(new {balances=true});
+        });
+        receipts.Start();
         balances=new(ledger,TimeProvider.System,client.Query);
+        balances.Warning+=warning=>Dispatcher.InvokeAsync(()=>
+        {
+            if(closing)return;
+            var action=warning.NeedsLogin?"请打开钱包重新登录":"请检查网络或手动重试同步";
+            if(hidden || view?.CoreWebView2==null || !IsVisible)
+                tray.ShowBalloonTip(8000,warning.Name+" · 余额同步失败",warning.Reason+"。"+action,Forms.ToolTipIcon.Warning);
+            else Post(new {balanceWarning=warning});
+        });
+        tray.BalloonTipClicked+=(_,_)=>OpenWindow();
         balances.Changed+=()=>Dispatcher.InvokeAsync(()=>{
             if(hidden)hiddenBalances=true;
             else Post(new {balances=true});
@@ -68,22 +86,34 @@ internal partial class Shell : Window
         ledger.AccountStarted+=provider=>_=balances.Refresh(provider);
         ledger.SessionStarted+=(provider,group)=>_=factors.Check(provider,group);
         balances.Start();
-        ledger.AuthorizationExpired+=()=>Dispatcher.InvokeAsync(()=>{
-            if(hidden)hiddenRefresh=true;
-            else Post(new {refresh=true});
-        });
+        ledger.AuthorizationExpired+=account=>
+        {
+            if(account.KeyGroup==null)ReleaseGrant(account.Id);
+            Dispatcher.InvokeAsync(()=>
+            {
+                if(closing)return;
+                if(hidden)hiddenRefresh=true;
+                else Post(new {refresh=true,authorizationExpired=true});
+            });
+        };
         ledger.Published+=publication=>Dispatcher.InvokeAsync(()=>{if(!hidden)Post(new {publication});});
         ledger.Committed += () => Dispatcher.InvokeAsync(() => { if (!hidden) Post(new { committed = true }); });
         clock.Changed += state => Dispatcher.InvokeAsync(() => { if (!hidden) Post(new { scan = state }); });
         clock.Request(false);
+        ScheduleCloud(true);
     }
-    async void Exit(int code = 0)
+    async void Exit(int code = 0,bool userExit=false)
     {
-        if (closing) return;
+        if (closing || exitRequested) return;
+        exitRequested=true;
+        if(userExit && !await SyncBeforeExit()){exitRequested=false;return;}
         closing = true; ending.Cancel(); tray.Visible = false;
         if(view!=null) RememberWindow();
-        await clock.DisposeAsync(); await balances.DisposeAsync(); await factors.DisposeAsync(); remoteHttp.Dispose();
+        await StopCloud();
+        await clock.DisposeAsync(); await balances.DisposeAsync(); await receipts.DisposeAsync(); await factors.DisposeAsync(); remoteHttp.Dispose();
         try { await Task.WhenAll(jobs.ToArray()); } catch (Exception) { /* Bridge reports individual errors. */ }
+        microsoft?.Dispose();
+        ExpireGrants(true);
         view?.Dispose(); tray.ContextMenuStrip?.Dispose(); tray.Icon?.Dispose(); tray.Dispose();
         try { await Task.Run(ledger.Flush); }
         catch { code=2; MessageBox.Show("账本收尾未完成，已提交的分支将在下次启动时继续结算。",Title); }

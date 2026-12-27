@@ -55,7 +55,7 @@ static class TrayChecks
             db.Observe(old,new(db.Now,8.876m));
             check(db.ActiveBalances()[2]=="C · 远程 8.87 USD","retained tray uses latest observed amount");
             db.RemoteState(old,"同步失败",true);
-            check(db.ActiveBalances()[2]=="C · 本地回退 19.00 USD","tray and ledger share remote failure policy");
+            check(db.ActiveBalances()[2]=="C · 远程 · 已过期 8.87 USD","tray and ledger share remote failure policy");
             Add("B");
             check(Names()=="ADB","oldest idle replaced first");
             db.Unbind("A");db.ChangeState("D",null,"archived");

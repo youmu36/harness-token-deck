@@ -6,7 +6,9 @@ namespace Deck;
 
 public sealed partial class Ledger
 {
-    const string ClearPrivateState = """
+    const string ClearPrivateState = ClearSyncState + """
+        UPDATE receipt_run SET state='interrupted',issue='请重新授权后手动核对' WHERE state IN ('running','queued');
+        UPDATE wallet_state SET status='offline' WHERE status<>'local';
         DELETE FROM imports; DELETE FROM import_files; DELETE FROM reprice_members;
         DELETE FROM route_proof; DELETE FROM manual_routes;
         DELETE FROM config WHERE k IN ('tray-slots','draft:reprice','draft:import')
@@ -41,7 +43,7 @@ public sealed partial class Ledger
             finally { File.Delete(temporary); }
         }
     }
-    public static void Restore(string file, string target)
+    public static void Restore(string file, string target,bool desktop=false)
     {
         target = LocalPath(target); file = LocalPath(file);
         Require(!Path.Exists(target) && File.Exists(file), "需要全新恢复目录");
@@ -49,7 +51,8 @@ public sealed partial class Ledger
         db.Open(); using var cmd = db.CreateCommand();
         object? Read(string sql) { cmd.CommandText = sql; return cmd.ExecuteScalar(); }
         var version = (long)Read("PRAGMA user_version")!;
-        Require(version is 101 or 102 or 103 or 104 or 105 or 106 or 107 or 108 or 109 && Read("PRAGMA integrity_check") as string == "ok" && Read("PRAGMA foreign_key_check") == null, "备份格式或完整性错误");
+        Require(!desktop || version>=110,LegacyHelp);
+        Require(version is >=101 and <=SchemaVersion && Read("PRAGMA integrity_check") as string == "ok" && Read("PRAGMA foreign_key_check") == null, "备份格式或完整性错误");
         CheckSchema(db,version);
         var staging = target + ".restoring-" + Id();
         Require(!Path.Exists(staging));

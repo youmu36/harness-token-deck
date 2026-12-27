@@ -34,7 +34,7 @@ function blur(e:FocusEvent){
    <b>会话 {{current.serial}}</b><span class="model" :title="current.model">{{current.model}}</span>
    <small :title="date(current.started,true)">{{date(current.started).slice(-5)}} 开始</small>
    <span>命中率 <b>{{pct(current.rate)}}</b></span><span title="最近三个有输出分钟，≈ 表示含估算">TPS <b>{{speed(current)}}</b></span>
-   <span :title="num(current.tokens)+' Token · '+current.unknown+' 笔未定价'">估算{{current.unknown?'小计':'成本'}} <b>{{amounts(current.cost)}}</b></span>
+   <span :title="num(current.tokens)+' Token · '+current.unknown+' 笔未定价'">估算{{current.unknown?'小计':'成本'}} <b>{{amounts(current.cost,10)}}</b></span>
    <small>{{current.state}}</small>
   </template>
   <template v-else>暂无会话数据</template><Icon name="down" :size="14"/>
@@ -45,7 +45,7 @@ function blur(e:FocusEvent){
     <small>{{date(s.started,true)}} 开始</small><small>{{s.state}}</small></span>
    <small class="session-stats"><span>会话命中率 {{pct(s.rate)}}</span><span>平均 TPS {{speed({tps:s.averageTps,basis:s.averageBasis})}}</span>
     <span :title="num(s.tokens)+' Token'">{{millions(s.tokens)}} Token</span>
-    <span class="cost" :title="amounts(s.cost)">估算成本 <b>{{amounts(s.cost)}}</b></span><span v-if="s.unknown" class="warning">{{s.unknown}} 笔未定价</span></small>
+    <span class="cost" :title="amounts(s.cost,10)">估算成本 <b>{{amounts(s.cost,10)}}</b></span><span v-if="s.unknown" class="warning">{{s.unknown}} 笔未定价</span></small>
   </button>
   <button v-if="shown.length<items.length" @click="limit+=50">再显示 50 个会话 · {{shown.length}} / {{items.length}}</button>
  </div>

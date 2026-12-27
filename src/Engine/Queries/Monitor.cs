@@ -37,30 +37,7 @@ public sealed partial class Ledger
         }
         public Minute Finish()=>new(Rate,Speed.Value,Speed.Basis,incomplete?null:costs,flags);
     }
-    // Keep three occupied minutes only, even for very long generations. Clip both
-    // numerator and denominator by the same fraction at each minute boundary.
-    readonly record struct Slice(decimal Output,long Millis,bool Estimated);
-    sealed record HitSummary(long Until,long LastId,long Read,long Covered,Speed Average,Dictionary<long,Slice> Recent,Dictionary<string,decimal> Cost,long Unknown,long Tokens)
-    {
-        public void Add(ReadingUsage u,long at)
-        {
-            if(u.Tokens.Output<=0 || u.Duration is <100)return;
-            var finish=u.OutputEnd??at;
-            var length=u.Duration??u.EstimateMs??(u.Started is long start && finish-start>=1000?finish-start:60000);
-            Average.Add(u.Tokens.Output,u.Duration,u.Started,at,1,u.EstimateMs,u.OutputEnd);
-            var first=finish-length;
-            for(long m=(finish-1)/60000*60000,i=0;i<3 && m+60000>first;m-=60000,i++)
-            {
-                var elapsed=Math.Min(m+60000,finish)-Math.Max(m,first);
-                var old=Recent.GetValueOrDefault(m);
-                Recent[m]=new(old.Output+(decimal)u.Tokens.Output*elapsed/length,
-                    old.Millis+elapsed,old.Estimated||u.Duration==null);
-                if(Recent.Count>3)Recent.Remove(Recent.Keys.Min());
-            }
-        }
-        public decimal? Value=>Recent.Count>0?1000m*Recent.Values.Sum(v=>v.Output)/Recent.Values.Sum(v=>v.Millis):null;
-        public string? Basis=>Recent.Count==0?null:Recent.Values.Any(v=>v.Estimated)?"请求估算":"生成计时";
-    }
+    sealed record HitSummary(long Until,long LastId,SessionTiming Timing,Dictionary<string,decimal> Cost,long Unknown,long Tokens);
     readonly Dictionary<string,Dictionary<string,HitSummary>> summaries=[];
     // One chart per source. Finished buckets are reusable until a late arrival or a correction.
     sealed record Chart(string Session,long End,long LastId,Minute?[] Points);
@@ -128,7 +105,7 @@ public sealed partial class Ledger
                 if(saved?.Until>until)saved=null;
                 monitorLookups++;if(saved!=null)monitorHits++;
                 // Copy before extending so a cancelled query cannot partially advance the cache.
-                var summary=new HitSummary(until,latest,0,0,new(),saved==null?[]:new(saved.Recent),
+                var summary=new HitSummary(until,latest,new(),
                     saved==null?[]:new(saved.Cost),saved?.Unknown??0,saved?.Tokens??0);
                 var unknown=summary.Unknown;
                 var tokens=summary.Tokens;
@@ -137,10 +114,10 @@ public sealed partial class Ledger
                     {
                         var a=Unpack<BranchSlice>(item[0]);
                         tokens+=a.Tokens;unknown+=a.Unknown;
+                        if(a.Timing!=null)summary.Timing.Merge(a.Timing);
                         if(a.Unit!=null)summary.Cost[a.Unit]=summary.Cost.GetValueOrDefault(a.Unit)+a.Amount;
                     }
-                if(saved!=null)summary.Average.Merge(saved.Average);
-                var hits=new Counter{Read=saved?.Read??0,Covered=saved?.Covered??0};
+                if(saved!=null)summary.Timing.Merge(saved.Timing);
                 var since=session==selected?chart?.End??begin:until;
                 const string interval="""
                     SELECT f.at,f.data,f.id FROM branches b JOIN facts f ON f.branch=b.id
@@ -162,20 +139,21 @@ public sealed partial class Ledger
                     var sample=Unpack<Sample>(r[1]);
                     if(isNew)
                     {
-                        hits.Hit(sample.U.Tokens);
                         tokens+=sample.U.Tokens.Input+sample.U.Tokens.Output;
                         if(sample is {Amount:decimal amount,Currency:string unit})
                             summary.Cost[unit]=summary.Cost.GetValueOrDefault(unit)+amount;
                         else unknown++;
-                        summary.Add(sample.U,at);
+                        var u=sample.U;
+                        summary.Timing.Add(u.Tokens,u.Duration,u.Started,at,u.EstimateMs,u.OutputEnd);
                     }
                     if(session==selected && at>=since && at<end)
                         (points[(at-end+3600000)/60000]??=new()).Add(sample,at);
                 }
                 if(fresh.Count<capacity-1 || session==selected || fresh.Count<capacity && selected!=null && fresh.ContainsKey(selected))
-                    fresh[session]=summary with {Read=hits.Read,Covered=hits.Covered,Unknown=unknown,Tokens=tokens};
+                    fresh[session]=summary with {Unknown=unknown,Tokens=tokens};
                 directory.Add(new(session,(long)row[3]!, (long)row[4]!, (string)row[2]!,
-                    Activity(now-(long)row[1]!),hits.Rate,summary.Value,summary.Basis,summary.Average.Value,summary.Average.Basis,row[5] as string,row[6] as string,summary.Cost,unknown,tokens));
+                    Activity(now-(long)row[1]!),summary.Timing.Rate,summary.Timing.Value,summary.Timing.Basis,
+                    summary.Timing.Average.Value,summary.Timing.Average.Basis,row[5] as string,row[6] as string,summary.Cost,unknown,tokens));
             }
             if(selected==null)ReleaseMonitor(source);
             else

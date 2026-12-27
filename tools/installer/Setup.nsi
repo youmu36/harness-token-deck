@@ -9,26 +9,26 @@ VIAddVersionKey "LegalCopyright" "Copyright 2026 Harness Token Deck contributors
 VIAddVersionKey "ProductVersion" "${APPVERSION}"
 VIAddVersionKey "FileVersion" "${FILEVERSION}"
 OutFile "${OUTPUT}"
-InstallDir "$LOCALAPPDATA\Programs\HarnessDeck.Local.V1"
+InstallDir "$LOCALAPPDATA\Programs\HarnessDeck.Local.V2"
 SetCompressor /SOLID lzma
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
 !include "LogicLib.nsh"
 !define MUI_ICON "..\..\src\Desktop\Deck.ico"
 !define MUI_UNICON "..\..\src\Desktop\Deck.ico"
-!define ENTRY "Software\Microsoft\Windows\CurrentVersion\Uninstall\HarnessDeck.Local.V1"
+!define ENTRY "Software\Microsoft\Windows\CurrentVersion\Uninstall\HarnessDeck.Local.V2"
 !define MUI_ABORTWARNING
 !define MUI_COMPONENTSPAGE_NODESC
-!define MUI_WELCOMEPAGE_TEXT "将为当前用户安装 Harness Token Deck ${APPVERSION}。$\r$\n$\r$\n从 Python 版切换时，请保留旧账本并选择新目录。新版独立记账。桌面已有同名快捷方式时，请取消创建快捷方式。$\r$\n$\r$\n升级 C# 版时，请从托盘退出程序，选择原安装目录。"
+!define MUI_WELCOMEPAGE_TEXT "将为当前用户安装 Harness Token Deck ${APPVERSION}。$\r$\n$\r$\n从 0.6.0、旧试用版或 Python 版切换时请先备份并选择新目录。新版从独立账本开始，不自动迁移旧账。桌面已有同名快捷方式时，请取消创建快捷方式。$\r$\n$\r$\n当前代版本重装或升级时，请从托盘退出程序，选择原安装目录。"
 !insertmacro MUI_PAGE_WELCOME
-!define MUI_DIRECTORYPAGE_TEXT_TOP "选择空目录或本应用的原安装目录。安装到原目录时将覆盖升级，保留账本和设置。"
+!define MUI_DIRECTORYPAGE_TEXT_TOP "选择空目录或本代应用的原安装目录。安装到原目录时将覆盖升级，保留账本和设置。"
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\Harness Token Deck.exe"
 !define MUI_FINISHPAGE_RUN_NOTCHECKED
 !insertmacro MUI_PAGE_FINISH
-!define MUI_UNCONFIRMPAGE_TEXT_TOP "卸载 Harness Token Deck 前，请先从托盘退出。默认保留数据。可选择删除当前账本、设置、授权文件和界面缓存。独立数据目录和备份将保留。"
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "卸载 Harness Token Deck 前，请先从托盘退出。默认保留数据。可选择删除当前账本、设置、授权文件和界面缓存。独立数据目录、旧版数据、OneDrive 云文件和备份将保留。"
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "SimpChinese"
@@ -129,6 +129,10 @@ Function .onInit
   !insertmacro ParseMode
   ${If} $Isolated == ""
     ReadRegStr $Original HKCU "${ENTRY}" "InstallLocation"
+    ${If} $Original == ""
+    ${AndIf} ${FileExists} "$DESKTOP\Harness Token Deck.lnk"
+      !insertmacro UnselectSection ${Link}
+    ${EndIf}
     ${If} $Original != ""
     ${AndIf} ${FileExists} "$Original\app\installed.txt"
       StrCpy $INSTDIR $Original
@@ -159,7 +163,7 @@ Section "Uninstall"
     ClearErrors
     ${GetOptions} $0 "/KEEPDATA" $1
     IfErrors 0 keep
-    MessageBox MB_YESNO|MB_ICONEXCLAMATION|MB_DEFBUTTON2 "是否删除应用数据？$\r$\n将永久删除当前账本、设置、授权文件和界面缓存，包括迁移到其他位置的当前数据库。备份及独立数据目录将保留。$\r$\n选择“否”可保留数据。" /SD IDNO IDNO keep
+    MessageBox MB_YESNO|MB_ICONEXCLAMATION|MB_DEFBUTTON2 "是否删除应用数据？$\r$\n将永久删除当前账本、设置、授权文件和界面缓存，包括迁移到其他位置的当前数据库。备份、独立目录、旧版数据及云文件均保留。$\r$\n选择“否”可保留数据。" /SD IDNO IDNO keep
     StrCpy $RemoveData "-RemoveDatabase"
   ${Else}
     ${GetParameters} $0

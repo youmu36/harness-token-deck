@@ -1,16 +1,16 @@
 <script setup lang="ts">
 import { computed, ref, watch, defineAsyncComponent } from 'vue'
-import { type Wallet, revision, hidden, money, date, save } from './store'
+import { type Wallet, revision, hidden, date } from './store'
 import { useRead } from './useRead'
 import StatementList from './StatementList.vue'
 import StatementDate from './StatementDate.vue'
-import Calibration from './Calibration.vue'
+const Calibration = defineAsyncComponent(()=>import('./Calibration.vue'))
 import type { Row } from './observations'
 import ObservationRow from './ObservationRow.vue'
-const props = defineProps<{ account: Wallet; mode?: string; editId?: string }>()
+const props = defineProps<{ account: Wallet; mode?: string; editId?: string;periodId?:string;frozen?:boolean }>()
 const emit = defineEmits<{ close: [] }>()
 const manual = ref(false)
-const active = computed(() => props.account.provider.state === 'active')
+const active = computed(() => !props.frozen && props.account.provider.state === 'active')
 const { id: provider, currency } = props.account.provider
 const remote = computed(() => props.account.available.remote)
 const period = ref('')
@@ -31,7 +31,7 @@ function close() {
 watch(
   [revision, page, hidden, () => props.editId],
   () => {
-    if (hidden.value || props.editId || props.mode === '本地消费校准' || props.mode === '远程观测流水') {
+    if (hidden.value || props.editId || props.mode === '本地消费校准' || props.mode === '资金流水') {
       query.cancel()
       return
     }
@@ -50,31 +50,25 @@ watch(
   </template>
   <section v-else-if="!editId" class="panel stack">
     <div class="spread wrap">
-      <h2>{{ mode === '待核对' ? '核对重复到账' : '远程观测流水' }}</h2>
-      <div v-if="remote && active" class="row wrap">
-        <small
-          >{{ remote.state }} {{ remote.last ? date(remote.last.at, true) : '' }} · 余额
-          {{ money(remote.last?.balance, currency) }}</small
-        >
-        <button @click="save('remote', { provider }, '已请求余额')">刷新余额</button>
-      </div>
+      <h2>{{ mode === '待核对' ? '核对到账' : '资金流水' }}</h2>
+
     </div>
     <small v-if="mode === '待核对'"
-      >请先核对同期到账和订单依据。待核对记录不增加本地余额、充值和实付，重复记录可关联手工到账或标为其他。</small
+      >请核对同期订单与到账。待核对金额不计入充值或实付，分类不会改变站点余额。</small
     >
     <small v-else
-      >余额随查询更新。全部关联分支结束、采集追平且余额与扣费不再变化后，按账户汇总。同期没有本机用量的远程消费会单独标注，不扣本地余额。到账推算按 1.00
-      {{ currency }} 门槛向上取整。</small
+      >余额随查询更新。全部关联分支结束、采集追平且余额与扣费不再变化后，按账户汇总。同期没有本机用量的远程消费会单独标注，不扣本地余额。到账候选保留原始精度，确认后才计入本金、赠送或实付。</small
     >
-    <small v-if="remote?.period && mode !== '待核对'"
+    <small v-if="!frozen && remote?.period && mode !== '待核对'"
       >自 {{ date(remote.period.from, true) }} 起的变动等待汇总。</small
     >
-    <StatementDate v-if="mode === '远程观测流水'" :provider="provider" remote v-model="period" />
+    <StatementDate v-if="mode === '资金流水'" :provider="provider" :period-id="periodId" remote v-model="period" />
     <!-- @vue-generic {Row} -->
     <StatementList
-      v-if="mode === '远程观测流水'"
+      v-if="mode === '资金流水'"
       :provider="provider"
       :day="period"
+      :period-id="periodId"
       :remote="true"
       :label="mode"
       v-slot="{ row: { observation: o, mark: m } }"

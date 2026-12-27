@@ -51,7 +51,7 @@ public sealed partial class Ledger
                     cmd.CommandText="PRAGMA journal_mode=DELETE";cmd.ExecuteNonQuery();
                     cmd.CommandText="PRAGMA quick_check";
                     Require(cmd.ExecuteScalar() as string=="ok","目标数据库校验失败");
-                    CheckSchema(target,109);
+                    CheckSchema(target,SchemaVersion);
                 }
                 if(!original)File.WriteAllText(temp,folder);
                 File.Move(staging,dest);

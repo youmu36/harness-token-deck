@@ -11,8 +11,8 @@ internal partial class Shell
 #if DEBUG
     int hiddenTrims,webGroupTrims,webIdleTrims;
 #endif
-    bool BusyForCleanup=>clock.State.Busy || jobs.Count!=0 || webReads.Count!=0 || loggingIn ||
-        importing!=null || priceRequest!=null || balances.Busy || factors.Busy;
+    bool BusyForCleanup=>clock.State.Busy || choosingCloud || jobs.Count!=0 || webReads.Count!=0 || loggingIn || collectingReceipts ||
+        importing!=null || priceRequest!=null || balances.Busy || receipts.Busy || factors.Busy;
 
     static void ReleaseHostPages()
     {
@@ -106,9 +106,9 @@ internal partial class Shell
         try
         {
             await Task.Delay(2000,request.Token);
-            if(closing || request.IsCancellationRequested || webReads.Count!=0 || loggingIn)return;
+            if(closing || request.IsCancellationRequested || webReads.Count!=0 || loggingIn || collectingReceipts)return;
             var env=await environment.Value;
-            if(closing || request.IsCancellationRequested || webReads.Count!=0 || loggingIn)return;
+            if(closing || request.IsCancellationRequested || webReads.Count!=0 || loggingIn || collectingReceipts)return;
             // A pending hidden-window trim owns the whole group. After a later
             // rate lookup, only trim the group if the main view is still asleep.
             // A tray-only launch has no main renderer or window cleanup timer.
@@ -121,7 +121,7 @@ internal partial class Shell
                 return;
             }
             var processes=await env.GetProcessExtendedInfosAsync();
-            if(closing || request.IsCancellationRequested || webReads.Count!=0 || loggingIn)return;
+            if(closing || request.IsCancellationRequested || webReads.Count!=0 || loggingIn || collectingReceipts)return;
             ReleaseWebPages(processes.Where(p=>p.AssociatedFrameInfos.Count==0 &&
                 p.ProcessInfo.Kind==CoreWebView2ProcessKind.Renderer).Select(p=>p.ProcessInfo));
 #if DEBUG

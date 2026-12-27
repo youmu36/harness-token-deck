@@ -57,8 +57,13 @@ static class WebFactorChecks
         one.Add(api+"groups/available",groups);
         var detail=one.Add(api+"groups/rates",rates)!;
         check(detail.Tokens.Single()==prices.Tokens.Single() && one.NextPage==0,"same verified masked token without a page load");
-        using var db=new Ledger(Path.Combine(root,"source"));
+        var time=new ManualClock();time.Set("2026-12-20T12:00:00+08:00");
+        using var db=new Ledger(Path.Combine(root,"source"),time);
         db.Create(new("p","Supplier","USD"));
+        reject(()=>db.StageWallet(db.PrepareBinding("p","sub2api",site,null),new(db.Now,37)),
+            "a sub2api model API key cannot start a new wallet authorization");
+        reject(()=>db.StageWallet(db.PrepareBinding("p","sub2api 账户",site,null),new(db.Now,37)),
+            "account login requires a verified numeric sub2api owner");
         var balance=db.Bind("p","sub2api",site,null);
         db.Observe(balance,new(db.Now,37m));
         var original=db.Remote("p");
@@ -88,10 +93,26 @@ static class WebFactorChecks
         Ledger.Restore(backup,Path.Combine(root,"restored"));
         using(var restored=new Ledger(Path.Combine(root,"restored")))
             check(restored.WebAccount("p")==null && restored.Links().Length==0,"no web authorization in backups");
-        db.Unbind("p");
-        check(db.Remote("p")==null && db.FactorSite("p")==renewal && db.CanMatch,"web prices work without any balance binding");
-        db.SetWebAccount("p",renewal,renewal with {Id=Ledger.Id(),User="43"});
+        void Authorize(long user)
+        {
+            time.Step(1);
+            var proposal=db.PrepareBinding("p","sub2api 账户",site,null);
+            var candidate=db.StageWallet(proposal,new(db.Now,37,AccountId:user));
+            var draft=db.PreviewUpgrade(new("p",candidate.Revision,candidate.CandidateId,new("skip"),new("skip")));
+            db.ConfirmWallet(new(draft.PreviewId,Ledger.Id()));
+        }
+        Authorize(42);
+        check(db.WebAccount("p")==null && db.FactorSite("p").Id==db.Remote("p")?.Id &&
+            db.Links().Single().Binding==db.Remote("p")?.Id && db.CanMatch,"unified login migrates a matching legacy rate profile");
+        Authorize(42);
+        check(db.Links().Single().Binding==db.Remote("p")?.Id && db.CanMatch,"same-owner renewal carries verified links forward");
+        Authorize(43);
         check(!db.CanMatch && db.Links().Length==0,"replacing account drops prior factor links");
+        db.Unbind("p");
+        db.SetWebAccount("p",null,renewal);
+        db.Unbind("p");
+        check(db.WebAccount("p")==null && db.Remote("p")==null,"one removal clears all authorizations");
+        db.SetWebAccount("p",null,renewal);
         db.ChangeState("p",null,"archived");
         check(db.WebAccount("p")==null,"archiving supplier removes web ownership");
     }

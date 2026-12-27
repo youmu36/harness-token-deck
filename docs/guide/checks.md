@@ -13,6 +13,7 @@
 | 统计快照、分析、监控容量与分页 | reports |
 | 保留、升级、恢复、发布事务 | storage |
 | 时钟、监听、托盘与重试 | scheduling |
+| 设备合并、冻结重试、跨月续传、模拟 Graph | sync |
 
 运行一个引擎组可用以下命令。
 
@@ -24,10 +25,16 @@ pwsh -NoProfile -File tools/build.ps1 -Group wallet -Offline
 
 ~~~powershell
 pwsh -NoProfile -File tools/smoke.ps1 -Scenario markers
+pwsh -NoProfile -File tools/smoke.ps1 -Scenario sessions
+pwsh -NoProfile -File tools/smoke.ps1 -Scenario wallet-v2
+pwsh -NoProfile -File tools/smoke.ps1 -Scenario sync
+pwsh -NoProfile -File tools/check-installer.ps1
 pwsh -NoProfile -File tools/smoke.ps1 -Scenario memory
 pwsh -NoProfile -File tools/smoke.ps1 -Scenario early-memory
 ~~~
 
+sessions 检查两处翻页、切换范围、折叠时无额外读取、筛选和窄屏。wallet-v2 检查开账、暂存、混合到账、两站模拟列表、实付币种调整、跨月、连续两次余额失败、授权失效及重登。sync 窗口在模拟目录检查首次拉取、共享开关、共同余额、取消和断开。引擎组额外用隔离的普通目录执行两个节点的 OneDrive 文件夹协议往返。安装脚本检查使用合成目录，不注册本机启动项。真实站点和真实微软登录需分别记录，模拟结果不能替代。
+
 旧库定向测试可用 dotnet run --project tests/Checks -- --sqlite <本机可信的旧版库路径> --group wallet。仅测试进程加载该库。日常按需用 python -X utf8 tools/lint-docs.py 检查文档。
 
-准备推送 GitHub 时在最终代码上运行一次 tools/build.ps1 -Long，需要交付本地安装包时在同一次运行加 -Package。失败后复查受影响的步骤。测试使用隔离数据和模拟站点。禁止上传安装包、个人配置、账本或测试记录。
+准备推送 GitHub 时在最终代码上运行一次 tools/build.ps1 -Long，需要交付本地安装包时在同一次运行加 -Package。失败后复查受影响的步骤。测试使用隔离数据和模拟站点。安装版与试用版分别启动并核对默认目录。只向 GitHub Release 附加 Setup EXE，不生成便携 ZIP。源码仓库禁止提交安装包、个人配置、账本或测试记录。

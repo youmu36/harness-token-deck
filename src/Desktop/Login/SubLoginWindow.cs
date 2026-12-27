@@ -13,8 +13,7 @@ internal partial class Shell
     {
         var browser=new WebView2();
         var read=new Button {Content="登录后连接",Padding=new(15,7,15,7),IsEnabled=false};
-        var status=new TextBlock {Text=newApi?"请在站点网页完成登录和人机验证。":
-            "请完成登录和人机验证，再点右侧按钮。跳转后无需在网页填写 API Key。连接后窗口会自动关闭。",
+        var status=new TextBlock {Text="请在站点网页完成登录和人机验证。",
             TextWrapping=TextWrapping.Wrap,Margin=new(0,5,12,0)};
         var addressBar=new StackPanel();
         addressBar.Children.Add(new TextBlock {Text=site,FontWeight=FontWeights.SemiBold,FontSize=15});

@@ -1,0 +1,109 @@
+using static Deck.Rules;
+
+namespace Deck;
+
+internal partial class Shell
+{
+    object CloudState()
+    {
+        var state=ledger.SyncStatus();
+        var folder=PersonalFolder()!=null;
+#if DEBUG
+        if(Option("--smoke"))folder=true;
+#endif
+        return new {state.Connected,state.Identity,state.Pending,state.Devices,state.Links,
+            conflicts=ledger.SyncConflicts(),exclusions=ledger.Exclusions(),folder,registered=Guid.TryParse(ClientId,out _),
+            busy=syncTask is {IsCompleted:false},jobId=syncJob,issue=syncIssue};
+    }
+    async Task<object?> CloudCommand(string method,JsonElement args)
+    {
+        var a=new QueryArgs(args);
+        if(method=="syncCancel")
+        {
+            if(a.Opt("jobId")==syncJob)syncCancellation?.Cancel();
+            return true;
+        }
+        Require(!choosingCloud,"请先完成 OneDrive 登录或断开");
+        if(method=="syncStart")return new {jobId=StartSync(args.TryGetProperty("pullOnly",out var pull) && pull.GetBoolean())};
+        choosingCloud=true;
+        try
+        {
+            await Task.Yield();
+            if(method=="syncDisconnect")
+            {
+                await StopCloud();
+                await Work(()=>
+                {
+                    ledger.DisconnectSync();
+                    if(microsoft!=null){microsoft.Disconnect();microsoft=null;}
+                    else
+                    {
+                        File.Delete(Path.Combine(home,"onedrive.protected"));
+                        File.Delete(Path.Combine(home,"onedrive.protected.new"));
+                    }
+                    return true;
+                });
+                syncIssue=null;syncTask=null;syncJob=null;
+            }
+            else if(method=="syncConnect")
+            {
+                Require(ledger.Identity==null,"请先断开原同步账户");
+                var alias=a.Str("alias");
+                Require(SyncFormat.ValidAlias(alias),"请填写设备别名，最长 48 字");
+                var environment=a.Str("environment");
+                var transport=a.Str("transport");
+                Require(environment is "test" or "production" && transport is "graph" or "folder");
+                var settings=new SyncSettings(alias,Transport:transport,Environment:environment);
+                var operation=ConnectCloud(settings,ending.Token);
+                jobs.Add(operation);
+                try{await operation;}finally{jobs.Remove(operation);}
+                syncIssue=null;
+            }
+            else
+            {
+                Require(syncTask is not {IsCompleted:false},"请等待本轮同步完成或先取消");
+                await Work(()=>
+                {
+                    switch(method)
+                    {
+                        case "syncSettings":ledger.ChangeSync(a.Read<SyncSettings>());break;
+                        case "syncDisable":ledger.DisableSync(a.Str("provider"),a.Str("walletId"));break;
+                        case "syncResolve":ledger.ResolveSync(a.Str("walletId"),a.Str("field"),a.Read<string[]>("parents"),a.Read<decimal>("target"));break;
+                        case "syncExclude":ledger.ExcludeUsage(a.Str("device"),a.Str("lineage"),a.Str("source"),a.Str("first"),a.Str("last"),a.Read<bool>("exclude"));break;
+                        case "syncRetire":ledger.RetireDevice(a.Str("device"),a.Str("lineage"),a.Str("through"));break;
+                        case "syncConfirmBalance":ledger.ConfirmSharedBalance(a.Str("previewId"),a.Str("commandId"));break;
+                        case "syncConfirmLink":ledger.ConfirmLink(a.Str("previewId"),a.Str("commandId"));break;
+                        default:throw new InvalidDataException("未知同步操作");
+                    }
+                    return true;
+                });
+            }
+            if(method is "syncSettings" or "syncConnect")ScheduleCloud();
+            return true;
+        }
+        catch(Exception ex)
+        {
+            syncIssue=SafeCloudError(ex);
+            throw new InvalidDataException(syncIssue);
+        }
+        finally{choosingCloud=false;}
+    }
+    async Task ConnectCloud(SyncSettings settings,CancellationToken ct)
+    {
+        string space;
+        if(settings.Transport=="folder")
+        {
+            var folder=FolderStore(settings.Environment);
+            await Task.Run(()=>folder.Open(null,ct),ct);
+            space=folder.Space;
+        }
+        else
+        {
+            microsoft?.Dispose();microsoft=new MicrosoftAccount(home,ClientId??"");
+            var connection=await microsoft.SignIn(settings.Environment,ct);
+            space=connection.Space;
+        }
+        ct.ThrowIfCancellationRequested();
+        await Work(()=>{ledger.ConnectSync(space,settings);return true;});
+    }
+}

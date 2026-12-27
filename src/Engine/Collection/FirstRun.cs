@@ -34,16 +34,74 @@ public sealed partial class Ledger
     {
         string key="first-models:"+s.Name;
         lock(gate)if(One("SELECT v FROM config WHERE k=$0",key) is not string data || Unpack<long>(data)!=s.Since)return;
-        var from=Midnight(DayAgo(6));
         var now=Now;
-        var cutoff=DateTimeOffset.FromUnixTimeMilliseconds(from).UtcTicks;
+        var from=ModelScanStart(now);
         var since=DateTimeOffset.FromUnixTimeMilliseconds(s.Since).UtcTicks;
         HashSet<string> names=[];
-        Cursor? edge=null;
+        var edge=s.Name=="Zcode" && files.Count!=0?Zcode.InitialCursor(files[^1],s.Since,cancel):null;
+        CollectModelNames(s,files,from,now,names,cancel);
+        Write(()=>
+        {
+            if(Get(s.Name).Since!=s.Since || Get(s.Name).Root!=s.Root)return;
+            foreach(var name in names)DiscoverModel(name);
+            if(edge!=null)Run("INSERT OR REPLACE INTO checkpoints VALUES($0,$1,$2)",s.Name,s.Root,Pack(edge));
+            // An append invalidates the stamp. The ordinary parser can then restore session context.
+            if(s.Name!="Zcode")foreach(var f in files.Where(f=>f.Modified<since))
+            {
+                cancel.ThrowIfCancellationRequested();
+                StoreStamp(s.Name,f.Path,new(f.Identity,f.Modified,f.Length));
+            }
+            Run("DELETE FROM config WHERE k=$0",key);
+        });
+    }
+    long ModelScanStart(long now)
+    {
+        var offset=Settings.Offset;
+        return Midnight(Day(now-6*86400000L,offset),offset);
+    }
+
+    public sealed record LocalModels(string[] Names,string[] Sources,int Skipped);
+
+    // Independent of the collector's watcher, file stamps and checkpoints.
+    public LocalModels ScanLocalModels(CancellationToken cancel=default)
+    {
+        var sources=All.Where(s=>s.Reviewed && !s.Paused && s.Root.Length>0).ToArray();
+        var now=Now;
+        var from=ModelScanStart(now);
+        HashSet<string> names=[];
+        int skipped=0;
+        foreach(var s in sources)
+        {
+            cancel.ThrowIfCancellationRequested();
+            try
+            {
+                skipped+=CollectModelNames(s,FileDiscovery.Enumerate(s.Name,s.Root,cancel),from,now,names,cancel);
+            }
+            catch(Exception ex) when(ex is IOException or InvalidDataException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
+            { skipped++; }
+        }
+        return new(names.Order(StringComparer.Ordinal).ToArray(),sources.Select(s=>s.Name).ToArray(),skipped);
+    }
+
+    public void AddLocalModels(string[] models,string? category)=>Write(()=>
+    {
+        Require(models is {Length:>0},"请选择模型");
+        if(category!=null)Require(One("SELECT 1 FROM categories WHERE name=$0",category)!=null,"分组已改变，请重新选择");
+        foreach(var model in models)
+        {
+            var name=ModelId(model);
+            if(category==null)DiscoverModel(name);
+            else if(Run("INSERT OR IGNORE INTO models VALUES($0,$1,NULL)",name,category)>0)CatalogRevision++;
+        }
+    });
+
+    static int CollectModelNames(Source s,IEnumerable<Boundary> files,long from,long now,HashSet<string> names,CancellationToken cancel)
+    {
+        var cutoff=DateTimeOffset.FromUnixTimeMilliseconds(from).UtcTicks;
+        int skipped=0;
         foreach(var file in files)
         {
             cancel.ThrowIfCancellationRequested();
-            if(s.Name=="Zcode")edge=Zcode.InitialCursor(file,s.Since,cancel);
             try
             {
                 if(s.Name=="Zcode")
@@ -63,21 +121,9 @@ public sealed partial class Ledger
                 }
                 else if(file.Modified>=cutoff)ReadNames(s.Name,file,from,now,names,cancel);
             }
-            catch(Exception ex) when(ex is IOException or InvalidDataException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException or ZstdException) { }
+            catch(Exception ex) when(ex is IOException or InvalidDataException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException or ZstdException) { skipped++; }
         }
-        Write(()=>
-        {
-            if(Get(s.Name).Since!=s.Since || Get(s.Name).Root!=s.Root)return;
-            foreach(var name in names)DiscoverModel(name);
-            if(edge!=null)Run("INSERT OR REPLACE INTO checkpoints VALUES($0,$1,$2)",s.Name,s.Root,Pack(edge));
-            // An append invalidates the stamp. The ordinary parser can then restore session context.
-            if(s.Name!="Zcode")foreach(var f in files.Where(f=>f.Modified<since))
-            {
-                cancel.ThrowIfCancellationRequested();
-                StoreStamp(s.Name,f.Path,new(f.Identity,f.Modified,f.Length));
-            }
-            Run("DELETE FROM config WHERE k=$0",key);
-        });
+        return skipped;
     }
     static void ReadNames(string source,Boundary file,long from,long now,HashSet<string> names,CancellationToken cancel)
     {

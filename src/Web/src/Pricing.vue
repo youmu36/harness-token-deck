@@ -13,18 +13,19 @@ import Icon from './Icon.vue'
 import Sheet from './Sheet.vue'
 import QuoteFields from './QuoteFields.vue'
 import PriceImport from './PriceImport.vue'
+import LocalModelScan from './LocalModelScan.vue'
 const Reprice=defineAsyncComponent(()=>import('./Reprice.vue'))
-const editing=ref(false),existing=ref(false),bulk=ref(false),opened=ref(''),rename=ref(''),newName=ref('')
+const editing=ref(false),existing=ref(false),mode=ref<'single'|'bulk'|'local'>('single'),opened=ref(''),rename=ref(''),newName=ref('')
 let sequence=0
 const preview=shallowRef<{line:number;name:string;category:string;quote:Quote|null;error:string|null}[]>([])
 async function validate(){
  const id=++sequence
  const text=batch.value,category=destination.value||null,legacyOrder=legacy.value
  const result=await call<typeof preview.value>('quotes',{text,category,legacyOrder,confirm:false})
- if(sequence===id&&editing.value&&bulk.value&&legacyOrder===legacy.value&&batch.value===text&&(destination.value||null)===category)preview.value=result
+ if(sequence===id&&editing.value&&mode.value==='bulk'&&legacyOrder===legacy.value&&batch.value===text&&(destination.value||null)===category)preview.value=result
 }
 function clearPreview(){sequence++;preview.value=[]}
-watch([editing,bulk,priceTab],clearPreview,{flush:'sync'})
+watch([editing,mode,priceTab],clearPreview,{flush:'sync'})
 onUnmounted(clearPreview)
 const groups=computed(()=>catalog.categories.map((name,index)=>({
  name,index,items:catalog.models.filter(m=>m.category===name&&m.name.toLowerCase().includes(query.value.trim().toLowerCase())&&(priceTab.value==='模型池'||!m.quote||m.missing>0))
@@ -65,7 +66,7 @@ async function apply(){
 function edit(category:string,m?:Model,grouped=true){
  draft.name=m?.name||'';draft.category=category;draft.quote=m?.quote?JSON.parse(JSON.stringify(m.quote)):{currency:'USD',unit:1000000,prices:blank(),final:false};editing.value=true;existing.value=!!m
  if(!batch.value){destination.value=grouped?category:'';legacy.value=false}
- bulk.value=!m&&!!batch.value;clearPreview();original.value=JSON.stringify(draft)
+ mode.value=!m&&batch.value?'bulk':'single';clearPreview();original.value=JSON.stringify(draft)
 }
 async function submit(remove=false){
  const data=JSON.parse(JSON.stringify(draft),(_,v)=>v===''?null:v)
@@ -112,7 +113,7 @@ async function submit(remove=false){
  <div v-if="!details.length&&(query.trim()||priceTab==='未定价模型')" class="empty panel">{{query.trim()?'没有匹配的模型':'暂无待补价的模型'}}</div>
  <section v-for="g in details" :key="g.name" class="panel model-group">
   <div class="spread"><h2>{{g.name}} · {{g.items.length}}</h2><button class="link" v-if="priceTab==='模型池'" @click="edit(g.name)"><Icon name="plus"/>添加模型</button></div>
-  <div class="empty" v-if="!g.items.length">还没有模型，可单个添加或批量导入。</div>
+  <div class="empty" v-if="!g.items.length">还没有模型，可手动添加、批量导入或扫描本地。</div>
 <div class="table" v-if="g.items.length"><table><thead><tr><th>模型</th><th>计价单位</th><th v-for="n in labels">{{n}}</th><th>未计价</th><th>操作</th></tr></thead>
 <tbody><tr v-for="m in g.items"><th :title="m.name">{{m.name}}</th><td>{{m.quote?`${m.quote.currency} / ${priceUnit(m.quote.unit)}`:'缺基础价'}}</td><td v-for="k in columns">{{m.quote?money(m.quote.prices[k],m.quote.currency):'—'}}</td><td>{{m.missing}} 笔</td><td><button class="link" @click="edit(g.name,m)">编辑</button><button class="link" v-if="m.missing&&priceTab==='未定价模型'" @click="todo=m.name">补算</button></td></tr></tbody></table></div>
  </section>
@@ -139,8 +140,13 @@ async function submit(remove=false){
     </div>
    </div>
    <div class="stack quote-pane">
-  <div class="tabs" v-if="!existing"><button :class="{active:!bulk}" @click="bulk=false">单个添加</button><button :class="{active:bulk}" @click="bulk=true">批量导入</button></div>
-  <template v-if="bulk">
+  <div class="tabs" v-if="!existing">
+    <button :class="{active:mode==='single'}" @click="mode='single'">单个添加</button>
+    <button :class="{active:mode==='bulk'}" @click="mode='bulk'">批量导入</button>
+    <button :class="{active:mode==='local'}" @click="mode='local'">扫描本地</button>
+  </div>
+  <LocalModelScan v-if="mode==='local'" :group="opened||destination" @added="opened?view(opened):editing=false"/>
+  <template v-else-if="mode==='bulk'">
    <label>导入分组<select v-model="destination" @change="preview=[]"><option value="">自动分组，保留已有归属</option><option v-for="g in catalog.categories">{{g}}</option></select></label>
 <div class="stack">
 <label class="check"><input type="checkbox" v-model="legacy" @change="preview=[]"/>使用旧版列顺序</label>

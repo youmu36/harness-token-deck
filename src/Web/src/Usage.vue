@@ -30,6 +30,7 @@ import Metrics from './Metrics.vue'
 import Icon from './Icon.vue'
 import Breakdown from './Breakdown.vue'
 import MinuteBars from './MinuteBars.vue'
+const SessionDetails = defineAsyncComponent(() => import('./SessionDetails.vue'))
 const Reprice = defineAsyncComponent(() => import('./Reprice.vue'))
 const ProviderRoutes = defineAsyncComponent(() => import('./ProviderRoutes.vue'))
 const key = source.value,
@@ -156,6 +157,12 @@ function manageGroups() {
         <button class="plain section" @click="p.hours = !p.hours" :aria-expanded="p.hours">
           {{ p.hours ? '▾' : '▸' }} 小时明细</button
         ><Breakdown v-if="p.hours" :rows="report.hours" title="小时" :fixed="fixed?.hours" />
+      </section>
+      <section v-if="report.total.count" class="panel">
+        <button class="plain section" @click="p.sessions = !p.sessions" :aria-expanded="!!p.sessions">
+          {{ p.sessions ? '▾' : '▸' }} 会话明细
+        </button>
+        <SessionDetails v-if="p.sessions" :source="key" :rolling="p.rolling" :refresh="current.revision" :minute="minute"/>
       </section> </template
   ></template>
 </template>

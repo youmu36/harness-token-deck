@@ -42,6 +42,20 @@ internal partial class Shell
             throw new Exception("pool import must not change group quotes");
         await Click("添加模型");
         await Check("[...document.querySelectorAll('.rates input')].map(x=>x.value).join(',')===',,,0'");
+        File.WriteAllText(Path.Combine(home+"-source","models.jsonl"),
+            JsonSerializer.Serialize(new {type="assistant",timestamp=DateTimeOffset.UtcNow.AddDays(-2),message=new {model="GPT_scan_only"}})+"\n");
+        await Click("扫描本地");
+        await Check("document.querySelector('dialog').innerText.includes('开始扫描') && !document.querySelector('dialog textarea')");
+        await Click("开始扫描");
+        await WaitForUi("document.querySelector('dialog')?.innerText.includes('重新扫描')");
+        await Check("document.querySelector('dialog .choices')?.innerText.includes('gpt-scan-only')");
+        await Capture("scan-local");
+        await Click("取消全选");
+        await Check("document.querySelector('dialog button.primary').disabled");
+        await Click("全选");
+        await Click("添加所选模型（1）");
+        await WaitForUi("!document.querySelector('dialog') && document.querySelector('.categories').innerText.includes('gpt-scan-only')");
+        await Click("添加模型");
         await Click("批量导入");
         await web.ExecuteScriptAsync("""
             const batch=document.querySelector('dialog textarea');

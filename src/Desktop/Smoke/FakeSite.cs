@@ -1,5 +1,6 @@
 #if DEBUG
 using Microsoft.Web.WebView2.Core;
+using System.Collections.Generic;
 namespace Deck;
 
 internal partial class Shell
@@ -40,7 +41,6 @@ internal partial class Shell
                       return r.json();
                     }};
                     """,
-                "/api/v1/auth/me" when switchUser=>"""{"code":0,"data":{"id":82,"status":"active"}}""",
                 "/api/v1/auth/me"=>"""{"code":0,"data":{"id":81,"status":"active"}}""",
                 "/api/v1/keys" when query["status"]=="active"=>"""
                     {"code":0,"data":{"total":1,"page":1,"items":[{"user_id":81,"id":22,"name":"sidebar","status":"active","group_id":7}]}}
@@ -58,7 +58,7 @@ internal partial class Shell
                 _=>""
             };
             var mime=path switch{"/login" or "/key-usage"=>"text/html","/index.js"=>"text/javascript",_=>"application/json"};
-            var status=body==""?404:path=="/api/v1/groups/rates" && denyGroup?403:path=="/api/v1/groups/rates" && rateLoads==1?401:200;
+            var status=body==""?404:path=="/api/v1/groups/rates" && rateLoads==1?401:200;
             if(path=="/api/v1/groups/rates" && rateLimited){status=429;rateLimited=false;}
             e.Response=web.Environment.CreateWebResourceResponse(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(body)),
                 status,"OK","Content-Type: "+mime+"; charset=utf-8\r\nCache-Control: no-store");
@@ -66,17 +66,27 @@ internal partial class Shell
     }
     sealed class FixtureHandler : System.Net.Http.HttpMessageHandler
     {
-        static async Task<System.Net.Http.HttpResponseMessage> SlowSettings(CancellationToken token)
-        {
-            await Task.Delay(TimeSpan.FromSeconds(20),token);
-            return new System.Net.Http.HttpResponseMessage();
-        }
         protected override Task<System.Net.Http.HttpResponseMessage> SendAsync(System.Net.Http.HttpRequestMessage request,CancellationToken token)
         {
-            if(request.RequestUri!.Host=="keys.invalid" && request.RequestUri.AbsolutePath=="/api/v1/settings/public")
+            if(request.RequestUri!.Host=="new.invalid" && denyBalance && request.RequestUri.AbsolutePath=="/api/user/self")
+                return Task.FromResult(new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.Unauthorized));
+            if(request.RequestUri!.Host=="new.invalid" && failBalance)
+                return Task.FromResult(new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.BadGateway));
+            if(request.RequestUri.Host=="sub.invalid")
             {
-                if(offline)throw new System.Net.Http.HttpRequestException("offline");
-                return SlowSettings(token);
+                if(request.Headers.Authorization?.Parameter is not ("browser-sub" or "fixture-token" or "sample"))
+                    throw new Exception("expected account grant");
+                object sub=request.RequestUri.AbsolutePath switch
+                {
+                    "/api/v1/auth/me"=>new {id=81,status="active",balance=17.5m},
+                    "/api/v1/groups/available"=>new[]{new {id=7,name="演示组",rate_multiplier=1.5m}},
+                    "/api/v1/groups/rates"=>new Dictionary<string,decimal>{{"7",.35m}},
+                    "/api/v1/keys"=>new {total=1,items=new[]{new {id=22,user_id=81,name="网页别名",status="active",group_id=7}}},
+                    "/api/v1/keys/22"=>new {id=22,user_id=81,name="网页别名",status="active",group_id=7},
+                    "/api/v1/payment/orders/my" or "/api/v1/redeem/history"=>new {total=0,items=Array.Empty<object>()},
+                    _=>throw new Exception("unexpected sub2api route")
+                };
+                return Task.FromResult(new System.Net.Http.HttpResponseMessage {Content=new System.Net.Http.StringContent(JsonSerializer.Serialize(new {code=0,data=sub}))});
             }
             if(request.RequestUri.Host=="catalog.invalid" && (request.Headers.Authorization!=null || request.Headers.Contains("New-Api-User")))
                 throw new Exception("unexpected account headers");
@@ -108,13 +118,24 @@ internal partial class Shell
     }
     static RemoteClient FixtureClient()=>new(new System.Net.Http.HttpClient(new FixtureHandler()),_=>"sample");
 
-    static void MockNewApiPage(CoreWebView2 web,string site)
+    static void MockAccountPage(CoreWebView2 web,string site)
     {
         web.AddWebResourceRequestedFilter(site+"/*",CoreWebView2WebResourceContext.All);
         web.WebResourceRequested+=(_,e)=>{
             var path=new Uri(e.Request.Uri).AbsolutePath;
             var body=path switch
             {
+                "/login" when site=="https://sub.invalid"=>"""
+                    <html><body><script>
+                    setTimeout(async()=>{
+                      await fetch('/api/v1/auth/login',{method:'POST'});
+                      await fetch('/api/v1/auth/login/2fa',{method:'POST'});
+                      history.replaceState({},'', '/dashboard');
+                    },650);
+                    </script></body></html>
+                    """,
+                "/api/v1/auth/login"=>"""{"code":0,"data":{"requires_2fa":true,"temp_token":"temporary"}}""",
+                "/api/v1/auth/login/2fa"=>"""{"code":0,"data":{"user":{"id":81},"access_token":"browser-sub","refresh_token":"renew-sub","expires_in":3600}}""",
                 "/login"=>"""
                     <html><body><script>
                     setTimeout(async()=>{

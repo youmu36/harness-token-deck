@@ -64,21 +64,17 @@ static class ReceiptChecks
     {
         db.Create(new("s","Sub","USD"));
         var sub=db.Bind("s","sub2api 账户","https://other.invalid",null);
-        int renewed=0,signed=0;
-        bool captcha=false,otp=false;
+        int renewed=0;
         int owner=8;
         var timestamp=time.GetUtcNow();
         using var web=new HttpClient(new Http(req=>
         {
             var route=req.RequestUri!.AbsolutePath;
-            if(route.Contains("/auth/login"))signed++;
+            if(route.Contains("/auth/login"))throw new Exception("unexpected password login");
             if(route.Contains("/auth/refresh"))renewed++;
             if(route.Contains("/orders/") || route.EndsWith("history"))
                 if(req.Headers.Authorization?.Parameter!="renewed")throw new Exception("incorrect grant");
             object data=route switch{
-                "/api/v1/settings/public"=>new{turnstile_enabled=captcha},
-                "/api/v1/auth/login" when otp=>new{requires_2fa=true,temp_token="one-shot"},
-                "/api/v1/auth/login" or "/api/v1/auth/login/2fa"=>new{access_token="initial",refresh_token="temporary",expires_in=1,user=new{id=8}},
                 "/api/v1/auth/refresh"=>new{access_token="renewed",refresh_token="rotated",expires_in=3600},
                 "/api/v1/auth/me" when req.Headers.Authorization?.Parameter is "initial" or "renewed"=>new{id=owner,balance=10,total_recharged=50},
                 "/api/v1/payment/orders/my"=>new{total=2,items=new[]{
@@ -92,8 +88,10 @@ static class ReceiptChecks
         }));
         string stored="";
         var client=new RemoteClient(web,_=>stored,saveGrant:(_,value)=>stored=value);
-        stored=await client.SignIn(sub.Address,"sample@example.invalid","not-saved",()=>null,default);
-        check(!stored.Contains("not-saved")&&!stored.Contains("example.invalid") && signed==1,"manual login stores neither password nor email");
+        var login=JsonSerializer.SerializeToElement(new{access_token="initial",refresh_token="temporary",expires_in=1,
+            user=new{id=8,email="sample@example.invalid"},temp_token="one-shot"});
+        stored=await client.CompleteSubWebLogin(sub.Address,login,default);
+        check(!stored.Contains("one-shot") && !stored.Contains("example.invalid"),"web login stores neither verification code nor email");
         var readings=await Task.WhenAll(client.Query(sub,default),client.Query(sub,default));
         check(renewed==1 && readings.All(r=>r.AccountId==8 && r.Recharged==null),"single refresh and rotated grant reused");
         var deposits=await client.Deposits(sub,readings[0] with {At=db.Now},db.Now-60000,default);
@@ -101,16 +99,15 @@ static class ReceiptChecks
         db.Observe(sub,new(db.Now-60000,10,AccountId:8,Recharged:20));
         db.Observe(sub,new(db.Now,15.25m,AccountId:8,Recharged:25.25m),deposits);
         check(db.WalletOf("s") is {Credit:4.25m,Gift:1} && db.Wallets().Accounts.Single(a=>a.Provider.Id=="s").Paid["CNY"]==20,"bonus already included, pay_amount and actual currency retained");
-        captcha=true;
-        try{await client.SignIn(sub.Address,"sample@example.invalid","not-saved",()=>null,default);throw new Exception("captcha guard");}
-        catch(InvalidDataException){check(signed==1,"challenge site receives no automated login");}
-        captcha=false;owner=9;
-        try{await client.SignIn(sub.Address,"sample@example.invalid","not-saved",()=>null,default);throw new Exception("wrong owner");}
-        catch(InvalidDataException){check(signed==2,"sign-in refuses a different account from the profile endpoint");}
-        owner=8;otp=true;
-        stored=await client.SignIn(sub.Address,"sample@example.invalid","not-saved",()=>"123456",default);
+        var pending=JsonSerializer.SerializeToElement(new {requires_2fa=true,user=new{id=8},access_token="initial"});
+        try{await client.CompleteSubWebLogin(sub.Address,pending,default);throw new Exception("incomplete second factor");}
+        catch(InvalidDataException){check(true,"challenge alone cannot authorize a wallet");}
+        owner=9;
+        try{await client.CompleteSubWebLogin(sub.Address,login,default);throw new Exception("wrong owner");}
+        catch(InvalidDataException){check(true,"sign-in refuses a different account from the profile endpoint");}
+        owner=8;
+        stored=await client.CompleteSubWebLogin(sub.Address,login,default);
         var saved=stored;
-        check(signed==4 && !stored.Contains("one-shot") && !stored.Contains("123456"),"second factor handled without retaining one-time credentials");
         owner=9;
         try{await client.Query(sub,default);throw new Exception("rotated owner");}
         catch(InvalidDataException){check(renewed==2 && stored==saved,"renewal verifies account before persisting an updated grant");}
@@ -124,15 +121,11 @@ static class ReceiptChecks
 
     static async Task Reconcile(Ledger db,ManualClock time,Binding b,Binding sub,Action<bool,string> check)
     {
-        int attempts=0;
-        await using var timer=new BalanceClock(db,time,(_,_)=>Task.FromResult(new Reading(0,22.95m,.30m,1000)),
-            (_,_,_,_)=>{attempts++;throw new HttpRequestException("unavailable",null,System.Net.HttpStatusCode.Forbidden);});
+        await using var timer=new BalanceClock(db,time,(_,_)=>Task.FromResult(new Reading(0,22.95m,.30m,1000)));
         await timer.Refresh("n");
-        check(attempts==1 && db.Remote("n") is {Last.Balance:22.95m,Stale:false} && db.WalletOf("n").Balance==12.5m,"order permission failure preserves binding and rounded balance fallback");
+        check(db.Remote("n") is {Last.Balance:22.95m,Stale:false} && db.WalletOf("n").Balance==12.5m,"balance observation does not wait for order access");
         time.Step(5);await timer.Refresh("n");
-        check(attempts==1,"quiet balance checks don't poll orders");
-        time.Step(5);await timer.Refresh("n",true);
-        check(attempts==2,"manual check requests details without a new balance delta");
+        check(db.Remote("n")!.Last!.Balance==22.95m,"quiet balance checks do not poll orders");
         time.Step(5);
         db.Fund("aggregate","n",5,0,null,null);time.Step(10);
         db.Observe(b,new(db.Now,27.95m,.30m,1000),new("5",[new("x",db.Now-3000,2,"订单"),new("y",db.Now-2000,3,"订单")],"ok"));

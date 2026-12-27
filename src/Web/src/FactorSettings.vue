@@ -50,11 +50,11 @@ async function stop(clear:boolean){
    <div class="row wrap"><button v-if="saved.tokenId&&!result" class="primary" :disabled="syncing||loading" @click="syncLinked">{{syncing?'正在同步…':'立即同步已关联倍率'}}</button><button v-if="saved.enabled" @click="stop(false)">暂停自动同步</button><button @click="stop(true)">解除关联，保留倍率</button></div>
   </div>
   <div v-if="!bound" class="stack">
-   <p>{{provider.name}} {{account?'当前的绑定仅支持余额查询。':'尚未绑定远程账户。'}}可登录 sub2api 网页同步倍率，或绑定 New API、sub2api 账户。</p>
+   <p>{{provider.name}} {{account?'当前的绑定仅支持余额查询。':'尚未绑定远程账户。'}}请在远程账户使用 New API 或 sub2api 的网页登录或访问令牌。</p>
    <button class="primary" @click="emit('bind')">前往远程账户</button>
   </div>
   <template v-else>
-   <div class="spread wrap"><small>已绑定 · {{provider.name}} / {{webSite?'sub2api 网页 · '+webSite:account?.kind}}</small><button class="link" @click="emit('bind')">管理远程账户</button></div>
+   <div class="spread wrap"><small>已绑定 · {{provider.name}} / {{webSite?'sub2api · '+webSite:account?.kind==='sub2api 账户'?'sub2api':account?.kind}}</small><button class="link" @click="emit('bind')">管理远程账户</button></div>
    <p v-if="!group.mask">请先在价格组中绑定本地调用密钥。</p>
    <template v-else>
     <div class="spread"><small>请确认远程密钥与本地调用密钥 {{group.mask}} 对应。</small>

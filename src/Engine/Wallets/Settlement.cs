@@ -35,11 +35,19 @@ public sealed partial class Ledger
             foreach(var row in Rows("""
                 SELECT b.id,b.number,b.last
                 FROM branches b WHERE b.last<=$1 AND b.id IN(
-                    SELECT DISTINCT branch FROM facts WHERE source=$0 AND branch IS NOT NULL AND settled=0 AND amount IS NOT NULL)
+                    SELECT DISTINCT branch FROM facts WHERE source=$0 AND branch IS NOT NULL AND settled=0 AND amount IS NOT NULL
+                    UNION SELECT branch FROM frozen_pending WHERE source=$0)
                 ORDER BY b.last,b.id LIMIT 64
                 """,source.Name,cutoff))
             {
-                Dictionary<string,(decimal Amount,string Day,long Last)> postings=[];
+                var branch=(long)row[0]!;
+                var postings=new Dictionary<(string Provider,string Period,string Day),(decimal Amount,long Last)>();
+                foreach(var frozen in Rows("""
+                    SELECT p.provider,p.id,f.day,f.amount,f.last FROM frozen_pending f JOIN wallet_period p ON p.id=f.period
+                    WHERE f.source=$0 AND f.branch=$1 ORDER BY f.last DESC
+                    """,source.Name,branch))
+                    PostBranch(branch,(string)frozen[0]!, (string)frozen[1]!, (string)frozen[2]!,AmountValue(frozen[3]),(long)frozen[4]!);
+                Run("DELETE FROM frozen_pending WHERE source=$0 AND branch=$1",source.Name,branch);
                 long cursor=0;
                 while(true)
                 {
@@ -51,21 +59,16 @@ public sealed partial class Ledger
                     {
                         var fact=Unpack<Fact>(item[1]);
                         var provider=fact.Provider!;
-                        var old=postings.GetValueOrDefault(provider);
-                        postings[provider]=(old.Amount+fact.Amount!.Value,old.Last>fact.U.At?old.Day:fact.Day,Math.Max(old.Last,fact.U.At));
+                        var key=(provider,fact.Period??Period(provider).Id,fact.Day);
+                        var old=postings.GetValueOrDefault(key);
+                        postings[key]=(old.Amount+fact.Amount!.Value,Math.Max(old.Last,fact.U.At));
                         cursor=(long)item[0]!;
                         Run("UPDATE facts SET settled=1,data=$0 WHERE id=$1",Pack(fact with {Settled=true}),cursor);
                     }
                     if(facts.Count<128)break;
                 }
-                foreach(var (provider,posting) in postings)
-                {
-                    var key=$"branch:{row[0]}:{provider}";
-                    var previous=One("SELECT data FROM movements WHERE id=$0",key) is string json?Unpack<Movement>(json):null;
-                    var amount=(previous?.Amount??0)-posting.Amount;
-                    if(amount!=0)Move(BranchLabel(new(key,provider,previous?.Day??posting.Day,"本地消费",amount,
-                        At:Math.Max(previous?.At??0,posting.Last))));
-                }
+                foreach(var (key,posting) in postings.OrderByDescending(p=>p.Value.Last))
+                    PostBranch(branch,key.Provider,key.Period,key.Day,posting.Amount,posting.Last);
                 changed=true;
             }
         }
@@ -74,17 +77,19 @@ public sealed partial class Ledger
 
     void MergePostings(long branch,long retired)
     {
+        MergeFrozen(branch,retired);
         foreach(var row in Rows("SELECT data FROM movements WHERE id GLOB $0",$"branch:{retired}:*"))
         {
             var move=Unpack<Movement>(row[0]);
-            var id=$"branch:{branch}:{move.Provider}";
+            var id=$"branch:{branch}:"+move.Id[($"branch:{retired}:").Length..];
             var amount=One("SELECT data FROM movements WHERE id=$0",id) is string json?Unpack<Movement>(json).Amount:0;
             Run("DELETE FROM movements WHERE id=$0",move.Id);
+            Run("DELETE FROM wallet_entry WHERE kind='movement' AND id=$0",move.Id);
             Move(move with { Id=id,Amount=amount+move.Amount });
         }
     }
 
-    void PostCorrections(IEnumerable<Change> changes)
+    void PostCorrections(IEnumerable<Change> changes,Contributions batch)
     {
         var totals=new Dictionary<(string Provider,string Day,long Branch),decimal>();
         foreach(var change in changes.Where(c=>c.Before.Settled))
@@ -94,7 +99,7 @@ public sealed partial class Ledger
         }
         void Add(Fact fact,int sign)
         {
-            if(fact.Provider==null || fact.Amount==null || fact.Branch==null) return;
+            if(fact.Provider==null || fact.Amount==null || fact.Branch==null || !fact.Settled || !MutableDebit(fact,batch))return;
             var key=(fact.Provider,fact.Day,fact.Branch.Value);
             totals[key]=totals.GetValueOrDefault(key)+sign*fact.Amount.Value;
         }

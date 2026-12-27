@@ -1,26 +1,12 @@
-<script lang="ts">
-import { ref, reactive, computed, watch } from 'vue'
-import {
-  financeReady,
-  tab,
-  walletId,
-  accounts,
-  selectedAccount,
-  selectedSupplier,
-  overview,
-  uid,
-  money,
-  save,
-  loginState,
-  type OverviewRow
-} from './store'
-const creating = ref(false),
-  opening = reactive({ id: uid(), name: '', currency: 'USD', credit: '0', spent: '0', amount: '' })
-</script>
 <script setup lang="ts">
-import { defineAsyncComponent } from 'vue'
+import { ref, computed, watch, defineAsyncComponent } from 'vue'
+import {
+  financeReady, tab, walletId, accounts, selectedAccount, selectedSupplier, overview,
+  money, loginState, loginTarget, wallet, type OverviewRow
+} from './store'
 import Icon from './Icon.vue'
-import Sheet from './Sheet.vue'
+const creating = ref(false)
+const CreateSupplier = defineAsyncComponent(() => import('./wallet/CreateSupplier.vue'))
 const Supplier = defineAsyncComponent(() => import('./Supplier.vue'))
 const WalletDetail = defineAsyncComponent(() => import('./WalletDetail.vue'))
 const list = ref('active')
@@ -32,24 +18,12 @@ const account = selectedAccount,
 const filtered = computed(() =>
   accounts.value.filter((x): x is OverviewRow => !('smallCount' in x.available) && x.provider.state === list.value)
 )
-async function create() {
-  const x = opening
-  if (
-    await save(
-      'create',
-      {
-        provider: { id: x.id, name: x.name, currency: x.currency },
-        opening: x.amount === '' ? null : x.amount,
-        credit: x.credit,
-        spent: x.spent
-      },
-      '供应商与主钱包已开立'
-    )
-  ) {
-    creating.value = false
-    walletId.value = x.id
-    Object.assign(x, { id: uid(), name: '', amount: '', credit: '0', spent: '0' })
-  }
+function created(id: string, connect: boolean) {
+  creating.value = false
+  if (connect) {
+    loginTarget.value = id
+    wallet(id)
+  } else walletId.value = id
 }
 </script>
 <template>
@@ -63,35 +37,12 @@ async function create() {
           <option value="archived">已归档</option>
           <option value="deleted" v-if="tab === '钱包'">已删除 · 历史账目</option>
         </select>
-        <button class="primary" v-if="tab === '供应商' || !accounts.length" @click="creating = true">
+        <button class="primary" v-if="list === 'active'" @click="creating = true">
           <Icon name="plus" />创建供应商
         </button>
       </div>
     </div>
-    <Sheet v-if="creating" title="创建供应商" @close="creating = false"
-      ><form class="stack" @submit.prevent="create">
-        <div class="fields">
-          <label>供应商名称<input v-model.trim="opening.name" required /></label
-          ><label
-            >账户币种<select v-model="opening.currency">
-              <option>USD</option>
-              <option>CNY</option>
-            </select></label
-          ><label
-            >历史充值<input
-              inputmode="decimal"
-              pattern="[0-9]*\.?[0-9]+"
-              v-model="opening.credit"
-              required /></label
-          ><label
-            >历史消费<input inputmode="decimal" pattern="[0-9]*\.?[0-9]+" v-model="opening.spent" required /></label
-          ><label
-            >当前余额<input inputmode="decimal" placeholder="历史充值减历史消费" v-model="opening.amount"
-          /></label>
-        </div>
-        <button class="primary">创建并开账</button>
-      </form></Sheet
-    >
+    <CreateSupplier v-if="creating" @created="created" @close="creating = false" />
     <template v-if="tab === '钱包' && list === 'active'">
       <section class="panel fields" v-for="b in overview" :key="b.currency">
         <div v-for="(v, k) in { 可用余额: b.balance, 今日消费: b.day, 本月消费: b.month, 本月实际支付: b.paid }">

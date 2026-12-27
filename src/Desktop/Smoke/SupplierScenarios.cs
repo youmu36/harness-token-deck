@@ -40,75 +40,88 @@ internal partial class Shell
         await Check("document.querySelector('dialog').innerText.includes('前往远程账户') && !document.body.innerText.includes('公开分组')");
         await Capture("sync");
         await Click("前往远程账户");
-        await Check("!!document.querySelector('[aria-label=站点类型]') && !document.querySelector('.group-list') && !document.querySelector('[aria-label=余额查询授权]')");
-        await Check("document.body.innerText.includes('账号登录') && document.body.innerText.includes('用户 ID')");
-        await web.ExecuteScriptAsync("""
-            const newAddress=document.querySelector('main input[type=url]');
-            newAddress.value='https://new.invalid';newAddress.dispatchEvent(new Event('input'));
-            """);
-        await Click("账号登录");
-        for(int n=0;n<80 && (loggingIn || ledger.Remote("demo")==null);n++)await Task.Delay(50);
-        await Check("document.body.innerText.includes('解除绑定') && !document.body.innerText.includes('test@example.invalid')");
-        var newAccount=ledger.Remote("demo") ?? throw new Exception("New API bridge did not bind");
-        var loginClient=new RemoteClient(remoteHttp,Unlock,ledger.CredentialFile);
-        if(newAccount.User!="22" || loginClient.RememberedLogin(newAccount,newAccount.Address)?.Username!="test@example.invalid")
+        await Check("!document.querySelector('[aria-label=站点类型]') && !document.querySelector('.group-list')");
+        await Click("← 返回总览");
+        await Click("创建供应商");
+        await FillUi("dialog form input","授权测试");
+        await Click("创建并开账");
+        await Click("远程账户");
+        await Click("绑定远程账户");
+        await Check("document.querySelector('[aria-label=站点类型]').options.length===3 && document.querySelectorAll('dialog .subnav button').length===2");
+        await Click("访问令牌");
+        await FillUi("dialog [aria-label='用户 ID']","22");
+        await PreviewFixtureLogin("https://new.invalid");
+        await ConfirmFixtureLogin();
+        var provider=ledger.Wallets().Accounts.Single(a=>a.Provider.Name=="授权测试").Provider.Id;
+        await Check("document.body.innerText.includes('移除本机授权') && !document.body.innerText.includes('test@example.invalid')");
+        var newAccount=ledger.Remote(provider) ?? throw new Exception("New API bridge did not bind");
+        if(newAccount.User!="22" || Unlock(newAccount.Id)!="fixture-token")
             throw new Exception("New API protected login not available");
-        await Click("解除绑定");
-        await Confirm("解除绑定");
-        if(ledger.Remote("demo")!=null || File.Exists(KeyPath(newAccount.Id)))throw new Exception("New API credential not cleared");
-        await web.ExecuteScriptAsync("""
-            const challengeAddress=document.querySelector('main input[type=url]');
-            challengeAddress.value='https://new-web.invalid';challengeAddress.dispatchEvent(new Event('input'));
-            """);
-        await Click("账号登录");
-        for(int n=0;n<180 && (loggingIn || ledger.Remote("demo")==null);n++)await Task.Delay(50);
-        var webAccount=ledger.Remote("demo")??throw new Exception("New API challenge did not bind in WebView2");
-        if(webAccount.User!="22" || loginWindow!=null || loginClient.RememberedLogin(webAccount,webAccount.Address)!=null)
+        await Click("移除本机授权");
+        await Confirm("移除本机授权");
+        await WaitForUi("document.body.innerText.includes('本机尚未授权')");
+        if(ledger.Remote(provider)!=null || File.Exists(KeyPath(newAccount.Id)))throw new Exception("New API credential not cleared");
+        await Click("重新登录");
+        await PreviewFixtureLogin("https://new-web.invalid");
+        await ConfirmFixtureLogin();
+        var webAccount=ledger.Remote(provider)??throw new Exception("New API challenge did not bind in WebView2");
+        if(webAccount.User!="22" || loginWindow!=null || Unlock(webAccount.Id).Contains("password"))
             throw new Exception("New API web authorization lifetime");
         var savedWeb=Unlock(webAccount.Id);
         if(!savedWeb.Contains("browser-session") || !savedWeb.Contains("browser-refresh"))
             throw new Exception("New API web refresh grant was not saved");
         await Check("!document.querySelector('main .panel [role=status]') && !document.body.innerText.includes('正在建立余额基线')");
-        await Click("解除绑定");
-        await Confirm("解除绑定");
+        await Click("移除本机授权");
+        await Confirm("移除本机授权");
+        await WaitForUi("document.body.innerText.includes('本机尚未授权')");
         if(File.Exists(KeyPath(webAccount.Id)))throw new Exception("New API web credential not cleared");
-        await web.ExecuteScriptAsync("const siteKind=document.querySelector('[aria-label=站点类型]');siteKind.value='sub2api';siteKind.dispatchEvent(new Event('change'))");
-        await Task.Delay(100);
-        await Check("document.querySelector('[aria-label=余额查询授权]')?.selectedIndex===0");
-        await Capture("reuse");
-        await web.ExecuteScriptAsync("siteKind.value='sub2api 账户';siteKind.dispatchEvent(new Event('change'))");
-        await Task.Delay(100);
-        await Check("document.body.innerText.includes('邮箱登录') && document.body.innerText.includes('网页登录同步倍率') && !document.querySelector('[aria-label=余额查询授权]')");
-        await web.ExecuteScriptAsync("""
-            const address=document.querySelector('main input[type=url]');
-            address.value='https://keys.invalid/keys';address.dispatchEvent(new Event('input'));
-            """);
-        await Task.Delay(100);
         if(extended)
         {
-            await Click("邮箱登录");
-            await Check("document.body.innerText.includes('取消邮箱登录')");
-            await Click("取消邮箱登录");
-            await Check("document.body.innerText.includes('已取消登录') && !document.querySelector('.web-rates button').disabled");
-            if(ledger.Remote("demo")!=null || emailRequest!=null)throw new Exception("cancelled email login");
-            offline=true;
-            await Click("邮箱登录");
-            for(int n=0;n<20 && loggingIn;n++)await Task.Delay(50);
-            await Task.Delay(150);
-            await Check("document.body.innerText.includes('站点连接失败，请检查网络后重试') && !document.querySelector('.web-rates button').disabled");
-            if(ledger.Remote("demo")!=null)throw new Exception("offline login wrote a binding");
-            offline=false;
-            var elapsed=System.Diagnostics.Stopwatch.StartNew();
-            await Click("邮箱登录");
-            await Check("document.body.innerText.includes('正在读取站点设置') && document.querySelector('.web-rates button').innerText==='网页登录同步倍率'");
-            for(int n=0;n<145 && loggingIn;n++)await Task.Delay(100);
-            await Task.Delay(150);
-            await Check("document.body.innerText.includes('读取站点设置超时，请检查网络后重试') && !document.querySelector('.web-rates button').disabled");
-            if(ledger.Remote("demo")!=null || elapsed.Elapsed.TotalSeconds<11)throw new Exception("settings timeout");
-            File.AppendAllText(Path.Combine(home,"resources.txt"),$"settings timeout feedback {elapsed.ElapsedMilliseconds} ms, no new binding\n");
+            cancelCheck=true;retryEnabled=false;
+            var cancelled=await StartLogin(provider,"https://sub.invalid","sub2api 账户",0);
+            cancelCheck=false;
+            if(cancelled.Status!="cancelled" || !retryEnabled || ledger.Remote(provider)!=null)
+                throw new Exception("cancelled web verification changed account");
         }
-        await WebFactorScenarios();
+        await Click("重新登录");
+        await FillUi("[aria-label=站点类型]","sub2api","change");
+        await Check("document.querySelectorAll('dialog .subnav button').length===2 && !document.querySelector('[aria-label=余额查询授权],.web-rates')");
+        await Capture("sub-login");
+        await PreviewFixtureLogin("https://sub.invalid/keys");
+        await ConfirmFixtureLogin();
+        if(earlyEnabled)throw new Exception("web login enabled before verification");
+        await CheckSavedSub(provider,true);
+        await Click("更换绑定");
+        await Click("访问令牌");
+        await PreviewFixtureLogin("https://sub.invalid");
+        await WaitForUi("document.querySelector('dialog')?.innerText.includes('确认重新登录')");
+        await Click("确认重新登录");
+        await WaitForUi("!document.querySelector('dialog')");
+        await CheckSavedSub(provider,false);
+        await Click("← 返回总览");
+        // Exercise retained, standalone profiles from earlier releases without offering new ones.
+        var profile=new Binding(Guid.NewGuid().ToString("N"),"demo",Ledger.WebKind,"https://keys.invalid","81","USD");
+        ledger.SetWebAccount("demo",null,profile);
+        await web.ExecuteScriptAsync("document.querySelector('.account').click()");
+        await Task.Delay(250);
+        await WebFactorScenarios(profile);
         await WalletReviewScenarios();
+    }
+
+    async Task CheckSavedSub(string provider,bool browser)
+    {
+        var account=ledger.Remote(provider)??throw new Exception("missing sub2api grant");
+        if(account.Kind!="sub2api 账户" || ledger.WebAccount(provider)!=null ||
+           Unlock(account.Id).Contains("renew-sub")!=browser || Unlock(account.Id).Contains("temporary"))
+            throw new Exception("unexpected sub2api grant");
+        using var http=new System.Net.Http.HttpClient(new FixtureHandler());
+        var restarted=new RemoteClient(http,Unlock,ledger.CredentialFile,SaveGrant);
+        var reading=await restarted.Query(account,default);
+        var rates=await restarted.Groups(account,default);
+        var keys=await restarted.Tokens(account,rates,default);
+        var deposits=await restarted.Deposits(account,reading,0,default);
+        if(reading is not {AccountId:81,Balance:17.5m} || rates.Single().Factor!=.35m || keys.Single().Id!=22 || deposits.Account!="81")
+            throw new Exception("account grant must cover balance, rates and deposits after restart");
     }
 }
 #endif

@@ -51,8 +51,28 @@ internal partial class Shell
                     break;
                 case "ratio" or "sitePrices" or "closeSelection" or "link":
                     answer=await FactorCommands(method,a);break;
-                case "groupKey" or "subLogin" or "webLogin" or "newApiLogin" or "newApiWebLogin" or "cancelEmailLogin" or "webLogout" or "changeState" or "bind":
+                case "groupKey" or "webLogin" or "unbind" or "changeState" or "bind":
                     answer=await AccountCommands(method,a);break;
+                case "syncConnect" or "syncDisconnect" or "syncSettings" or "syncStart" or "syncCancel" or "syncDisable"
+                    or "syncConfirmLink" or "syncConfirmBalance" or "syncResolve" or "syncRetire" or "syncExclude":
+                    answer=await CloudCommand(method,a);break;
+                case "receiptStart":
+                    // Release WebMessageReceived before entering a modal WebView2 message loop.
+                    await Task.Yield();
+                    var collect=OpenReceipts(a);
+                    jobs.Add(collect);
+                    try{answer=await collect;}finally{jobs.Remove(collect);}
+                    break;
+                case "refreshWalletCandidate":
+                    var refresh=RefreshCandidate(a.GetProperty("candidateId").GetString()!);
+                    jobs.Add(refresh);
+                    try{answer=await refresh;}finally{jobs.Remove(refresh);}
+                    break;
+                case "remote":
+                    var retry=balances.Refresh(a.GetProperty("provider").GetString()!);
+                    jobs.Add(retry);
+                    try{await retry;answer=true;}finally{jobs.Remove(retry);}
+                    break;
                 case "scan": answer = clock.Request(); break;
                 case "cancel": importing?.Cancel(); answer = true; break;
                 case "pick":
@@ -76,6 +96,7 @@ internal partial class Shell
                 case "moveDatabase":
                     var location=new OpenFolderDialog {Title="选择数据库文件夹"};
                     if(location.ShowDialog(this)!=true){answer=null;break;}
+                    CheckLocation(location.FolderName);
                     var folderName=ledger.CheckDestination(location.FolderName);
                     if(MessageBox.Show(this,$"将当前账本迁移至 {folderName} 并退出？\n校验通过后移除原数据库文件。下次启动自动使用新位置。",Title,MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes)
                     {
@@ -92,7 +113,7 @@ internal partial class Shell
                     var dest = new OpenFolderDialog { Title = "选择父目录，将创建独立的新账本" };
                     if (open.ShowDialog(this) != true || dest.ShowDialog(this) != true) { answer = null; break; }
                     var path = Path.Combine(dest.FolderName, "Deck-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"));
-                    answer = await Work(() => { Ledger.Restore(open.FileName, path); return $"已恢复，退出后运行：\"{Environment.ProcessPath}\" --data \"{path}\""; }); break;
+                    answer = await Work(() => { CheckLocation(path); Ledger.Restore(open.FileName, path,desktop:true); return $"已恢复，退出后运行：\"{Environment.ProcessPath}\" --data \"{path}\""; }); break;
                 case "import":
                     Rules.Require(importing == null, "正在补采");
                     importing = CancellationTokenSource.CreateLinkedTokenSource(ending.Token);

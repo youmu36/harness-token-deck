@@ -12,7 +12,7 @@ internal record Change(long Id, Fact Before, Fact After);
 
 public sealed partial class Ledger
 {
-    sealed record Draft(Preview Info,long Revision,string? OldestDay);
+    sealed record Draft(Preview Info,long Revision,string? OldestDay,Dictionary<string,long> WalletRevisions);
     const string DraftKey="draft:reprice";
 
     Edition ValidateScope(Scope scope)
@@ -59,7 +59,7 @@ public sealed partial class Ledger
 
     // Only a small summary crosses the bridge. SQLite owns the exact, frozen before-images.
     Draft? ReadDraft()=>One("SELECT v FROM config WHERE k=$0",DraftKey) is string data?Unpack<Draft>(data):null;
-    bool Intact(Preview p)=>One("""
+    bool Intact(Preview p)=>ReadDraft()?.WalletRevisions?.All(r=>PolicyRevision(r.Key)==r.Value)==true && One("""
         SELECT 1 FROM reprice_members m LEFT JOIN facts f ON f.id=m.id
         WHERE f.data IS NULL OR f.data<>m.original LIMIT 1
         """)==null && (long)One("SELECT count(*) FROM reprice_members")! == p.Count;
@@ -90,10 +90,11 @@ public sealed partial class Ledger
         {
             var target=ValidateScope(scope);
             long revision=Get(scope.Source).Revision;
+            var batch=new Contributions();
             if(ReadDraft() is { } old && old.Revision==revision && Pack(old.Info.Scope)==Pack(scope) && Intact(old.Info))
             {
                 result=old.Info with {Id=Id()};
-                Put(DraftKey,new Draft(result,revision,old.OldestDay));
+                Put(DraftKey,old with {Info=result});
                 return;
             }
             ClearDraft();
@@ -117,7 +118,7 @@ public sealed partial class Ledger
             {
                 Require(++rows<=5000,"请缩小范围，每次最多 5000 笔");
                 var f=Unpack<Fact>(row[1]);
-                var next=Price(f,target,currency);
+                var next=RouteMoney(Price(f,target,currency),batch);
                 if(next.Amount is not decimal value){missing++;continue;}
                 if(next.Version==f.Version && next.Amount==f.Amount)continue;
                 if(oldest==null || string.CompareOrdinal(f.Day,oldest)<0)oldest=f.Day;
@@ -127,7 +128,9 @@ public sealed partial class Ledger
                 if(!groups.TryGetValue(key,out var g))groups[key]=g=new();
                 g.Count++; g.Before+=f.Amount; g.After+=value;
                 count++; total+=value;
-                if(f.Branch!=null){g.Wallet+=f.Amount??0;wallet-=value;}
+                if(f.Provider!=null)RoutePeriod(f.Provider,batch);
+                if(MutableDebit(f,batch))g.Wallet+=f.Amount??0;
+                if(MutableDebit(next,batch))wallet-=value;
             }
             List<Impact> impacts=[];
             foreach(var (key,g) in groups)
@@ -137,7 +140,7 @@ public sealed partial class Ledger
             }
             if(count>0)impacts.Add(new(target.Provider,target.Id,currency,count,null,total,wallet,target.Group,target.Factor));
             result=new Preview(Id(),scope,count,rows-count,impacts.ToArray(),missing);
-            if(count>0)Put(DraftKey,new Draft(result,revision,oldest));
+            if(count>0)Put(DraftKey,new Draft(result,revision,oldest,batch.Periods.Keys.ToDictionary(x=>x,PolicyRevision)));
         });
         return result!;
     }
@@ -158,16 +161,17 @@ public sealed partial class Ledger
                 foreach(var row in StreamRows("SELECT id,original FROM reprice_members",default))
                 {
                     var fact=Unpack<Fact>(row[1]);
-                    var next=Price(fact,target,currency) with {Revision=fact.Revision+1};
+                    var posted=fact.Settled && MutableDebit(fact,contributions);
+                    var next=RouteMoney(Price(fact,target,currency),contributions,posted) with {Revision=fact.Revision+1};
                     var data=Pack(next);
                     Contribute(fact,-1,contributions); Contribute(next,1,contributions);
-                    Run("UPDATE facts SET provider=$0,version=$1,amount=$2,data=$3 WHERE id=$4",next.Provider,next.Version,
-                        next.Amount!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture),data,row[0]);
+                    Run("UPDATE facts SET provider=$0,version=$1,amount=$2,data=$3,settled=$5 WHERE id=$4",next.Provider,next.Version,
+                        next.Amount!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture),data,row[0],next.Settled);
                     Run("INSERT INTO changes VALUES($0,$1,$2,$3)",id,row[0],row[1],data);
                     yield return new((long)row[0]!,fact,next);
                 }
             }
-            PostCorrections(ApplyChanges());
+            PostCorrections(ApplyChanges(),contributions);
             FlushBatch(contributions);
             charts.Remove(p.Scope.Source);
             summaries.Remove(p.Scope.Source);

@@ -109,7 +109,7 @@ sealed partial class CheckSuite
             Scenario.Downgrade(db,101);
         }
         using(var db = new Ledger(legacy,time))
-            Assert((long)db.One("PRAGMA user_version")! == 109 && db.WalletOf("old").Balance==100,"101 upgrade preserves ledger");
+            Assert((long)db.One("PRAGMA user_version")! == Ledger.SchemaVersion && db.WalletOf("old").Balance==100,"101 upgrade preserves ledger");
     }
 
     void RemoteConsumption()

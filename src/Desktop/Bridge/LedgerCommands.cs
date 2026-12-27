@@ -32,13 +32,26 @@ internal partial class Shell
                 break;
             case "pauseFactor":ledger.PauseFactor(Str("provider"),Str("groupId"));break;
             case "clearFactor":ledger.ClearFactor(Str("provider"),Str("group"));break;
-            case "remote":
-                _=balances.Refresh(Str("provider"));break;
             case "unbind":
                 Rules.Require(!loggingIn,"请先完成或取消登录");
                 var remote=ledger.Remote(Str("provider"));
-                if(remote!=null) { ledger.Unbind(remote.Provider); if(remote.KeyGroup==null)File.Delete(KeyPath(remote.Id)); }
+                ledger.Unbind(Str("provider"));
+                if(remote is {KeyGroup:null})File.Delete(KeyPath(remote.Id));
                 break;
+            case "discardSyncPreview":ledger.DiscardSyncPreview(Str("previewId"));return true;
+            case "syncPreviewBalance":return ledger.PreviewSharedBalance(Str("provider"),Str("through"),Read<decimal>("target"));
+            case "syncPreviewLink":return ledger.PreviewLink(Str("provider"),Str("alias"),Opt("walletId"),Read<bool>("replica"));
+            case "receiptPreview":return ledger.PreviewReceipts(Str("id"),Read<long>("revision"));
+            case "receiptCurrency":return ledger.ReviewCurrency(Str("id"),Read<long>("revision"),Str("unit"),Read<int>("page"));
+            case "receiptDecide":return ledger.ReviewReceipts(Str("id"),Read<long>("revision"),Read<ReceiptDecision[]>("decisions"),Read<int>("page"));
+            case "receiptDiscard":ledger.DiscardReceipts(Str("id"));break;
+            case "reviewRecent":ledger.ReviewRecent(Str("provider"));break;
+            case "previewUpgrade":return ledger.PreviewUpgrade(Read<UpgradeInput>());
+            case "previewDowngrade":return ledger.PreviewDowngrade(Str("providerId"),Read<long>("expectedRevision"),Read<decimal?>("opening"));
+            case "confirmCoverage":ledger.ConfirmCoverage(Str("providerId"),Str("supplementId"),Str("evidenceId"),Read<decimal>("amount"),Read<long>("expectedRevision"));break;
+            case "previewSupplement":return ledger.PreviewSupplement(Read<SupplementInput>());
+            case "confirmWallet":return CommitWallet(Read<ConfirmInput>());
+            case "discardWalletPreview":DiscardWallet(Str("previewId"));break;
             case "calibrate":return ledger.Calibrate(Str("provider"),Read<Calibration>("expected"),Read<decimal?>("target"),Read<bool>("confirm"));
             case "correction":return ledger.Correct(Str("provider"),Str("field"),Read<decimal>("expected"),Read<decimal>("target"),Read<bool>("linked"),Read<decimal>("expectedBalance"),Read<bool>("confirm"),Opt("note"));
             case "smallReceipts":return ledger.SmallReceipts(Str("provider"));
@@ -93,6 +106,7 @@ internal partial class Shell
                 break;
             case "category": ledger.Category(Opt("old"),Opt("name"),args.TryGetProperty("order", out var order) ? order.GetInt32() : null); break;
             case "quotes": return ledger.BatchQuotes(Str("text"),Read<bool>("confirm"),Opt("category"),Read<bool>("legacyOrder"));
+            case "addLocalModels": ledger.AddLocalModels(Read<string[]>("models"),Opt("category"));break;
             case "model": ledger.Model(Str("name"),Str("category"),Read<Quote?>("quote")); break;
             case "create": ledger.Create(Read<Provider>("provider"),Read<decimal?>("opening"),Read<decimal>("credit"),Read<decimal>("spent")); break;
             case "fund": ledger.Fund(Str("id"),Str("provider"),Read<decimal>("credit"),Read<decimal>("gift"),Read<decimal?>("paid"),Opt("unit"),Opt("note"),Read<long?>("expected")); break;

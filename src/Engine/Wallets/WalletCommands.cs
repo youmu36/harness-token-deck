@@ -6,7 +6,12 @@ namespace Deck;
 public sealed partial class Ledger
 {
     internal Wallet WalletOf(string id) => Find<Wallet>("wallets", id);
-    void SaveWallet(string id, Wallet wallet) => Run("UPDATE wallets SET data=$0 WHERE id=$1", Pack(wallet), id);
+    void SaveWallet(string id,Wallet wallet,bool usage=false)
+    {
+        Run("UPDATE wallets SET data=$0 WHERE id=$1", Pack(wallet), id);
+        Revise(id);
+        if(!usage)RevisePolicy(id);
+    }
 
     public void Create(Provider provider, decimal? opening = null, decimal credit = 0, decimal spent = 0) => Write(() =>
     {
@@ -14,10 +19,12 @@ public sealed partial class Ledger
         var p = new Provider(provider.Id, Name(provider.Name), Currency(provider.Currency), Website:Address(provider.Website), Api:Address(provider.Api));
         if (Run("INSERT OR IGNORE INTO providers VALUES($0,$1)", p.Id, Pack(p)) == 0) { Require(Find<Provider>("providers", p.Id) == p); return; }
         Run("INSERT INTO wallets VALUES($0,$1)", p.Id, Pack(new Wallet(opening ?? credit - spent, credit, spent)));
+        OpenLocal(p);
     });
     public void Fund(string id, string provider, decimal credit, decimal gift, decimal? paid, string? unit, string? note = null,long? expected=null) => Write(() =>
     {
         var p = ActiveProvider(provider);
+        RequireLocal(provider);
         Require(Name(id) == id && !id.StartsWith("remote:",StringComparison.Ordinal));
         Require(credit >= 0 && gift >= 0 && credit + gift > 0 && paid is not < 0 && (note?.Length ?? 0) <= 256);
         long stamp=Now,revision=0;
@@ -26,7 +33,7 @@ public sealed partial class Ledger
         if (One("SELECT data FROM movements WHERE id=$0", Name(id)) is string prior)
         {
             var old = Unpack<Movement>(prior);
-            Require(old.Kind=="入账" && provider==old.Provider && (expected==null || old.Revision==expected),"记录已更新，请重新打开");
+            Require(CurrentEntry("movement",id,provider) && old.Kind=="入账" && provider==old.Provider && (expected==null || old.Revision==expected),"记录已更新，请重新打开");
             Require(credit+gift==old.Amount || expected!=null && One("SELECT 1 FROM config WHERE k=$0","link:"+id)==null,"已关联的到账不能更改总额");
             revision=old.Revision+1;
             day = old.Day; stamp=old.At;
@@ -43,6 +50,7 @@ public sealed partial class Ledger
         Write(()=>
         {
             ActiveProvider(provider);
+            RequireLocal(provider);
             var w=WalletOf(provider);
             var old=field switch
             {
@@ -69,15 +77,21 @@ public sealed partial class Ledger
     }
     void Move(Movement m)
     {
+        m=m with {Period=m.Period??Period(m.Provider).Id};
+        if(m.Kind=="入账" && One("SELECT data FROM movements WHERE id=$0",m.Id) is string old)
+            ChangeMovement(Unpack<Movement>(old),-1);
         var data=Pack(m);
         if(Run("UPDATE movements SET data=$0 WHERE id=$1 AND provider=$2 AND day=$3",data,m.Id,m.Provider,m.Day)==0)
             Run("INSERT INTO movements VALUES($0,$1,$2,$3)",m.Id,m.Provider,m.Day,data);
+        TagEntry("movement",m.Id,m.Provider,m.Day,m.At,m.Period);
+        ChangeMovement(m,1);
     }
     public void Adjust(string provider, decimal expected, decimal balance) => Write(() =>
     {
         ActiveProvider(provider);
+        RequireLocal(provider);
         var w = WalletOf(provider); Require(w.Balance == expected, "余额变化，请重新确认");
         Move(new(Id(), provider, Day(Now, Settings.Offset), "校准", balance - expected));
-        SaveWallet(provider, w with { Adjust = w.Adjust + balance - expected });
+        SaveWallet(provider, w with { Adjust = w.Adjust + balance - expected,DeviceAdjustment=w.DeviceAdjustment+balance-expected });
     });
 }

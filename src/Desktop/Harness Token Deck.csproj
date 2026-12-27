@@ -15,10 +15,15 @@
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="Deck.ico" />
+    <EmbeddedResource Include="Receipts/ReadPage.js" LogicalName="Deck.ReadReceiptPage.js" />
     <ProjectReference Include="../Engine/Engine.csproj" />
+    <PackageReference Include="Microsoft.Identity.Client" Version="4.94.0" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
     <Content Include="../Web/dist/**/*" Link="ui/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <PropertyGroup Condition="'$(DeckInstalled)' == 'true'">
+    <DefineConstants>$(DefineConstants);DECK_INSTALLED</DefineConstants>
+  </PropertyGroup>
   <PropertyGroup Condition="'$(DeckLayout)' == 'true'">
     <DefineConstants>$(DefineConstants);DECK_BUNDLE</DefineConstants>
     <PublishSingleFile>true</PublishSingleFile>

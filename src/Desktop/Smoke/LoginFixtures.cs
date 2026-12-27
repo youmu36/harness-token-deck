@@ -17,7 +17,6 @@ internal partial class Shell
             read.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
             read.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
             if(cancelCheck)abort.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
-            if(reloadCheck)reload.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
             for(int n=0;n<200 && dialog.IsVisible;n++)
             {
                 await Task.Delay(50);
@@ -26,18 +25,8 @@ internal partial class Shell
             if(dialog.IsVisible)dialog.Close();
         };
     }
-    static bool denyGroup,retryEnabled,switchUser,switchAsked,offline,rateLimited,cancelCheck,reloadCheck;
+    static bool retryEnabled,rateLimited,cancelCheck;
     static int availableLoads;
-    static void SubmitFixture(CredentialWindow dialog)
-    {
-        dialog.WindowStartupLocation=WindowStartupLocation.Manual;
-        dialog.Left=-15000;dialog.ShowActivated=false;dialog.ShowInTaskbar=false;
-        dialog.Loaded+=(_,_)=>{
-            if(dialog.Remember.Visibility==Visibility.Visible)dialog.Remember.IsChecked=true;
-            dialog.Email.Text="test@example.invalid";dialog.Secret.Password="sample";
-            dialog.Submit.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
-        };
-    }
     static int peakViews;
     static double maxWait;
     async Task CheckControllers(Binding profile)

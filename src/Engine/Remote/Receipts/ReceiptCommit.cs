@@ -39,10 +39,10 @@ public sealed partial class Ledger
     {
         var deposits=draft.Rows.Where(r=>r.Kind is "credit" or "mixed" or "gift").Select(r=>
             new Deposit(r.Reference!,r.At,r.Amount!.Value,"网页核对",r.Gift,r.Kind=="gift"?null:r.Paid,
-                r.Kind=="gift"?null:r.Unit,OtherReference:r.Order==null?null:"order:"+r.Order)).ToArray();
+                r.Kind=="gift"?null:r.Unit,OrderNumber:r.Order==null?null:"order-no:"+r.Order)).ToArray();
         var fresh=deposits.Where(d=>!ReceiptSeen(state,d)).Take(501).ToArray();
         Require(fresh.Length<=500,"请缩小查询范围，每次确认不超过 500 笔新增到账");
-        Require(fresh.SelectMany(i=>new[]{i.Reference,i.OtherReference}.OfType<string>()).GroupBy(x=>x).All(g=>g.Count()==1),
+        Require(fresh.SelectMany(i=>i.References()).GroupBy(x=>x).All(g=>g.Count()==1),
             "同一凭据不能重复采用");
         Require(!fresh.Any(d=>OverlappingReceipt(state,d)),"与已确认的其他来源记录可能重叠，请复核原到账");
         return fresh;

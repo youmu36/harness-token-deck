@@ -8,7 +8,7 @@ internal partial class Shell
     {
         var folder=FolderStore("test");
         await folder.Open(ledger.Identity!.Space,default);
-        var time=new FixtureTime();
+        var time=new FixtureTime{Value=DateTimeOffset.UtcNow.AddHours(-30)};
         using var peer=new Ledger(Path.Combine(home,"peer"),time);
         peer.Create(new("peer","外部测试供应商","USD"),25,50,25);
         peer.Fund("receipt","peer",10,2,68,"CNY");
@@ -17,10 +17,13 @@ internal partial class Shell
         peer.Configure("Codex",Directory.CreateDirectory(Path.Combine(home,"peer-input")).FullName,true,false,true);
         peer.Switch("Codex",edition.Id);
         time.Value=time.Value.AddMinutes(2);
-        var usage=new Usage("key","s","smoke-cloud-model",peer.Now,new(900,450,20,100),2000);
+        var usage=new Usage("key","s","smoke-cloud-model",peer.Now,new(360,180,10,40),800);
         peer.Commit(peer.Get("Codex"),"sample",new(new(),[usage],false,0),false,null);
+        time.Value=time.Value.AddHours(24);
+        var second=usage with {Key="second",Session="next",At=peer.Now,Tokens=new(540,270,10,60),Duration=1200};
+        peer.Commit(peer.Get("Codex"),"other",new(new(),[second],false,0),false,null);
         time.Value=DateTimeOffset.UtcNow;
-        peer.ConnectSync(folder.Space,new("合成笔记本",Models:true,DailyUsage:true,Pricing:true));
+        peer.ConnectSync(folder.Space,new("合成笔记本",Models:true,DailyUsage:true,Pricing:true,ReportGroups:true));
         peer.ConfirmLink(peer.PreviewLink("peer","个人云备份").PreviewId,"join");
         await new SyncCoordinator(peer,folder).RunAsync();
         await Click("立即同步");
@@ -43,28 +46,69 @@ internal partial class Shell
         await Confirm("个价格组");
         await WaitForUi("!document.body.innerText.includes('导入所选设置')");
         if(ledger.One("SELECT 1 FROM price_groups WHERE provider=$0",local.Provider)==null)throw new Exception("group not imported");
+        int selectors=0,options=0,backups=0;
+        void CountCloud(object? sender,Microsoft.Web.WebView2.Core.CoreWebView2WebMessageReceivedEventArgs e)
+        {
+            using var message=JsonDocument.Parse(e.WebMessageAsJson);
+            switch(message.RootElement.GetProperty("method").GetString())
+            {
+                case "reportDevices":selectors++;break;
+                case "reportOptions":options++;break;
+                case "syncWallets":backups++;break;
+            }
+        }
+        web.WebMessageReceived+=CountCloud;
         await Click("数据统计与分析");
-        await Click("设备用量");
-        await WaitForUi("document.querySelector('tbody')?.innerText.includes('合成笔记本')");
-        await FillUi("main select",peer.Identity!.Device,"change");
-        await WaitForUi("document.querySelector('.counters')?.innerText.includes('1,000') && document.querySelector('.counters')?.innerText.includes('50%')");
-        await Check("document.querySelector('main').scrollWidth<=document.querySelector('main').clientWidth");
-        await Capture("sync-daily");
+        await Check("!document.body.innerText.includes('设备用量')");
+        await Click("用量与成本");
+        const string picker="[aria-label=报表数据源]";
+        await WaitForUi("document.querySelector('[aria-label=报表数据源]')?.options.length===3");
+        await FillUi(picker,peer.Identity!.Device+"/"+peer.Identity.Lineage,"change");
+        await WaitForUi("document.querySelector('.metrics')?.innerText.includes('50%') && document.querySelector('tbody')?.innerText.includes('smoke-cloud-model')");
+        await Check("!!document.querySelector('.bar') && !document.querySelector('[aria-label=展开账务日]') && !document.body.innerText.includes('会话明细')");
+        await Capture("sync-bars");
+        var reads=ledger.PeerDayReads;
+        await web.ExecuteScriptAsync("document.querySelector('[aria-label=筛选]').click()");
+        await WaitForUi("document.querySelector('[aria-label=模型]')?.options.length===2 && document.querySelector('[aria-label=供应商]')?.options.length===2");
+        if(selectors!=1 || backups!=0 || options!=1 || reads!=ledger.PeerDayReads)
+            throw new Exception($"report filter queries: {selectors} selectors, {backups} backups, {options} options, {ledger.PeerDayReads-reads} extra scans");
+        web.WebMessageReceived-=CountCloud;
+        await FillUi("[aria-label=模型]","smoke-cloud-model","change");
+        await Click("应用");
+        await WaitForUi("document.querySelector('.metrics')?.innerText.includes('1,000')");
+        await Click("数据分析");
+        await WaitForUi("document.querySelector('.trend path[d]')?.getAttribute('d').includes('L') && document.querySelector('.graph')?.innerText.includes('云端折扣')");
+        await Check("document.querySelector('[aria-label=报表数据源]').options.length===2 && !document.body.innerText.includes('同期实扣')");
+        await Capture("sync-trends");
+        await Click("缓存");
+        await WaitForUi("document.querySelector('.graph')?.innerText.includes('50%')");
+        await Click("TPS");
+        await WaitForUi("document.querySelector('.compare-line')?.innerText.includes('smoke-cloud-model')");
+        await Click("性价比");
+        await WaitForUi("document.querySelector('.compare-line')?.innerText.includes('1,000')");
+        await Click("用量与成本");
+        await FillUi(picker,"all","change");
+        await WaitForUi("document.querySelector('.metrics')?.innerText.includes('合计估算')");
+        await Check("!document.querySelector('.metrics').innerText.includes('命中率') && !document.querySelector('[aria-label=展开账务日]')");
+        await Click("数据分析");
+        await WaitForUi("document.querySelector('.compare-line')?.innerText.includes('smoke-cloud-model')");
+        await FillUi(picker,"","change");
+        await Click("用量与成本");
+        await WaitForUi("document.body.innerText.includes('会话明细') && document.querySelector('[aria-label=报表数据源]').value===''");
         await Click("供应商与钱包");
         await Click("钱包");
         await WaitForUi("[...document.querySelectorAll('.account')].some(b=>b.textContent.includes('个人云备份'))");
         await web.ExecuteScriptAsync("[...document.querySelectorAll('.account')].find(b=>b.textContent.includes('个人云备份')).click()");
         await WaitForUi("document.body.innerText.includes('36.25') && document.body.innerText.includes('合成笔记本')");
         await Capture("sync-imported");
-        await Click("设备汇总");
-        await WaitForUi("document.querySelector('.readings')?.innerText.includes('1,000')");
-        await Click("跨设备汇总");
+        await Check("!document.body.innerText.includes('设备汇总') && document.body.innerText.includes('校准共同余额')");
+        await Click("云同步");
     }
     async Task CloudScenarios()
     {
         var directory=Path.Combine(home,"mock-drive","Harness Token Deck Tests");
         if(ledger.Identity!=null || syncTimer!=null || Directory.Exists(directory))throw new Exception("cloud should start disabled");
-        await Click("跨设备汇总");
+        await Click("云同步");
         await Click("连接 OneDrive");
         await FillUi("dialog input[maxlength='48']","合成办公室");
         await Check("document.querySelector('dialog select').value==='folder'");
@@ -97,8 +141,12 @@ internal partial class Shell
         await WaitForUi("document.body.innerText.includes('两台电脑') && !document.body.innerText.includes('正在同步')");
         if(syncTask==null || (await syncTask).Uploaded!=2 || ledger.SyncLinks().Length!=1)throw new Exception("manual upload");
         if(ledger.HasSyncPending || ShouldOfferExitSync())throw new Exception("no changes should not prompt");
-        await Click("设备汇总");
-        await WaitForUi("document.querySelector('.readings') && document.body.innerText.includes('9,007,199,254,740,993.3123') && !document.body.innerText.includes('.31234')");
+        await Check("!document.body.innerText.includes('设备汇总') && !document.body.innerText.includes('设备用量')");
+        await Click("供应商与钱包");
+        await Click("钱包");
+        await WaitForUi("[...document.querySelectorAll('.account')].some(b=>b.textContent.includes('精度校验'))");
+        await web.ExecuteScriptAsync("[...document.querySelectorAll('.account')].find(b=>b.textContent.includes('精度校验')).click()");
+        await WaitForUi("document.querySelector('.wallet-summary') && document.body.innerText.includes('9,007,199,254,740,993.3123') && !document.body.innerText.includes('.31234')");
         await Capture("sync-wallet");
         Width=764;
         await Task.Delay(200);
@@ -112,7 +160,7 @@ internal partial class Shell
         await WaitForUi("document.body.innerText.includes('上次校准截至')");
         if(ledger.DeviceView("exact").Balance!=80.300001m)throw new Exception("shared balance altered later credits");
         await Task.Delay(120);
-        await Click("钱包管理");
+        await Click("云同步");
         blockCloudForTest=true;
         await Click("立即同步");
         await WaitForUi("document.body.innerText.includes('取消同步')");

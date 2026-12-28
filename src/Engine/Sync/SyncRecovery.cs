@@ -14,6 +14,9 @@ public sealed partial class Ledger
             JOIN published p ON p.day BETWEEN d.month||'-01' AND d.month||'-31'
                 AND (CASE WHEN d.wallet='usage' THEN p.provider<>'' ELSE p.provider=coalesce(l.provider,'') END) AND p.hour=-1
             WHERE d.space=$0 AND d.month<>'state' AND (l.provider IS NOT NULL OR d.wallet IN ('unassigned','usage'))
+            UNION SELECT d.space,d.wallet,s.day,$1 FROM sync_dirty d JOIN speed_daily s
+                ON s.day BETWEEN d.month||'-01' AND d.month||'-31' AND (s.provider<>'')=(d.wallet='usage')
+            WHERE d.space=$0 AND d.wallet IN ('unassigned','usage')
             """,owner.Space,commit);
     }
 

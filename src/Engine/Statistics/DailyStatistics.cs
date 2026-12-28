@@ -15,6 +15,8 @@ public sealed record UsageNumbers(string Source, string Model, bool History,
     long TimedOutput, long TimedMilliseconds, long EstimatedOutput, long EstimatedMilliseconds,
     long UntimedOutput, long OccupiedMinutes)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public DayBreakdown? Report {get;init;}
     internal static UsageNumbers From(string source,string model,bool history,Totals t)
     {
         var s=t.Speed ?? Speed.Legacy(t);

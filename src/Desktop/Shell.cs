@@ -56,7 +56,7 @@ internal partial class Shell : Window
             if (ledger.Settings.Tray) Hide(); else Exit(userExit:true);
         };
         client=testClient??new RemoteClient(remoteHttp,Unlock,ledger.CredentialFile,SaveGrant);
-        receipts=new(ledger,TimeProvider.System,(run,ct)=>client.Deposits(run.Binding,run.Through,run.From,ct,2));
+        receipts=new(ledger,TimeProvider.System,(run,ct)=>client.Deposits(run.Binding,run.Through,run.From,ct));
         receipts.Changed+=()=>Dispatcher.InvokeAsync(()=>
         {
             if(hidden)hiddenBalances=true;

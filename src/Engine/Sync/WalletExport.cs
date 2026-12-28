@@ -9,9 +9,12 @@ public sealed partial class Ledger
         SELECT data FROM sync_shared WHERE space=$0 AND wallet=$1 ORDER BY field,id
         """,syncSpace,wallet).Select(r=>Unpack<SharedValue>(r[0])).ToArray();
 
-    void StoreShared(string wallet,SharedValue value)=>Run("""
-        INSERT OR IGNORE INTO sync_shared VALUES($0,$1,$2,$3,$4)
-        """,syncSpace,wallet,value.Field,value.Id,Pack(value));
+    void StoreShared(string wallet,SharedValue value)
+    {
+        if(Run("""
+            INSERT OR IGNORE INTO sync_shared VALUES($0,$1,$2,$3,$4)
+            """,syncSpace,wallet,value.Field,value.Id,Pack(value))!=0)remoteViews.Clear();
+    }
 
     Dictionary<string,decimal> LocalFields(WalletPeriod p)
     {

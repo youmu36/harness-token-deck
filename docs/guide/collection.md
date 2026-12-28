@@ -10,3 +10,9 @@
 - 账本结构为 113。110 增加钱包期间、基线、覆盖和命令回执，111 增加到账信号及任务，112 增加同步投影、冻结提交、收件暂存和其他设备缓存，113 增加按本地期间与来源设备保存的导入日账。SQL 兼容 Windows SQLite 3.34，UPSERT 显式写出冲突列。
 - [正式入口检查](../../src/Engine/Storage/DesktopLocation.cs)在写锁与 WebView2 初始化前识别旧目录和试用库。安装版默认位置为 `%LOCALAPPDATA%\HarnessDeck.Local\v2`。开发和试用版默认使用 `%LOCALAPPDATA%\HarnessDeck.Local\trial`，启动项为 `HarnessDeck.Local.Trial`。禁止通过启动参数或数据库指向文件混用两版的默认目录。旧 v1 保持原样，101 至 109 的升级链仅用于隔离副本的回归。安装登记及登录启动项为 `HarnessDeck.Local.V2`。安装和卸载清单必须含本代标识。
 - [备份与恢复](../../src/Engine/Maintenance/BackupRestore.cs)清除授权、暂存作业与云同步身份，保留账目、用量与资金历史。恢复至新目录后逐项复核，手动选择云钱包和接管范围。重装不代表已清空本代账本。
+
+## Codex 自动选组
+
+[自动识别](../../src/Engine/Pricing/AutomaticGrouping.cs)只缓存有效匹配，最长五分钟。配置文件被短暂占用时，在元数据仍一致的情况下立即重读一次，仍失败则下一轮重新识别，同轮同一标签复用结果。提交前发现快照变化会重新核对。恢复时仍须确认同一价格组、配置版本和请求的有效时间。
+
+[请求归属](../../src/Engine/Pricing/ProviderRoutes.cs)会拒绝无法证明归属、跨越变更或迟到的记录。用量保留，未定价不扣款。在用量账本查看识别原因，在「价格与模型 → 未定价模型」查看待处理笔数，确认报价后预览补算。不会自动重写历史。

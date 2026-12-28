@@ -12,7 +12,8 @@ public sealed partial class Ledger
         var days=month.Days.Select(d=>d with {Revision=revision}).ToArray();
         (PartRef,byte[]) Build(CloudDay[] entries,string? segment)
         {
-            var data=Encode(month with {Days=entries});
+            var part=month with {Days=entries};
+            var data=ReportCompression.EncodePart(part);
             var slot=segment==null?month.Month:month.Month+"-"+segment;
             var path=PartPath(month.Device,month.Lineage,month.WalletId,slot,commit);
             return (new(path,data.Length,revision,month.WalletId,month.Month,segment),data);

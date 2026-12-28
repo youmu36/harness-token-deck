@@ -48,6 +48,14 @@ public sealed partial class Ledger
     {
         if(periodic && !ReadyForPeriodicSync())throw new SyncDeferredException();
         if(Outbox(owner) is {} old)return old;
+        var previous=LastHead(owner,owner.Device,owner.Lineage);
+        if(previous is {Schema:<3} && (owner.Settings.DailyUsage || owner.Settings.Unassigned))
+            Write(()=>
+            {
+                RequireScope(owner);
+                if(owner.Settings.DailyUsage)MarkAll(UsageLink());
+                if(owner.Settings.Unassigned)MarkAll(UnassignedLink());
+            });
         SyncDirty[] dirty;
         SyncLink[] links;
         CloudWallet[] states;
@@ -61,7 +69,6 @@ public sealed partial class Ledger
             links=SyncLinks();
             states=links.Select(ExportWallet).ToArray();
         }
-        var previous=LastHead(owner,owner.Device,owner.Lineage);
         // A paused local publisher remains part of the backup. Only reference already acknowledged
         // objects. Never regenerate an unlinked wallet or include any edits made after pausing.
         lock(gate)

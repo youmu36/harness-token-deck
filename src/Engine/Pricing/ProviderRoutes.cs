@@ -16,7 +16,7 @@ public static class ProviderId
 
 public record CredentialReference(string Tag,long Number);
 public record ProviderRoute(string Tag,string? GroupId,long Since,string? Matched=null,string? Notice=null,
-    long Modified=0,long? Until=null,string? EvidenceGroup=null,ConfigPeriod? Previous=null,bool Pending=false,long? Reference=null);
+    long Modified=0,long? Until=null,string? EvidenceGroup=null,ConfigPeriod? Previous=null,bool Pending=false,long? Reference=null,bool Retryable=false);
 public record ConfigPeriod(string Group,long Modified,long Since,long Until);
 public sealed partial class Ledger
 {
@@ -86,6 +86,10 @@ public sealed partial class Ledger
         if(old?.EvidenceGroup==null && old?.Until==null)since=Math.Max(since,floor);
         if(old!=null && !old.Pending && (old.EvidenceGroup!=null || old.Until!=null) && (old.EvidenceGroup!=group || old.Modified!=match.Modified) &&
             (match.Modified<=floor || old.Modified>=match.Modified))since=now;
+        // A fresh match to the same version after an IO failure establishes the next observed
+        // interval. Never price the unreadable interval or bridge a switch, late entry or pause.
+        if(old is {Retryable:true,Previous:{} confirmed} && group==confirmed.Group &&
+            match.Modified==confirmed.Modified && match.Modified<=floor && old.Since<=floor)since=floor;
         if(floor>now || now-floor>90000)since=now;
         // Close only the last observed interval. No keys, URLs, or unbounded sequence of observations.
         var prior=old?.Previous;
@@ -95,7 +99,8 @@ public sealed partial class Ledger
             prior=new(previous,old.Modified,old.Since,Math.Max(old.Since,end));
         }
         var until=reason==null?(long?)null:old?.Until??now;
-        return new(tag,old?.GroupId,since,group,reason,match.Modified,until,group,prior);
+        return new(tag,old?.GroupId,since,group,reason,match.Modified,until,group,prior,
+            Retryable:match.Retryable && (old?.EvidenceGroup!=null || old?.Retryable==true));
     }
     string? RouteVersion(Source source,Usage usage,Dictionary<string,ProviderRoute> routes,Dictionary<string,KeyMatch> matches,
         long floor,long observed,long modeAt,Dictionary<string,Edition> editions,Dictionary<string,ProviderRoute> resolved)

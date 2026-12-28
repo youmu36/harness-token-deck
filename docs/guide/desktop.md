@@ -2,9 +2,19 @@
 
 [返回索引](../README.md) · [生命周期](../../src/Desktop/Host/WindowLifetime.cs) · [资源管理](../../src/Desktop/Rendering.cs) · [页面](../../src/Web/src/App.vue)
 
+## 报表数据源与缓存
+
+- [ReportToolbar](../../src/Web/src/ReportToolbar.vue) 通过设备和世代定位选项，别名只用于展示。时间窗与「来源」继续表示账务日期和采集工具。远程筛选读取 `reportOptions`，不依赖本机是否有同名模型。
+- [Analytics](../../src/Web/src/Analytics.vue) 在两页共享单台设备选择。切源时保留各页时间模式、月份和采集来源，清除模型、分类和分组，退出会话及标准化比较并重置表格。首次从本机切到设备时包含今天，当前日标为暂计。返回本机恢复默认的完整日范围。
+- [store](../../src/Web/src/store.ts) 收到同步结束事件后推进 `cloudRevision`。远程概览、模型比较和筛选候选需重新读取。[ReportTable](../../src/Web/src/ReportTable.vue) 通过修订识别过期分页，[useRead](../../src/Web/src/useRead.ts) 仅接受最后一次请求的响应。断开或设备身份失效时回到本机。
+- [柱状图](../../src/Web/src/Bars.vue)和[明细表](../../src/Web/src/Breakdown.vue)在合计模式隐藏 TPS 与命中率。[成本与缓存趋势](../../src/Web/src/Trends.vue)按远端分组显示，四项费用读取当前币种分项。旧版缺少分项时隐藏拆分。详见[查询与修订](statistics.md#查询与修订)。
+
+## 窗口与资源
+
 - 在 [Bridge](../../src/Desktop/Bridge) 区分只读和写入。相同只读请求可共享在途工作。[useRead](../../src/Web/src/useRead.ts)按调用者取消，隐藏、切源或卸载后丢弃过期响应。页面按需加载，采集时钟与计价由后端管理。
 - [钱包向导](../../src/Web/src/wallet/WalletWizard.vue)由供应商和钱包共用。仅打开时加载登录、历史对齐和预览界面。[创建供应商](../../src/Web/src/wallet/CreateSupplier.vue)与[登记到账](../../src/Web/src/wallet/LocalFunding.vue)分别按需加载。余额轮询直接调用后端。站点窗口进入 WPF 模态循环前先退出当前 WebView2 消息回调。取消、导航异常和退出后释放控件及暂存候选。
-- [同步界面](../../src/Web/src/sync)按需加载。只在已连接时显示设备汇总页，设备日数据与本机小时图、会话下钻分开。同步完成事件仅使同步状态、相关余额及设备视图失效。
+- 数据源选择器使用轻量的 reportDevices。只有「云同步 → 钱包管理」会自动查找可恢复钱包。报表缓存按可见修订、设备、世代和日期范围复用，最多三组，每组至多 4096 个日、用量和速度项。切换时取消旧请求，超限只读不缓存。
+- [同步界面](../../src/Web/src/sync)按需加载。连接后在「用量与成本」和「数据分析」显示数据源。远程日数据与本机小时图、会话下钻和实扣证据分开。同步结束会刷新远程报表、相关余额及设备清单。
 - [会话选择器](../../src/Web/src/SessionPicker.vue)以两行紧凑展示模型、起点、状态与指标，长字段省略并保留悬停全文。只读金额和悬停提示复用 [format.ts](../../src/Web/src/format.ts) 的四位向零截断，账本余额栏和托盘固定两位。编辑字段保留原精度。
 - [分钟图](../../src/Web/src/MinuteBars.vue)保持命中率柱的高度和主题色。告警短柱从零线向上占绘图区的 5%，最小 5 像素。上下文压缩优先显示橙色，缓存击穿用鲜红，大量未命中用暗红。零命中和只有压缩证据的分钟也显示告警，键盘与悬停都能查看原因。
 - 首屏稳定后，浏览器与宿主分别在约 2 秒、4 秒后申请一次工作集回收。过早隐藏会取消等待，短时恢复后补做未完成的部分。启动参数 `--no-startup-trim` 可关闭所有主动回收，仍保留挂起。

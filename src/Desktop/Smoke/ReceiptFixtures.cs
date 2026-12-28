@@ -19,6 +19,14 @@ internal partial class Shell
                 $"<table><thead><tr><th>时间</th><th>日志类型</th><th>费用</th><th>详情</th></tr></thead><tbody><tr><td>2020-12-25 12:00:00</td><td>充值</td><td></td><td>{line}</td></tr></tbody></table>";
             var html=profile?"""{"success":true,"data":{"id":22}}""":
                 "<main><form data-log-filter>日志类型<select><option>充值</option></select>全部时间<button type=button>搜索</button></form>"+row+"<p>共 1 条</p></main>";
+            if(narrowReceipts && !profile)html="""
+                <main><button onclick="document.body.innerHTML=''">搜索</button>
+                <div>日志类型<button role=combobox onclick="choices.hidden=false">全部类型</button>
+                <button>全部时间</button><button onclick="document.querySelector('section').hidden=false">搜索</button><button>重置</button></div>
+                <div id=choices hidden><button role=option onclick="document.querySelector('[role=combobox]').innerText='充值';choices.hidden=true">充值</button></div>
+                <section hidden>
+                """+row+"<p>共 1 条</p></section></main>";
+            if(path=="/wallet")html=BillingCards;
             if(segmentedReceipts && !profile)html=SegmentedList;
             if(subReceipts)html=SubPage(path);
             e.Response=web.Environment.CreateWebResourceResponse(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(html)),

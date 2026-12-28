@@ -13,7 +13,7 @@ const label=down?'切回本地钱包':props.action==='credit'?'补记历史充�
 const {id:providerId,currency}=props.account.provider
 const snapshot=computed(()=>props.account.snapshot)
 const target=ref(down?props.account.available.amount:''),past=ref(true)
-const through=computed(()=>past.value?snapshot.value.cutoff:snapshot.value.observedAt)
+const through=computed(()=>past.value?snapshot.value.cutoff:props.account.available.remote?.last?.at??snapshot.value.observedAt)
 function next(){
   const {revision:expectedRevision,periodId}=snapshot.value
   if(down)return review('previewDowngrade',{providerId,expectedRevision,opening:target.value||null})

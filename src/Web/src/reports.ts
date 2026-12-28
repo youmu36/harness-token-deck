@@ -3,7 +3,7 @@ import {date,hidden,state,type Report} from './store'
 export {useRead} from './useRead'
 export {sumMoney,compareMoney} from './format'
 
-export const defaults=()=>({source:null as string|null,provider:null as string|null,groupId:null as string|null,model:null as string|null,
+export const defaults=()=>({device:null as string|null,lineage:null as string|null,space:null as string|null,source:null as string|null,provider:null as string|null,groupId:null as string|null,model:null as string|null,
  mode:'7',month:'',includeToday:false,categories:[] as string[]})
 export type Filter=ReturnType<typeof defaults>
 export type Range=Pick<Report,'revision'|'from'|'to'|'through'|'pending'|'incomplete'>

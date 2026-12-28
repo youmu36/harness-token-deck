@@ -72,7 +72,8 @@ static partial class SyncChecks
         b.Fund("late","p",2,0,null,null);
         time.Step(86400);
         await target.RunAsync();await source.RunAsync();
-        check(a.DeviceView("p") is {Balance:91,Recalculated:-2,CalibrationDay:"2026-12-26"},
+        check(a.DeviceView("p") is {Balance:91,Recalculated:-2,CalibrationDay:"2026-12-26"} &&
+            a.Snapshot("p") is {Balance:91,Recalculated:-2,CalibrationDay:"2026-12-26"},
             "a late earlier receipt revises the difference, while later credits still increase balance");
         await Faults(root,time,check);
         a.DisconnectSync();

@@ -29,7 +29,9 @@ internal partial class Shell
         dialog.Title="只读核对充值 · "+site;
         read.Content="从当前页收集";
         abort.Content="停止读取";
-        var kind=isNew?"log":new Uri(url).AbsolutePath.Contains("redeem",StringComparison.Ordinal)?"activity":"order";
+        var wallet=isNew && new Uri(url).AbsolutePath.TrimEnd('/')=="/wallet";
+        Require(!wallet || intervals==null,"按月分段请使用通用日志页");
+        var kind=wallet?"wallet":isNew?"log":new Uri(url).AbsolutePath.Contains("redeem",StringComparison.Ordinal)?"activity":"order";
         using var stop=CancellationTokenSource.CreateLinkedTokenSource(ending.Token);
         using var close=ending.Token.Register(()=>Dispatcher.InvokeAsync(()=>{if(dialog.IsVisible)dialog.Close();}));
         CancellationTokenSource? reading=null;
@@ -39,6 +41,7 @@ internal partial class Shell
         {
             status.Text=kind switch
             {
+                "wallet"=>"请打开订单历史，清空搜索条件，使用每页 10 条。近期订单仅供核对。",
                 "log"=>"登录后进入使用日志，选择充值和日期并搜索。仅全部时间可作为全期依据。",
                 "order"=>"在「我的订单」中核对全部余额订单，收集后将转到最近活动。",
                 _=>"进入「兑换」的最近活动，核对到账。不会读取兑换码或嵌入的商城。"

@@ -48,7 +48,8 @@ static partial class SyncChecks
         await source.RunAsync();
         var view=owner.DeviceView("site");
         check(view is {TotalCredit:118,Credit:3,TotalSpent:1,Actual:1,PartialDays:1} && view.Paid["CNY"]==18 &&
-            older.Snapshot("site").Wallet is {Credit:18,TotalCredit:118},
+            older.Snapshot("site").Wallet is {Credit:3,PastCredit:115,TotalCredit:118} &&
+            owner.Snapshot("site").Wallet==older.Snapshot("site").Wallet,
             "no remote credits, payments or charges before the shared opening are counted twice");
         check(older.ExportMonth(link.WalletId,"2026-12").Days.Where(d=>d.Stream=="remoteDay").Single().Day=="2026-12-21",
             "old remote days outside the shared period remain private");

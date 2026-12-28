@@ -14,6 +14,7 @@ public sealed partial class Ledger
     }
     public SessionPage SessionCosts(Filter filter,CancellationToken cancel=default)
     {
+        Require(filter.Device==null,"会话明细仅在本机可用");
         lock(gate)return SessionPageFor(filter,null,cancel);
     }
 

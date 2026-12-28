@@ -5,7 +5,6 @@ import WalletSummary from './wallet/WalletSummary.vue'
 import {label,type LocalEdit,type Movement} from './movements'
 import StatementList from './StatementList.vue'
 import StatementDate from './StatementDate.vue'
-const DeviceReport=defineAsyncComponent(()=>import('./sync/DeviceReport.vue'))
 const WalletEdits=defineAsyncComponent(()=>import('./WalletEdits.vue'))
 const Remote=defineAsyncComponent(()=>import('./Remote.vue'))
 const WalletDiary=defineAsyncComponent(()=>import('./WalletDiary.vue'))
@@ -20,7 +19,6 @@ const remote=computed(()=>selected.value.mode==='remote')
 const frozen=computed(()=>selected.value.end!=null)
 const writable=computed(()=>!frozen.value&&provider.value.state==='active')
 const panes=computed(()=>['资金流水','日记账本',...(frozen.value||info.value.status==='replica'?[]:remote.value?['差额与实扣','补记记录']:['本地消费校准']),
-  ...(!frozen.value&&info.value.linked?['设备汇总']:[]),
   ...(writable.value&&account.value?.available.pending?['待核对']:[])])
 const edit=ref<LocalEdit>()
 watch(()=>account.value?.snapshot.periodId,()=>{picked.value='';section.value='资金流水'})
@@ -66,7 +64,6 @@ function closeRemote(){
     </div>
   </StatementList>
  </section>
- <section v-if="section==='设备汇总'" class="panel"><DeviceReport :key="provider.id" :provider="provider.id"/></section>
  <WalletDiary v-if="section==='日记账本'" :key="selected.id" :provider="provider" :selected="selected"/>
  <div class="row" v-if="section==='本地消费校准'&&writable"><button @click="edit={kind:'receipts'}">调整充值与赠送</button></div>
  <Remote v-if="remoteId||section==='待核对'||section==='本地消费校准'||(section==='资金流水'&&remote)"

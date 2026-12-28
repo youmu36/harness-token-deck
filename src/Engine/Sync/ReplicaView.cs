@@ -1,36 +1,93 @@
+using static Deck.Rules;
 namespace Deck;
 
 public sealed partial class Ledger
 {
-    // Query-only projection. A downloaded balance must never enter the local observation stream.
-    (decimal Balance,long At,string Source) ReplicaReading(WalletPeriod period)
+    // One projection per linked period. It never writes a downloaded reading to the site binding.
+    sealed class RemoteProjection(WalletPeriod period,SyncLink link)
     {
-        var original=period.Data.Last!;
-        if(syncSpace==null)return (original.Balance,original.At,"云端只读副本 · 已断开");
-        var rows=StreamRows("""
-            SELECT p.data FROM sync_peer_state p JOIN sync_link l USING(space,wallet)
-            WHERE p.space=$0 AND l.localPeriod=$1 AND NOT EXISTS(
-                SELECT 1 FROM sync_retired t WHERE t.space=p.space AND t.device=p.device AND t.lineage=p.lineage)
-            """,default,syncSpace,period.Id);
-        var states=rows.Select(r=>Unpack<CloudWallet>(r[0])).Where(w=>"replica:"+w.AccountRef==period.Account);
-        var latest=RemoteDays.Latest(states);
-        if(latest.Reading is {Balance:decimal value} found && found.ObservedAt>=original.At)
-            return (value,found.ObservedAt,latest.Conflict?"云端只读副本 · 待核对":"云端只读副本");
-        return (original.Balance,original.At,latest.Conflict?"云端只读副本 · 待核对":"云端只读副本 · 初始快照");
+        public readonly bool Replica=period.Replica;
+        public readonly long Revision=period.Revision,ReadingRevision=period.ReadingRevision;
+        public readonly string CutoffDay=Day(link.Cutoff!.Value,link.Offset);
+        readonly Dictionary<string,List<PublishedDay>> Days=[];
+        readonly HashSet<(string Device,string Lineage,string Day)> omitted=[];
+        public void Exclude(string device,string lineage,string day)=>omitted.Add((device,lineage,day));
+        readonly Dictionary<string,UsageAccumulator> Usage=[];
+        public readonly Dictionary<string,DeviceSummary> Summaries=[];
+        readonly List<(CloudWallet Wallet,string Alias)> readings=[];
+        public DeviceSummary Total=null!;
+        public string? Origin;
+        public void Observe(CloudWallet wallet,string alias)=>readings.Add((wallet,alias));
+        public bool Include(string device,string lineage,CloudDay day)
+        {
+            if(string.CompareOrdinal(day.Day,CutoffDay)<0)return false;
+            if(day.Stream=="usage")
+            {
+                // The ordinary usage stream is provider-wide. Never count a partial opening day
+                // from that stream as comparable evidence for this particular wallet period.
+                if(day.Day==CutoffDay)return false;
+                if(!Usage.TryGetValue(day.Day,out var totals))Usage[day.Day]=totals=new();
+                totals.Include(day);
+                return true;
+            }
+            if(!Days.TryGetValue(day.Day,out var list))Days[day.Day]=list=[];
+            list.Add(new(device,lineage,day));
+            return true;
+        }
+        public void Finish(DeviceSummary result)
+        {
+            Origin=readings.FirstOrDefault(x=>x.Wallet.ObservedAt==result.ObservedAt &&
+                x.Wallet.Balance==result.Balance).Alias;
+            decimal? estimate=null;
+            long missing=0;
+            foreach(var day in Days.Keys.Union(Usage.Keys))
+            {
+                var rows=Days.GetValueOrDefault(day)??[];
+                var use=Usage.GetValueOrDefault(day)??new();
+                var view=DayMerge.Aggregate(rows,[],use,false);
+                decimal? value=use.LiveCost.TryGetValue(link.Unit,out var cost)?cost:null;
+                var unknown=use.LiveUnknown;
+                if(day==CutoffDay || rows.Count>0 && !rows.Any(x=>omitted.Contains((x.Device,x.Lineage,day))))
+                {
+                    // The wallet carries current-period estimates even before the next statistics
+                    // publication. An exclusion on a full day instead uses filtered source rows.
+                    var money=rows.Where(x=>!omitted.Contains((x.Device,x.Lineage,day))).Select(x=>x.Value.Money!).ToArray();
+                    value=money.Any(x=>x.Estimate!=0) || day!=CutoffDay && value==0?money.Sum(x=>x.Estimate):null;
+                    unknown=money.Sum(x=>x.Missing);
+                }
+                if(value!=null)estimate=(estimate??0)+value;
+                missing+=unknown;
+                Summaries[day]=view with {Estimate=value,Unknown=unknown};
+            }
+            Total=result with {Estimate=estimate,Unknown=missing,
+                Difference=Days.ContainsKey(CutoffDay) || estimate!=result.Estimate || missing!=0 || period.Data.CounterInterrupted?null:result.Difference};
+            Days.Clear();Usage.Clear();omitted.Clear();readings.Clear();
+        }
+    }
+    readonly Dictionary<string,RemoteProjection> remoteViews=[];
+    internal long RemoteProjectionReads {get;private set;}
+    SyncLink? ActiveLink(WalletPeriod p)=>p.End==null && syncSpace!=null &&
+        One("SELECT data FROM sync_link WHERE space=$0 AND localPeriod=$1",syncSpace,p.Id) is string json
+        ?Unpack<SyncLink>(json):null;
+    RemoteProjection? SharedRemote(WalletPeriod p,CancellationToken cancel=default)
+    {
+        if(!p.Remote || p.End!=null || syncSpace==null)return null;
+        cancel.ThrowIfCancellationRequested();
+        if(remoteViews.TryGetValue(p.Id,out var hit) && hit.Revision==p.Revision &&
+            hit.ReadingRevision==p.ReadingRevision)return hit;
+        if(ActiveLink(p) is not {} link)return null;
+        var view=new RemoteProjection(p,link);
+        view.Finish(ReadDevices(p.Provider,null,null,null,cancel,view));
+        RemoteProjectionReads++;
+        if(remoteViews.Count>=24)remoteViews.Remove(remoteViews.Keys.First());
+        return remoteViews[p.Id]=view;
     }
 
-    DeviceSummary? ReplicaTotals(WalletPeriod p,CancellationToken cancel)
-    {
-        if(syncSpace==null || One("SELECT 1 FROM sync_link WHERE space=$0 AND localPeriod=$1",syncSpace,p.Id)==null)
-            return null;
-        return ReadDevices(p.Provider,null,null,null,cancel,replicaOnly:true);
-    }
-
-    static Wallet ReplicaWallet(DeviceSummary view,Wallet fallback,decimal balance)
+    static Wallet SharedWallet(DeviceSummary view,decimal balance)
     {
         var credit=view.TotalCredit??view.Credit;
         var spent=view.TotalSpent??view.Actual??0;
         return new(0,credit-view.Credit,spent-(view.Actual??0),view.Credit,view.Gift,view.Actual??0,
-            Missing:fallback.Missing,ObservedBalance:balance);
+            Missing:view.Unknown,ObservedBalance:balance);
     }
 }

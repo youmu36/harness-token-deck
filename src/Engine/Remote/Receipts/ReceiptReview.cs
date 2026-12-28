@@ -84,9 +84,7 @@ public sealed partial class Ledger
                 item.Gift>=0 && (item.Amount==null || item.Gift<=item.Amount) &&
                 (item.Review || item.Kind=="excluded" || item.Amount>0 && item.Kind is "credit" or "mixed" or "gift"),
                 "请核对到账金额、赠送与实付币种");
-            var key=$"{item.Source}:{item.At}:"+(item.Amount==null?"":item.Amount.Value.ToString("G29",System.Globalization.CultureInfo.InvariantCulture));
-            var index=counts[key]=counts.GetValueOrDefault(key)+1;
-            var reference=item.Reference??key+":"+index;
+            var reference=RemoteClient.ReceiptKey(item,counts);
             list.Add(item with {Reference=reference});
         }
         lock(gate)

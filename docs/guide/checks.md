@@ -33,8 +33,34 @@ pwsh -NoProfile -File tools/smoke.ps1 -Scenario memory
 pwsh -NoProfile -File tools/smoke.ps1 -Scenario early-memory
 ~~~
 
-sessions 检查两处翻页、切换范围、折叠时无额外读取、筛选和窄屏。wallet-v2 检查开账、暂存、混合到账、两站模拟列表、实付币种调整、跨月、连续两次余额失败、授权失效及重登。sync 窗口在模拟目录检查首次拉取、共享开关、共同余额、取消和断开，另用第二个合成账本验证从备份建钱包、导入价格组、日用量筛选和来源流水。引擎组额外用隔离的普通目录执行两个节点的 OneDrive 文件夹协议往返。安装脚本检查使用合成目录，不注册本机启动项。真实站点和真实微软登录需分别记录，模拟结果不能替代。
+sessions 检查两处翻页、切换范围、折叠时无额外读取、筛选和窄屏。wallet-v2 检查开账、暂存、混合到账、两站模拟列表、实付币种调整、跨月、连续两次余额失败、授权失效及重登。sync 窗口在模拟目录检查首次拉取、共享开关、共同余额、取消和断开，另用第二个合成账本验证从备份建钱包、导入价格组、日用量筛选和来源流水，并在两个报表页切源检查柱状图、成本折线、缓存、TPS、性价比和合计范围。同步组还会输出 30 天合成会话与分支摘要的压缩体积，供评估额外空间。引擎组额外用隔离的普通目录执行两个节点的 OneDrive 文件夹协议往返。安装脚本检查使用合成目录，不注册本机启动项。真实站点和真实微软登录需分别记录，模拟结果不能替代。
 
 旧库定向测试可用 dotnet run --project tests/Checks -- --sqlite <本机可信的旧版库路径> --group wallet。仅测试进程加载该库。日常按需用 python -X utf8 tools/lint-docs.py 检查文档。
+
+## 双机报表回归
+
+开发时按改动选择下列检查。双端先后顺序及差异排查见[两台设备已有用量时怎么同步](statistics.md#两台设备已有用量时怎么同步)。
+
+| 修改范围 | 验证入口与判据 |
+| --- | --- |
+| 已有数据首次共享、重复同步 | [TwoExistingLedgers](../../tests/Checks/Sync/TwoExistingLedgers.cs) 在两个隔离账本先建立跨月历史，再用同一个普通目录运行两个文件夹客户端。检查首次只拉取、双向增量、无变更零传输、本机事实条数和双方图表 |
+| 查询、分片和隐私 | [PeerReportChecks](../../tests/Checks/Sync/PeerReportChecks.cs) 核对三台设备、同名别名、混合币种、旧分片、撤销授权、迟到速度和过期分页。跨设备合计不应返回命中率或 TPS |
+| 存储评估 | [ReportSizeChecks](../../tests/Checks/Sync/ReportSizeChecks.cs) 以 30 天合成样本比较压缩体积，不访问个人账本，不上传会话。结果不含历史版本累积和 OneDrive 元数据 |
+| 展示与切换 | [CloudScenarios](../../src/Desktop/Smoke/CloudScenarios.cs) 验证两天的柱图和成本折线、筛选、缓存、速度和性价比。切到合计再返回分析仍应看到此前的单台设备 |
+
+~~~powershell
+pwsh -NoProfile -File tools/build.ps1 -Group sync -Offline
+pwsh -NoProfile -File tools/build.ps1 -Group reports -Offline
+npm.cmd --prefix src/Web run build
+pwsh -NoProfile -File tools/smoke.ps1 -Scenario sync
+~~~
+
+## 共享钱包和到账回归
+
+- `sync` 中的[远程钱包互通](../../tests/Checks/Sync/RemoteExchangeChecks.cs)对比两台授权设备及一台只读设备的快照、余额、日账和流水。检查后到读数、历史补记、排除与恢复、只读副本不转发。连续读取余额不应再次合并历史。[体积测试](../../tests/Checks/Sync/ReportSizeChecks.cs)另测 30 天、每天 10、100、500 笔结算，每天更新一次或三次的最新月片和累计字节。
+- `wallet` 的[模拟接口](../../tests/Checks/ReceiptChecks.cs)检查 201 条订单、待付款转成功、相同金额不同订单、数字字符串、日志、兑换和人工更正。`scheduling` 验证独立队列及重启。`wallet-v2` 在隔离 WebView2 中核对原生与自定义筛选、订单卡片和活动区。
+- `storage` 的[自动选组回归](../../tests/Checks/ReleaseChecks.cs)只独占合成配置。核实默认与命名供应商在五分钟复查时失败，释放后下一轮恢复，锁定中的请求只保留一次且不扣费。
+
+## 安装包交付
 
 准备推送 GitHub 时在最终代码上运行一次 tools/build.ps1 -Long，需要交付本地安装包时在同一次运行加 -Package。失败后复查受影响的步骤。测试使用隔离数据和模拟站点。安装版与试用版分别启动并核对默认目录。只向 GitHub Release 附加 Setup EXE，不生成便携 ZIP。源码仓库禁止提交安装包、个人配置、账本或测试记录。

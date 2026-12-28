@@ -58,6 +58,105 @@ static class ReceiptChecks
         check(db.WalletOf("n").Balance==9.5m,"link doesn't re-credit");
         var sub=await SubAccount(db,time,check,reject);
         await Reconcile(db,time,b,sub,check);
+        await Recent(db,time,check,reject);
+    }
+
+    static async Task Recent(Ledger db,ManualClock time,Action<bool,string> check,Action<Action,string> reject)
+    {
+        foreach(var bad in new[]{"1,200"," 1.5","5e-3","0.00000000000000000000000000001","1.2.3","NaN"})
+            reject(()=>RemoteClient.ReceiptAmount(JsonSerializer.SerializeToElement(new {amount=bad}),"amount"),
+                "malformed receipt amount rejected "+bad);
+        void Open(string provider,bool sub)
+        {
+            db.Create(new(provider,provider,"USD"));
+            var connection=db.PrepareBinding(provider,sub?"sub2api 账户":"New API",
+                sub?"https://sub.vankit.top":"https://moyuu.cc",sub?null:"42");
+            var candidate=db.StageWallet(connection,sub?new(db.Now,80,AccountId:42):new(db.Now,80,0,500000));
+            var preview=db.PreviewUpgrade(new(provider,candidate.Revision,candidate.CandidateId,new("skip"),new("skip")));
+            db.ConfirmWallet(new(preview.PreviewId,Ledger.Id()));
+        }
+        Open("orders",false);
+        long start=db.Now;
+        time.Step(60);
+        var at=db.Now-5000;
+        int pages=0;
+        bool pending=true,duplicate=false;
+        using var site=new HttpClient(new Http(req=>
+        {
+            var page=int.Parse(req.RequestUri!.Query.Split('=')[1].Split('&')[0]);
+            pages++;
+            var items=Enumerable.Range(1+(page-1)*100,page==3?1:100).Select(i=>new
+            {
+                id=duplicate?1:i,status=i==201 && pending?"pending":"success",user_id=42,
+                trade_no="demo-"+i,payment_provider="epay",amount="5.125",money="34.01",currency="CNY",
+                complete_time=(i>=200?at:start-10000)/1000
+            }).ToArray();
+            return new {success=true,data=new {page,total=201,items}};
+        }));
+        var api=new RemoteClient(site,_=>"fixture");
+        var b=db.Remote("orders")!;
+        var next=new Reading(db.Now,89.25m,1,500000);
+        var batch=await api.Deposits(b,next,start,default);
+        check(pages==3 && batch.Items is [{Amount:5.125m,Paid:34.01m,Unit:"CNY"}],"three order pages, exact decimal strings and pending payment excluded");
+        pending=false;
+        db.Observe(b,next);
+        time.Step(30);
+        var run=db.ClaimReceipt()!;
+        async Task Finish(ReceiptRun active)=>db.FinishReceipt(active,await api.Deposits(active.Binding,active.Through,active.From,default));
+        await Finish(run);
+        check(db.Snapshot("orders") is {Wallet.Credit:10.25m,Balance:89.25m,Receipts.State:"applied"} &&
+            db.Snapshot("orders").PaidByUnit["CNY"]==68.02m,"two distinct equal orders, payment transition and simultaneous charge");
+        var receipt=db.Observations("orders").First(f=>f.Mark!=null).Observation;
+        db.Annotate(receipt.Id,new("赠送"));
+        db.ReviewRecent("orders");await Finish(db.ClaimReceipt()!);
+        check(db.Snapshot("orders").Wallet is {Credit:5.125m,Gift:5.125m} && db.Snapshot("orders").PaidByUnit["CNY"]==34.01m,
+            "recheck does not replace manual classification or count duplicate money");
+        duplicate=true;
+        try {await api.Deposits(b,next,start,default);throw new Exception("duplicate page accepted");}
+        catch(InvalidDataException ex){check(ex.Message=="订单凭据重复","page mutation cannot re-credit a receipt");}
+
+        Open("log",false);
+        time.Step(60);
+        var logTime=db.Now/1000-5;
+        using var logs=new HttpClient(new Http(req=>req.RequestUri!.AbsolutePath.Contains("topup")?
+            new {success=true,data=new {items=Array.Empty<object>(),total=0}}:
+            new {success=true,data=new {items=new[]{new {type=1,user_id=42,created_at=logTime,
+                content="使用在线充值成功，充值金额: ＄6.125 额度，支付金额：42.00"}},total=1}}));
+        db.Observe(db.Remote("log")!,new(db.Now,85.125m,1,500000));
+        time.Step(30);
+        var request=db.ClaimReceipt()!;
+        db.FinishReceipt(request,await new RemoteClient(logs,_=>"fixture").Deposits(request.Binding,request.Through,request.From,default));
+        check(db.Snapshot("log") is {Wallet.Credit:6.125m,PaidByUnit.Count:0,Receipts.State:"applied"},
+            "Moyuu verified account log matches the gross amount, never assumes payment currency");
+
+        Open("late-currency",false);
+        time.Step(60);
+        var payment=new Deposit("new:delayed",db.Now-5000,4,"New API 订单 · epay");
+        db.Observe(db.Remote("late-currency")!,new(db.Now,84,0,500000));
+        time.Step(30);
+        db.FinishReceipt(db.ClaimReceipt()!,new("42",[payment],"ok"));
+        check(db.Snapshot("late-currency") is {Wallet.Credit:4,PaidByUnit.Count:0},"missing payment does not prevent a verified credit");
+        for(int i=0;i<2;i++)
+        {
+            db.ReviewRecent("late-currency");
+            db.FinishReceipt(db.ClaimReceipt()!,new("42",[payment with {Paid=28,Unit="CNY"}],"ok"));
+        }
+        check(db.Snapshot("late-currency").PaidByUnit["CNY"]==28 && db.Snapshot("late-currency").Wallet.Credit==4,
+            "late payment enriches the same untouched order once");
+
+        Open("codes",true);
+        time.Step(60);
+        var now=time.GetUtcNow().AddSeconds(-5);
+        using var codes=new HttpClient(new Http(req=>req.RequestUri!.AbsolutePath.Contains("orders")?
+            new {code=0,data=new {items=Array.Empty<object>(),total=0}}:
+            new {code=0,data=new {items=new[]{new {id=12,type="balance",status="used",used_by=42,value="6.125",used_at=now}},total=1}}));
+        db.Observe(db.Remote("codes")!,new(db.Now,86.125m,AccountId:42));
+        time.Step(30);
+        var job=db.ClaimReceipt()!;
+        db.FinishReceipt(job,await new RemoteClient(codes,_=>"fixture").Deposits(job.Binding,job.Through,job.From,default));
+        check(db.Snapshot("codes") is {Wallet.Credit:6.125m,PaidByUnit.Count:0,Receipts.State:"applied"} &&
+            db.Observations("codes").Any(f=>f.Observation.Proof?.Contains("默认充值")==true),
+            "a verified Vankit redemption is editable provisional credit, with unknown payment");
     }
 
     static async Task<Binding> SubAccount(Ledger db,ManualClock time,Action<bool,string> check,Action<Action,string> reject)
@@ -78,8 +177,8 @@ static class ReceiptChecks
                 "/api/v1/auth/refresh"=>new{access_token="renewed",refresh_token="rotated",expires_in=3600},
                 "/api/v1/auth/me" when req.Headers.Authorization?.Parameter is "initial" or "renewed"=>new{id=owner,balance=10,total_recharged=50},
                 "/api/v1/payment/orders/my"=>new{total=2,items=new[]{
-                    new{id=1,user_id=8,order_type="balance",status="COMPLETED",amount=5m,bonus_amount=1,pay_amount=20,currency="CNY",completed_at=timestamp},
-                    new{id=2,user_id=8,order_type="subscription",status="COMPLETED",amount=4m,bonus_amount=0,pay_amount=20,currency="CNY",completed_at=timestamp}}},
+                    new{id=1,user_id=8,order_type="balance",status="COMPLETED",amount="5.0",bonus_amount="1",pay_amount="20",currency="CNY",completed_at=timestamp},
+                    new{id=2,user_id=8,order_type="subscription",status="COMPLETED",amount="4.0",bonus_amount="0",pay_amount="20",currency="CNY",completed_at=timestamp}}},
                 "/api/v1/redeem/history"=>new{total=2,items=new[]{
                     new{id=3,used_by=8,type="balance",status="used",value=5m,used_at=timestamp},
                     new{id=4,used_by=8,type="balance",status="used",value=.25m,used_at=timestamp}}},

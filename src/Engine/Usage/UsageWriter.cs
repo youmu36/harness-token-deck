@@ -20,7 +20,15 @@ public sealed partial class Ledger
         if(!history && old.AutoGroup)
         {
             round??=BeginRound(old);
-            if(round!=null)CheckBatch(old,batch.Items,round);
+            if(round!=null)
+            {
+                CheckBatch(old,batch.Items,round);
+                if(round.Stamp!=ConfigurationStamp?.Invoke(old) && BeginRound(old) is {} fresh)
+                {
+                    round=fresh with {Floor=round.Floor};
+                    CheckBatch(old,batch.Items,round);
+                }
+            }
         }
         Write(() =>
         {

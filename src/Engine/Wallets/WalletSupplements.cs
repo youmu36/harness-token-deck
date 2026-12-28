@@ -64,5 +64,6 @@ public sealed partial class Ledger
         if(v.Delta==0 && data==state.Data)return;
         Run("UPDATE wallet_period SET data=$0 WHERE id=$1",Pack(data),state.Id);
         Revise(state.Provider);
+        if(ActiveLink(state) is {} link)CaptureFields(link);
     }
 }

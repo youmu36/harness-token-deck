@@ -137,7 +137,7 @@ public static class DayMerge
             foreach(var day in totals.LiveDays)
                 if(!covered.Contains(day))incomplete.Add(day);
         }
-        var comparable=actual!=null && conflicts==0 && totals.LiveUnknown==0 && incomplete.Count==0 &&
+        var comparable=actual!=null && !estimateOnly && conflicts==0 && totals.LiveUnknown==0 && incomplete.Count==0 &&
             totals.LiveDays.SetEquals(covered);
         return new(totals.Tokens,totals.Requests,totals.Unknown,totals.Rate,totals.Tps,totals.Cost,balance,actual,
             estimate,comparable?actual-estimate:null,pending,spent-pending,credit,gift,paid,incomplete.Count,conflicts,

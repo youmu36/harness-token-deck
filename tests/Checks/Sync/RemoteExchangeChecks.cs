@@ -66,16 +66,47 @@ static partial class SyncChecks
         var uploaded=c.LastHead(c.Identity!,c.Identity!.Device,c.Identity.Lineage)!.Wallets.Single();
         check(uploaded.Balance==null && uploaded.ObservedAt==0 && uploaded.Hint==null,"replica never re-exports a downloaded balance or identity");
         await second.RunAsync();
+        var shared=b.Snapshot("site");
+        Console.WriteLine($"Authorized B balance {shared.Balance}, credit {shared.Wallet.TotalCredit}, charged {shared.Actual}, merged {b.DeviceView("site").Balance}");
+        check(shared is {Balance:85,Actual:5,Wallet.TotalCredit:110,Wallet.TotalSpent:25} &&
+            shared.PaidByUnit.GetValueOrDefault("CNY")==68 && b.BalanceValue("site").Amount==85 &&
+            b.Remote("site")!.Last!.Balance==80 && b.Wallets().Accounts.Single(x=>x.Provider.Id=="site").Today.Amount==5 &&
+            b.DiaryMonth("site","2026-12",true).Single() is {Income:10,Expense.Amount:5},
+            "authorized wallet uses the shared account day and newest balance without changing polling evidence");
+        var reads=b.RemoteProjectionReads;
+        for(int i=0;i<20;i++)_ = b.BalanceValue("site");
+        check(reads==b.RemoteProjectionReads && b.StatementPage("site","2026-12-26",true,0).SharedDay is {Income:10,Expense.Amount:5},
+            "warm balance bar reuses the merged wallet, statement shows shared totals separately from local evidence");
         void TopUp(Ledger db,decimal target)
         {
             var period=db.Period("site");
             var view=db.PreviewSupplement(new("site",period.Id,period.Revision,"credit",period.Start,target));
             db.ConfirmWallet(new(view.PreviewId,Ledger.Id()));
         }
+        void Usage(Ledger db,string name,long input)
+        {
+            db.Configure("Codex",Scenario.Folder(root,name),true,false,true);
+            db.Model("m","待分组",Scenario.Standard);
+            db.Switch("Codex",db.Publish("site","A",1,["m"]).Id);
+            time.Step(1);
+            db.Live("Codex",new(name,name,"m",db.Now,new(input,0,0,0)));
+        }
+        Usage(a,"shared-office",6000000);Usage(b,"shared-home",4000000);
         TopUp(a,125);TopUp(b,125);
         await second.RunAsync();await first.RunAsync();await second.RunAsync();
         check(a.DeviceView("site").TotalCredit==135 && b.DeviceView("site").TotalCredit==135 &&
             a.SyncConflicts().Length==0,"two real nodes setting the same remote history keep one amount despite different local openings");
+        time.Step(60);
+        b.Observe(b.Remote("site")!,new(b.Now,75,25,500000));
+        await second.RunAsync();await first.RunAsync();await copy.RunAsync(pullOnly:true);
+        check(new[]{a,b,c}.All(db=>db.Snapshot("site") is {Balance:75,Wallet.TotalCredit:135,Estimate:20,Difference:null}) &&
+            a.Remote("site")!.Last!.Balance==85 && c.Remote("site")==null,
+            "a newer reading converges on both writers and the replica without forwarding it");
+        var device=b.Identity!;
+        a.ExcludeUsage(device.Device,device.Lineage,"Codex","2026-12-26","2026-12-26",true);
+        check(a.Snapshot("site") is {Estimate:12,Balance:75,Wallet.TotalCredit:135},"source exclusion affects estimates only");
+        a.ExcludeUsage(device.Device,device.Lineage,"Codex","2026-12-26","2026-12-26",false);
+        check(a.Snapshot("site").Estimate==20,"restoring the source invalidates the wallet cache");
         b.ChangeState("site",null,"archived");
         check(b.SyncLinks().Length==0,"archiving suspends the cloud scope in the same transaction");
     }

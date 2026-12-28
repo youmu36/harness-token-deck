@@ -9,16 +9,17 @@ public sealed partial class Ledger
         {
             var (from,until)=Range(filter);
             var start=from.ToString("yyyy-MM-dd");var end=until.AddDays(-1).ToString("yyyy-MM-dd");
-            var info=Status(start,end);
+            var devices=ReadDevices(filter,start,end,cancel);
+            var info=devices?.Info??Status(start,end);
             var result = new Report(new(), [], [], [], [],start,end)
             {
-                Revision=info.Revision,Through=info.Through,Pending=info.Pending,Incomplete=info.Incomplete,
+                Dimensions=devices?.Dimensions,Revision=info.Revision,Through=info.Through,Pending=info.Pending,Incomplete=info.Incomplete,
                 Page=filter.Revision!=null && filter.Revision!=info.Revision?0:Math.Clamp(filter.Page,0,100000)
             };
             for (var date = from; date < until; date = filter.Mode == "year" ? date.AddMonths(1) : date.AddDays(1))
                 result.Periods.Add(date.ToString(filter.Mode == "year" ? "yyyy-MM" : "yyyy-MM-dd"), new());
             var historical=new HashSet<string>();
-            var units=filter.Analysis && filter.Topic!="缓存"?Rows("SELECT id,data FROM providers")
+            var units=devices==null && filter.Analysis && filter.Topic!="缓存"?Rows("SELECT id,data FROM providers")
                 .ToDictionary(r=>(string)r[0]!,r=>Unpack<Provider>(r[1]).Currency):[];
             // The compact view ranks amounts only, without constructing per-model timing and coverage objects.
             Dictionary<string,decimal> ranked=[];
@@ -37,12 +38,11 @@ public sealed partial class Ledger
                     if(list.Count>25)list.RemoveAt(25);
                 }
             }
-            foreach (var r in PublishedRows(filter,result.From,result.To,false,cancel))
+            var lines=devices==null?LocalReportLines(filter,start,end,cancel):devices.Rows.OrderBy(x=>x.Model,StringComparer.Ordinal);
+            foreach(var (day,model,provider,group,history,t,currency,_) in lines)
             {
-                var group=(string)r[3]!;
-                var t = filter.Overview?ReportRow(r[4]):Unpack<Totals>(r[4]); var day = (string)r[0]!;
+                cancel.ThrowIfCancellationRequested();
                 result.Total.Merge(t);
-                var model=(string)r[2]!;
                 if(model!=lastModel)
                 {
                     Rank();ranked.Clear();lastModel=model;ordinal++;result.ModelCount++;
@@ -56,16 +56,15 @@ public sealed partial class Ledger
                 if(!filter.Overview || filter.Analysis)Bucket(result.Groups,group).Merge(t);
                 if (filter.Analysis)
                 {
-                    var provider=(string)r[5]!;
                     Bucket(result.Providers,provider).Merge(t);
-                    if (!filter.Overview && (long)r[6]! != 0) historical.Add(provider);
+                    if (!filter.Overview && history) historical.Add(provider);
                     if(!result.Trends.TryGetValue(group,out var series)) result.Trends[group]=series=[];
                     if(!series.TryGetValue(day,out var point))series[day]=point=filter.Topic=="缓存"?new CachePoint():new CostPoint();
                     point.Add(t);
                     if(t.Unknown>0 && filter.Topic!="缓存")
                     {
                         if(!result.MissingByDay.TryGetValue(day,out var missing))result.MissingByDay[day]=missing=[];
-                        missing.Add(units.GetValueOrDefault(provider,""));
+                        missing.Add(currency??units.GetValueOrDefault(provider,""));
                     }
                 }
                 Bucket(result.Periods, filter.Mode == "year" ? day[..7] : day).Merge(t);

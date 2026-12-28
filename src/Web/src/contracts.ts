@@ -71,7 +71,17 @@ export type Point = {
   covered?: number
   samples?: number
 }
+export type ReportDimensions = {
+  providers: Record<string,string>
+  groups: Record<string,string>
+  models: string[]
+  components: Record<string,string[]>
+  hasComponents: boolean
+  partial: boolean
+  devices: number
+}
 export type Report = {
+  dimensions?: ReportDimensions | null
   modelCount: number
   missingByDay: Record<string, string[]>
   ranking: Record<string, { model: string; amount: string }[]>
@@ -106,6 +116,13 @@ export type WalletMode = 'local' | 'remote'
 export type PeriodOption = {id:string; mode:WalletMode; start:number; end:number|null; closingBalance:string|null}
 export type WalletSnapshot = {
   linked:boolean
+  calibrationDay:string|null
+  recalculated:string
+  partialDays:number
+  conflicts:number
+  creditConflict:boolean
+  spendConflict:boolean
+  syncPending:boolean
   providerId:string
   periodId:string
   mode:WalletMode

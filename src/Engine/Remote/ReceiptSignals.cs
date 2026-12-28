@@ -88,8 +88,8 @@ public sealed partial class Ledger
     internal void FinishReceipt(ReceiptRun run,ReceiptBatch? batch,string? issue=null)=>Write(()=>
     {
         if(!ReceiptCurrent(run))return;
-        var applied=batch!=null && ApplyReceiptBatch(run,batch);
-        var message=applied?null:issue??"暂未找到完整凭据，请手动核对到账";
+        var message=batch!=null?ApplyReceiptBatch(run,batch):issue??"暂未找到完整凭据，请手动核对到账";
+        var applied=message==null;
         Run("UPDATE receipt_run SET state=$0,issue=$1 WHERE id=$2",applied?"applied":"review",message,run.Id);
         var b=Remote(run.Binding.Provider)!;
         Put("binding:"+b.Provider,b with {DetailState=message??"已核对近期到账"});

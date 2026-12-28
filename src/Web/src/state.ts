@@ -59,7 +59,7 @@ export const catalog = reactive<Catalog>({
 export const publication = ref<{ revision: number; days: string[]; official: boolean; pending: boolean }>()
 export const current = computed(() => state.sources.find((x) => x.name === source.value)),
   visible = computed(() => state.sources.filter((x) => x.visible))
-export const names = ['用量账本', '价格与模型', '供应商与钱包', '数据统计与分析', '跨设备汇总', '设置']
+export const names = ['用量账本', '价格与模型', '供应商与钱包', '数据统计与分析', '云同步', '设置']
 export const loginState = reactive({
   provider: '',
   kind: '',

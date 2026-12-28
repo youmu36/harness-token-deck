@@ -7,10 +7,8 @@ import SyncRun from './SyncRun.vue'
 import { useCloud, modeName, type CloudWallet, type Link } from './cloud'
 
 const PricingTransfer = defineAsyncComponent(() => import('./PricingTransfer.vue'))
-const DeviceUsage = defineAsyncComponent(() => import('./DeviceUsage.vue'))
 const WalletLink = defineAsyncComponent(() => import('./WalletLink.vue'))
 const CloudSettings = defineAsyncComponent(() => import('./CloudSettings.vue'))
-const DeviceReport = defineAsyncComponent(() => import('./DeviceReport.vue'))
 const ConflictReview = defineAsyncComponent(() => import('./ConflictReview.vue'))
 const DevicePolicy = defineAsyncComponent(() => import('./DevicePolicy.vue'))
 const { status, loading, busy, saving, command, reload } = useCloud(true)
@@ -19,8 +17,8 @@ const section = ref('钱包管理')
 const restoring = ref('')
 const backups = useRead<CloudWallet[]>('syncWallets')
 const available = computed(() => backups.data.value?.filter(w => !status.value?.links.some(l => l.walletId===w.walletId)) ?? [])
-watch([cloudRevision,hidden,()=>status.value?.identity?.space],()=>{
-  if (hidden.value || !status.value?.identity) return backups.cancel()
+watch([section,cloudRevision,hidden,()=>status.value?.identity?.space],()=>{
+  if (section.value!=='钱包管理' || hidden.value || !status.value?.identity) return backups.cancel()
   void backups.read({provider:''})
 },{immediate:true})
 const linking = ref('')
@@ -29,7 +27,7 @@ const rows = computed(() => wallets.value.map(w => ({
 })).filter(w => w.state === 'active' || w.link).sort((a,b) => Number(!!b.link) - Number(!!a.link)))
 watch(() => status.value?.identity?.space, () => { section.value = '钱包管理'; restoring.value = linking.value = '' })
 async function upgrade(link: Link) {
-  if (await ask('钱包页将合并其他设备的账目。下次同步会备份本机当前期间的逐笔收支、校准金额和时间，不上传备注、密钥或会话。请先升级其他设备。','启用钱包备份','启用备份'))
+  if (await ask('钱包页将合并其他设备的账目。下次同步会备份本机当前期间的按日消费、逐笔到账和校准，不上传备注、密钥或会话。请先升级其他设备。','启用钱包备份','启用备份'))
     await command('syncUpgradeBackup',{provider:link.provider,walletId:link.walletId},'已启用备份，请点「立即同步」')
 }
 async function disable(link: Link) {
@@ -59,11 +57,9 @@ async function disable(link: Link) {
   </section>
   <template v-if="status?.identity">
     <div class="tabs">
-      <button v-for="s in ['钱包管理','设备用量','计价设置','设备汇总']" :key="s" :class="{active:section===s}" @click="section=s">{{s}}</button>
+      <button v-for="s in ['钱包管理','计价设置']" :key="s" :class="{active:section===s}" @click="section=s">{{s}}</button>
     </div>
-    <DeviceReport v-if="section==='设备汇总'" :current="status" />
-    <DeviceUsage v-else-if="section==='设备用量'" />
-    <PricingTransfer v-else-if="section==='计价设置'" :status="status" @settings="mode='settings'" />
+    <PricingTransfer v-if="section==='计价设置'" :status="status" @settings="mode='settings'" />
     <section v-else class="panel stack">
       <div class="spread wrap"><h2>已共享 {{ status.links.length }} 个钱包</h2><small>{{ status.devices.length }} 台其他设备</small></div>
       <template v-if="available.length">

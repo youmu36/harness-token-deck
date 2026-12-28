@@ -74,14 +74,22 @@ public sealed partial class Ledger
 
     DisplayBalance Available(string provider,Binding? binding,Func<decimal> local)
     {
+        if(syncSpace!=null && Period(provider) is {Remote:true} state && SharedRemote(state) is {} view)
+        {
+            var source=state.Replica?"云端只读副本":"共享站点余额";
+            if(view.Total.BalanceConflict)source+=" · 读数冲突待复核";
+            else if(view.Origin!=null)source+=" · "+view.Origin;
+            else source+=" · 暂无新读数";
+            if(binding?.Stale==true && view.Origin=="本机")source+=" · 已过期";
+            return new(view.Total.Balance??state.Data.Last!.Balance,source,binding==null?state.Data.Site:null);
+        }
         if(binding?.Last is {} reading)return new(reading.Balance,binding.Stale?"远程 · 已过期":"远程");
         if(One("SELECT status FROM wallet_state WHERE provider=$0",provider) is string status && status!="local")
         {
             var period=Period(provider);
             if(period.Replica)
             {
-                var replica=ReplicaReading(period);
-                return new(replica.Balance,replica.Source);
+                return new(period.Data.Last!.Balance,"云端只读副本 · 已断开");
             }
             return new(period.Data.Last!.Balance,"远程 · 待登录",period.Data.Site);
         }

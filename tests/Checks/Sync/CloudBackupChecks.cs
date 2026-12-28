@@ -27,7 +27,7 @@ static partial class SyncChecks
         var link=a.ConfirmLink(a.PreviewLink("private-supplier","共享账户").PreviewId,"new");
         var first=new SyncCoordinator(a,store);
         await first.RunAsync();
-        var json=string.Join("",store.Files.Values.Select(bytes=>Encoding.UTF8.GetString(bytes)));
+        var json=string.Join("",store.Files.Values.Select(bytes=>Encoding.UTF8.GetString(bytes.AsSpan().StartsWith(ReportCompression.Prefix)?ReportCompression.UnpackPart(bytes):bytes)));
         check(!json.Contains("private-") && !json.Contains("private.example") && json.Contains("测试价格组") &&
             json.Contains("72.123456789") && json.Contains("本地消费"),"backup contains exact postings and no local IDs, credentials, URLs, session labels or notes");
 
@@ -61,7 +61,7 @@ static partial class SyncChecks
                 b.Wallets().Accounts.Single().Available.Amount==80.75m && b.Wallets().Accounts.Single().Paid["CNY"]==72.123456789m &&
                 b.One("SELECT 1 FROM facts")==null,"wallet cards, totals and payments use the restored history without fabricated facts");
             var rows=(Movement[])b.StatementPage(provider,"2026-12-18",false,0).Rows;
-            check(rows.Length==2 && b.Movements(provider).Length==2 && rows.All(m=>m.Origin=="甲") && rows.Single(m=>m.Kind=="入账").Paid==72.123456789m &&
+            check(rows.Length==2 && rows.Single(m=>m.At==0).Kind=="本地消费（日合计）" && b.Movements(provider).Length==2 && rows.All(m=>m.Origin=="甲") && rows.Single(m=>m.Kind=="入账").Paid==72.123456789m &&
                 b.StatementDates(provider,false,false).Single()=="2026-12-18" &&
                 b.DiaryMonth(provider,"2026-12",false).Single() is {Income:10,Gift:2,Local:1.25m},
                 "imported postings and daily diary appear in the wallet");

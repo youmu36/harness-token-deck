@@ -8,6 +8,7 @@ sealed class ReleaseChecks(string root,ManualClock time,Action<bool,string> chec
     {
         RestartAndSettlement();
         AutomaticRouting();
+        LockedConfig();
         VerifiedCorrection();
         PublicationRecovery();
         Upgrade106();
@@ -62,6 +63,46 @@ sealed class ReleaseChecks(string root,ManualClock time,Action<bool,string> chec
             db.Scan();db.Scan();db.Flush();
             check(db.Movements("p").Length==3 && db.Movements("p").Single(x=>x.At==last).Amount==-1 &&
                 db.WalletOf("p").Balance==97,"after 40 days post once at last request, no second debit");
+        }
+    }
+
+    void LockedConfig()
+    {
+        foreach(var tag in new string?[]{null,"local"})
+        {
+            time.Set("2026-12-15T10:00:00+08:00");
+            var folder=Folder("locked-"+(tag??"default"));
+            using var db=new Ledger(Combine(folder,"data"),time);
+            var (a,_)=SetupTwoGroups(db);
+            db.Configure(source,Scenario.Folder(folder,"sessions"),true,false,true);
+            db.SetGroupKey(a.GroupId,new("a","••••"));
+            db.Bind("p","New API","https://example.invalid","1");
+            db.Link("p","A","alpha",true,1);
+            var file=Combine(folder,"config.toml");
+            File.WriteAllText(file,"model_provider='local'\n[model_providers.local]\nenv_key='DEMO'\nbase_url='https://example.invalid/v1'");
+            File.SetLastWriteTimeUtc(file,time.GetUtcNow().UtcDateTime);
+            KeyMatch Identify(Source s,string? name)=>Locations.Identify(s,k=>k=="DEMO"?"fixture":null,
+                (key,_)=>key=="fixture"?a.GroupId:null,name);
+            db.ConfigurationStamp=Locations.Stamp;
+            db.Identify=s=>Identify(s,null);
+            db.IdentifyProvider=Identify;
+            db.Automatic(source,true);
+            time.Step(1);Add(db,"initial","session",tag:tag);
+            check(db.WalletOf("p").Balance==99,"automatic match before the exclusive lock");
+            for(int i=0;i<9;i++){time.Step(30);db.Scan();}
+            using(File.Open(file,FileMode.Open,FileAccess.Read,FileShare.None))
+            {
+                time.Step(30);db.Scan();
+                Add(db,"locked","session",tag:tag);
+            }
+            time.Step(1);
+            var recoveredAt=db.Now;
+            time.Step(29);
+            Add(db,"recovered","session",recoveredAt,tag:tag);
+            db.Scan();
+            Add(db,"recovered","session",tag:tag);
+            check(db.WalletOf("p").Balance==98 && db.Usage(source,false,null,false).Total is {Unknown:1,Count:3},
+                "retry locked "+(tag??"default")+" configuration on next scan without stale debit or retroactive pricing");
         }
     }
 

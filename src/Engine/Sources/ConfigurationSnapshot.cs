@@ -42,7 +42,7 @@ internal sealed partial class ConfigurationSnapshot(string parent, Func<string,s
         if(string.IsNullOrWhiteSpace(key))return new(null,changed,false,api,"找不到可用的调用密钥");
         if(key.Contains("...",StringComparison.Ordinal) || key.Contains('…') || key.Contains('*') || key.Contains('•'))return Issue("来源仅提供了密钥掩码");
         var matched=compare(key.Trim(),api);
-        if(!Stable())return Issue("读取期间配置已改变");
+        if(!Stable())return Issue("读取期间配置已改变") with {Retryable=true};
         return new(matched,changed,matched==null,api,matched==null?"没有唯一匹配的分组密钥":null);
     }
 }

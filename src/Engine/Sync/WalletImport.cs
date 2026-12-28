@@ -6,7 +6,7 @@ public sealed partial class Ledger
 {
     // The base wallet and its movements always belong to this device. Only this separate read model
     // includes the other publishers. A retry, a reprice or an edit replaces a day in the same transaction.
-    sealed record WalletCopy(Wallet Delta,decimal Pending,int Conflicts,string WalletId);
+    sealed record WalletCopy(Wallet Delta,decimal Pending,int Conflicts,string WalletId,string? Through=null,decimal Recalculated=0);
 
     WalletCopy? Imported(string provider)=>One("SELECT v FROM config WHERE k=$0","wallet:import:"+provider)
         is string data?Unpack<WalletCopy>(data):null;
@@ -20,12 +20,28 @@ public sealed partial class Ledger
             SpendingCorrection=local.SpendingCorrection+d.SpendingCorrection};
     }
 
-    CloudPosting[] PostingsFor(string period,string day,CancellationToken cancel)=>
-        StreamRows("""
+    CloudPosting[] PostingsFor(string period,string day,CancellationToken cancel)
+    {
+        var rows=StreamRows("""
             SELECT m.data FROM wallet_entry e JOIN movements m ON m.id=e.id
             WHERE e.period=$0 AND e.kind='movement' AND e.day=$1 ORDER BY e.at DESC,m.rowid DESC
-            """,cancel,period,day).Select(r=>Unpack<Movement>(r[0]))
-            .Select(m=>new CloudPosting(m.Kind,m.Amount,m.Credit,m.Paid,m.Unit,m.At,m.Before,m.After,m.BalanceDelta)).ToArray();
+            """,cancel,period,day).Select(r=>Unpack<Movement>(r[0]));
+        return CompactPostings(rows);
+    }
+
+    internal static CloudPosting[] CompactPostings(IEnumerable<Movement> rows)
+    {
+        var entries=new List<CloudPosting>();
+        decimal posted=0;
+        foreach(var m in rows)
+        {
+            if(m.Kind=="本地消费"){posted+=m.Amount;continue;}
+            entries.Add(new(m.Kind,m.Amount,m.Credit,m.Paid,m.Unit,m.At,m.Before,m.After,m.BalanceDelta));
+        }
+        // At=0 explicitly means a daily total. Never fabricate a timestamp or add this to DayMoney.Spent.
+        if(posted!=0)entries.Add(new("本地消费",posted,0,null,null,0,null,null,null));
+        return entries.ToArray();
+    }
 
     IEnumerable<(string Day,DayMoney Money)> ImportedDays(string period,string from,string until,CancellationToken cancel)
     {
@@ -63,8 +79,10 @@ public sealed partial class Ledger
         var opening=Resolve("opening");
         var calibration=Resolve("adjustment");
         var adjust=calibration.Amount-local["adjustment"];
+        decimal recalculated=0;
         if(calibration is {Target:decimal target,Through:string through})
-            adjust+=target-opening.Amount-DeviceBalanceThrough(link,through,syncSpace!)-calibration.Amount;
+            recalculated=target-opening.Amount-DeviceBalanceThrough(link,through,syncSpace!)-calibration.Amount;
+        adjust+=recalculated;
         var balance=new Wallet(opening.Amount-local["opening"],Delta("pastCredit"),Delta("pastSpent"),
             Adjust:adjust,SpendingCorrection:Delta("correction"));
         decimal pending=0;
@@ -75,7 +93,7 @@ public sealed partial class Ledger
                 Missing=checked(balance.Missing+m.Missing),SpendingCorrection=balance.SpendingCorrection+m.Correction,
                 Adjust=balance.Adjust+m.Adjustment};
         }
-        var copy=new WalletCopy(balance,pending,conflicts,link.WalletId);
+        var copy=new WalletCopy(balance,pending,conflicts,link.WalletId,calibration.Through,recalculated);
         if(Imported(link.Provider)==copy)return;
         Put("wallet:import:"+link.Provider,copy);
         var wallet=Combined(link.Provider,WalletOf(link.Provider));
@@ -87,11 +105,10 @@ public sealed partial class Ledger
     {
         if(p.Remote)
         {
-            if(!p.Replica || syncSpace==null || !SyncLinks().Any(l=>l.LocalPeriod==p.Id))return entry;
-            var summary=ReadDevices(p.Provider,null,day,day,cancel,replicaOnly:true);
-            if(summary.Actual==null && summary.Credit==0 && summary.Gift==0 && summary.Refund==0)return entry;
-            return new(day,entry?.Estimate,new(summary.Actual,summary.EstimatedCharge?"含余额推算":"云端已知消费"),
-                entry?.Missing??0,summary.Credit,summary.Gift,0,summary.Refund,null);
+            if(SharedRemote(p,cancel) is not {} shared)return entry;
+            if(!shared.Summaries.TryGetValue(day,out var summary))return null;
+            return new(day,summary.Estimate,new(summary.Actual,summary.Conflicts>0?"待复核":
+                summary.EstimatedCharge?"含余额推算":"云端已知消费"),summary.Unknown,summary.Credit,summary.Gift,0,summary.Refund,null);
         }
         foreach(var (_,m) in ImportedDays(p.Id,day,day,cancel))
         {

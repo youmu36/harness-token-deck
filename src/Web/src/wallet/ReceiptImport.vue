@@ -16,6 +16,7 @@ const first=ref(''),whole=ref(false)
 const byMonth=computed(()=>props.kind==='New API' && !!first.value)
 const {preview,saving,review,commit,back}=useConfirmation(()=>{emit('committed');emit('close')})
 const pending=computed(()=>busy.value||saving.value)
+const moyuu=['moyuu.cc','long.moyuu.cc'].includes(new URL(props.site).hostname)
 const recommended=['moyuu.cc','long.moyuu.cc','sub.vankit.top'].includes(new URL(props.site).hostname)?'CNY':''
 const paidUnit=ref(props.lastUnit||recommended)
 const row=ref<Item>()
@@ -81,6 +82,11 @@ async function accept(){
    </select></label>
   </div>
   <template v-if="kind==='New API'">
+   <div v-if="moyuu" class="row wrap">
+    <button type="button" @click="address=site+'/wallet';first=''">查看近期订单</button>
+    <button type="button" @click="address=site+'/usage-logs/common'">核对通用日志</button>
+    <small>钱包的订单历史仅供对照。早期或缺失的记录请从通用日志核对。</small>
+   </div>
    <label>按月分段的起始日（选填）<input type="date" v-model="first" @change="whole=false"/></label>
    <small>留空时沿用页面范围。填写后会按账务时区逐月设置起止时间并搜索，无法核对日期或缺页时停止。</small>
    <label v-if="byMonth&&history" class="check"><input type="checkbox" v-model="whole"/>我已核实起始日不晚于开户日，且站点记录可完整追溯至该日</label>
@@ -106,7 +112,7 @@ async function accept(){
   </div>
   <small>已读取 {{result.pages}} 页 · {{result.complete?'列表已读完':'覆盖不足，仅供参考'}}
     <template v-if="result.from!=null&&result.through!=null"> · 查询范围 {{date(result.from,true)}} 至 {{date(result.through,true)}}</template>
-    <template v-if="result.first!=null&&result.last!=null"><br/>到账时间 {{date(result.first,true)}} 至 {{date(result.last,true)}}</template>
+    <template v-if="result.first!=null&&result.last!=null"><br/>记录时间 {{date(result.first,true)}} 至 {{date(result.last,true)}}</template>
   </small>
   <label>默认实付币种
     <select :value="paidUnit" aria-label="调整默认实付币种" :disabled="pending" @change="currency">

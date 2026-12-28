@@ -37,9 +37,10 @@ public sealed class Totals
         switch(Warning(tokens,compact)){case 1:Breaks+=sign;break;case 2:LargeMisses+=sign;break;}
     }
     public Dictionary<string, decimal> Cost { get; set; } = [];
-    public decimal? Rate => Covered == 0 ? null : 100m * Read / Covered;
-    public decimal? Tps => Speed?.Value ?? (Duration == 0 ? null : 1000m * Timed / Duration);
-    public string? Basis => Speed?.Basis ?? (Duration>0?"生成计时":null);
+    [System.Text.Json.Serialization.JsonIgnore] internal bool AdditiveOnly {get;set;}
+    public decimal? Rate => AdditiveOnly || Covered == 0 ? null : 100m * Read / Covered;
+    public decimal? Tps => AdditiveOnly?null:Speed?.Value ?? (Duration == 0 ? null : 1000m * Timed / Duration);
+    public string? Basis => AdditiveOnly?null:Speed?.Basis ?? (Duration>0?"生成计时":null);
     public long? Fresh => CacheSamples != Count || Count == 0 ? null : Input - Read;
     public long Total => Input + Output;
     public void Add(Tokens t, long? duration, string? currency, decimal? amount, bool compact = false, int sign = 1)
@@ -55,6 +56,7 @@ public sealed class Totals
     }
     public void Merge(Totals b)
     {
+        AdditiveOnly|=b.AdditiveOnly;
         Classified+=b.Classified;Breaks+=b.Breaks;LargeMisses+=b.LargeMisses;
         if (Speed!=null || b.Speed!=null) (Speed??=Deck.Speed.Legacy(this)).Merge(b.Speed??Deck.Speed.Legacy(b));
         if (b.Priced != null) (Priced ??= new()).Merge(b.Priced);

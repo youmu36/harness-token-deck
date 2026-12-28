@@ -25,7 +25,7 @@ internal static class SyncValidation
 
     internal static void Manifest(SyncManifest m,string space,string path,long now)
     {
-        Require(m.Schema is 1 or SyncFormat.Schema && (m.Schema>=2 || m.Pricing==null),"同步格式不支持，请升级客户端");
+        Require(m.Schema is >=1 and <=SyncFormat.Schema && (m.Schema>=2 || m.Pricing==null),"同步格式不支持，请升级客户端");
         Require(m.Space==space && ValidId(m.Device) && ValidId(m.Lineage) && ValidId(m.CommitId) &&
             m.Sequence>0 && (m.Sequence==1?m.Parent==null:ValidId(m.Parent) && m.Parent!=m.CommitId) && ManifestPath(m)==path &&
             ValidAlias(m.Alias) && m.GeneratedAt>=0 && m.GeneratedAt<=now+300000,"清单与同步空间不匹配");
@@ -77,7 +77,7 @@ internal static class SyncValidation
 
     internal static void Part(MonthPart p,SyncManifest m,PartRef file)
     {
-        Require(p.Schema is 1 or SyncFormat.Schema && p.Schema<=m.Schema && p.Space==m.Space && p.Device==m.Device && p.Lineage==m.Lineage &&
+        Require(p.Schema is >=1 and <=SyncFormat.Schema && p.Schema<=m.Schema && p.Space==m.Space && p.Device==m.Device && p.Lineage==m.Lineage &&
             p.Month==file.Month && p.WalletId==file.WalletId && p.Days is {Length:>0 and <=62} &&
             p.Days.All(d=>d!=null) && p.Days.DistinctBy(d=>(d.Day,d.Stream)).Count()==p.Days.Length,"日数据范围不匹配");
         var state=m.Wallets.SingleOrDefault(w=>w.WalletId==p.WalletId);
@@ -87,11 +87,28 @@ internal static class SyncValidation
                 DateOnly.TryParseExact(d.Day,"yyyy-MM-dd",CultureInfo.InvariantCulture,DateTimeStyles.None,out _) &&
                 d.Revision==file.Revision && (file.Segment==null || d.Day==file.Slot) && d.Through>=0 && d.Through<=m.GeneratedAt+300000 && d.Offset is >=-720 and <=840 &&
                 !d.Rows.IsDefault && d.Rows.Length<=5000 && (state==null || d.Offset==state.Offset),"日数据日期或修订无效");
+            if(d.Speeds is {} speeds)
+                Require(p.Schema>=3 && d.Stream=="usage" && p.WalletId is "usage" or "unassigned" &&
+                    speeds.Length<=15000 && speeds.All(v=>v!=null && Rules.Sources.Contains(v.Source) &&
+                    (!v.IncludesUnassigned || p.WalletId=="usage" && v.Provider==null && v.Group==null) &&
+                    DayBreakdown.Name(v.Model) && (v.Provider==null || p.WalletId=="usage" && v.Provider.Length<=275 && !v.Provider.Any(char.IsControl)) &&
+                    (v.Group==null || v.Provider!=null && v.Group.Length<=560 && !v.Group.Any(char.IsControl)) &&
+                    v.Samples>=0 && v.Missing>=0 && (v.Samples>0)==(v.Tps!=null) && v.Tps is not <0 &&
+                    v.Basis is "生成计时" or "请求估算" or "分钟粗估"),"日速度统计无效");
             if(d.Stream=="usage")
             {
                 Require(d.PeriodId=="all" && d.Money==null && d.Deleted==d.Rows.IsEmpty &&
-                    d.Rows.All(x=>x!=null) && d.Rows.DistinctBy(x=>(x.Source,x.Model,x.History)).Count()==d.Rows.Length,"重复用量维度或删除标记无效");
-                foreach(var row in d.Rows)Usage(row,state?.Unit);
+                    d.Rows.All(x=>x!=null) && d.Rows.DistinctBy(x=>(x.Source,x.Model,x.History,x.Report?.Unit,x.Report?.Provider,x.Report?.Group)).Count()==d.Rows.Length,"重复用量维度或删除标记无效");
+                foreach(var row in d.Rows)
+                {
+                    Usage(row,state?.Unit);
+                    if(row.Report is {} report)
+                    {
+                        Require(p.Schema>=3 && (p.WalletId=="usage" || report.Provider=="" && report.Group==""),
+                            "分片包含未授权的报表维度");
+                        report.Validate(row,state?.Unit);
+                    }
+                }
                 continue;
             }
             Require(state!=null && d.PeriodId==state.PeriodId && d.Stream==state.Mode+"Day" &&

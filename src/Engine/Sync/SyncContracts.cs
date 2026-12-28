@@ -7,7 +7,7 @@ namespace Deck;
 
 public sealed record SyncSettings(string Alias,bool Models=false,bool Unassigned=false,bool Startup=false,
     bool Periodic=false,bool Remind=false,string Transport="graph",string Environment="test",bool MatchAccounts=false,int IntervalHours=8,
-    bool DailyUsage=false,bool Pricing=false);
+    bool DailyUsage=false,bool Pricing=false,bool ReportGroups=false);
 public sealed record SyncIdentity(string Space,string Device,string Lineage,long Sequence,string? Head,
     long Scope,SyncSettings Settings,long LastSuccess);
 public sealed record SyncLink(string Provider,string WalletId,string PeriodId,string LocalPeriod,string Alias,
@@ -32,16 +32,17 @@ public sealed record DayMoney(string Unit,decimal Credit,decimal Gift,decimal Sp
     decimal Unclassified,string Basis,bool Complete,decimal Estimate,bool IncomeComplete=false,
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] CloudPosting[]? Entries=null);
 public sealed record CloudDay(string WalletId,string PeriodId,string Day,string Stream,long Revision,long Through,
-    int Offset,bool Official,bool Deleted,ImmutableArray<UsageNumbers> Rows,DayMoney? Money=null);
+    int Offset,bool Official,bool Deleted,ImmutableArray<UsageNumbers> Rows,DayMoney? Money=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] DayVelocity[]? Speeds=null);
 public sealed record MonthPart(int Schema,string Space,string Device,string Lineage,string WalletId,string Month,
     CloudDay[] Days);
 public sealed record SyncDirty(long Revision,string WalletId,string Month);
 
 public static class SyncFormat
 {
-    // Keep the OneDrive space and its existing immutable history. New commits use v2 payloads.
+    // Keep the OneDrive space and its existing immutable history. Version 3 adds compressed daily reports.
     public const int SpaceSchema=1;
-    public const int Schema=2;
+    public const int Schema=3;
     public const int MaxPart=2*1024*1024;
     internal static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web)
     {
@@ -69,7 +70,12 @@ public static class SyncFormat
     public static T Decode<T>(byte[] bytes)
     {
         Require(bytes.Length is >0 and <=MaxPart,"同步分片长度异常");
-        try{return JsonSerializer.Deserialize<T>(bytes,Json)??throw new InvalidDataException("同步数据为空");}
+        try
+        {
+            if(typeof(T)==typeof(MonthPart) && bytes.AsSpan().StartsWith(ReportCompression.Prefix))
+                bytes=ReportCompression.UnpackPart(bytes);
+            return JsonSerializer.Deserialize<T>(bytes,Json)??throw new InvalidDataException("同步数据为空");
+        }
         catch(Exception ex) when(ex is JsonException or OverflowException or FormatException){throw new InvalidDataException("同步数据不兼容，请检查设备版本");}
     }
     public static bool ValidId(string? value)=>Guid.TryParseExact(value,"N",out var id) && id!=Guid.Empty && id.ToString("N")==value;

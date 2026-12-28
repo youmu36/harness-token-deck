@@ -10,16 +10,13 @@ public sealed partial class Ledger
         lock(gate)
         {
             var state=Period(provider,periodId);
-            var imported=state.Replica && monthly
-                ?Rows("""
-                    SELECT DISTINCT d.day FROM sync_peer_day d JOIN sync_link l USING(space,wallet)
-                    WHERE d.space=$0 AND l.localPeriod=$1 AND d.period=l.period AND d.stream='remoteDay'
-                    """,syncSpace,state.Id)
-                :Rows("""
+            var shared=SharedRemote(state,cancel);
+            if(shared!=null && monthly)return shared.Summaries.Keys.Select(x=>x[..7]).Distinct().OrderDescending().ToArray();
+            var imported=Rows("""
                     SELECT DISTINCT day FROM wallet_peer WHERE period=$0 AND
                     ($1 OR json_array_length(data,'$.money.entries')>0)
                     """,state.Id,monthly);
-            var dates=imported.Select(r=>(string)r[0]!);
+            var dates=imported.Select(r=>(string)r[0]!).Concat(shared?.Summaries.Keys.AsEnumerable()??[]);
             if(!LegacyJournal(state))
             {
                 var sql="SELECT DISTINCT day FROM wallet_entry WHERE period=$0 AND kind=$1";
@@ -54,12 +51,13 @@ public sealed partial class Ledger
             var state=Period(provider,periodId);
             var p=Find<Provider>("providers",provider);
             var days=new List<DiaryEntry>();
+            var shared=SharedRemote(state,cancel);
             for(var d=first.AddMonths(1).AddDays(-1);d>=first;d=d.AddDays(-1))
             {
                 cancel.ThrowIfCancellationRequested();
                 var day=d.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);
                 if(string.CompareOrdinal(day,DayAgo(0))>0)continue;
-                var entry=!LegacyJournal(state)?PeriodDay(state,day,cancel):
+                var entry=shared!=null?null:!LegacyJournal(state)?PeriodDay(state,day,cancel):
                     remote?RemoteDay(provider,day,cancel):LocalDay(p,day,cancel);
                 entry=WithImportedDay(state,day,entry,cancel);
                 if(entry!=null)days.Add(entry);
@@ -86,13 +84,13 @@ public sealed partial class Ledger
         {
             if(row[1]==null)return BranchLabel(Unpack<Movement>(row[0]));
             var m=Unpack<CloudPosting>(row[0]);
-            return new Movement($"cloud:{row[2]}:{row[6]}:{row[4]}:{row[3]}",provider,(string)row[4]!,m.Kind,m.Amount,m.Credit,m.Paid,
+            return new Movement($"cloud:{row[2]}:{row[6]}:{row[4]}:{row[3]}",provider,(string)row[4]!,m.Kind=="本地消费" && m.At==0?"本地消费（日合计）":m.Kind,m.Amount,m.Credit,m.Paid,
                 m.Unit,At:m.At,Before:m.Before,After:m.After,BalanceDelta:m.BalanceDelta,Period:(string)row[5]!,
                 Origin:(string)row[1]!);
         }).ToArray();
     }
 
-    public record StatementBatch(Array Rows,bool More);
+    public record StatementBatch(Array Rows,bool More,DiaryEntry? SharedDay=null);
     public object Statement(string provider,string day,bool remote,int page,CancellationToken cancel=default)
         =>StatementPage(provider,day,remote,page,cancel).Rows;
     public StatementBatch StatementPage(string provider,string day,bool remote,int page,CancellationToken cancel=default,string? periodId=null)
@@ -129,7 +127,7 @@ public sealed partial class Ledger
             }
             Array rows=remote?Page().Select(r=>RemoteRow(Unpack<Evidence>(r[0]),r[1]==null?null:Unpack<Marker>(r[1]),cancel)).ToArray():
                 Page().Select(r=>BranchLabel(Unpack<Movement>(r[0]))).ToArray();
-            return new(rows,more);
+            return new(rows,more,remote && page==0?WithImportedDay(state,day,null,cancel):null);
         }
     }
 }

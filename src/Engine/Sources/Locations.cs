@@ -91,6 +91,8 @@ public static class Locations
             var issue = source.Name == "Codex" ? config.ReadCodex(provider) : config.ReadJson(source,provider);
             return issue == null ? config.Match(compare) : new(null,config.Changed,true,Reason:issue);
         }
-        catch { return new(null,0,true,Reason:"无法读取配置或配置不唯一"); }
+        catch(IOException) { return new(null,0,true,Reason:"配置文件暂时不可读，下次扫描重试",Retryable:true); }
+        catch(UnauthorizedAccessException) { return new(null,0,true,Reason:"没有权限读取来源配置"); }
+        catch { return new(null,0,true,Reason:"来源配置无效或不唯一"); }
     }
 }

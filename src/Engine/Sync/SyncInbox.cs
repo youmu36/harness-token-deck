@@ -77,6 +77,9 @@ public sealed partial class Ledger
                 .Select(r=>(string)r[0]!).ToHashSet();
             Require(NeededParts(owner,m,restore).SequenceEqual(changes) && staged.SetEquals(changes.Select(f=>f.Path)),
                 "分片不完整，保留上一版");
+            var withdrawn=(old?.Wallets??[]).Select(x=>x.WalletId).Except(m.Wallets.Select(x=>x.WalletId)).ToHashSet();
+            foreach(var id in withdrawn)
+                Run("DELETE FROM sync_peer_day WHERE space=$0 AND device=$1 AND lineage=$2 AND wallet=$3",[..prefix,id]);
             Run("DELETE FROM sync_peer_state WHERE space=$0 AND device=$1 AND lineage=$2",prefix);
             foreach(var (state,data) in states)
             {
@@ -128,9 +131,10 @@ public sealed partial class Ledger
             }
             if(prices!=null)Run("INSERT OR REPLACE INTO config VALUES($0,$1)",PricingKey(m),prices);
             if(m.Pricing==null)Run("DELETE FROM config WHERE k=$0",PricingKey(m));
+            if(old?.CommitId!=m.CommitId || changes.Length>0){remoteViews.Clear();reportDays.Clear();}
             SaveHead(m,header);
-            foreach(var link in links.Values.Where(l=>m.Wallets.Any(w=>w.WalletId==l.WalletId)))
-                RefreshWalletCopy(link,old?.Alias!=m.Alias || changes.Any(f=>f.WalletId==link.WalletId),cancel);
+            foreach(var link in links.Values.Where(l=>withdrawn.Contains(l.WalletId) || m.Wallets.Any(w=>w.WalletId==l.WalletId)))
+                RefreshWalletCopy(link,withdrawn.Contains(link.WalletId) || old?.Alias!=m.Alias || changes.Any(f=>f.WalletId==link.WalletId),cancel);
         });
     }
 }

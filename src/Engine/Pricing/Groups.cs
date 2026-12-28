@@ -3,7 +3,7 @@ namespace Deck;
 
 public record PriceGroup(string Id, string Provider, string Name, string State="active");
 public record GroupKey(string File, string Mask,string? Site=null);
-public record KeyMatch(string? GroupId, long Modified,bool Conflict=false,string? Address=null,string? Reason=null);
+public record KeyMatch(string? GroupId, long Modified,bool Conflict=false,string? Address=null,string? Reason=null,bool Retryable=false);
 
 public sealed partial class Ledger
 {

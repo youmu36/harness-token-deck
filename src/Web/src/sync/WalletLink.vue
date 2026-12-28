@@ -77,7 +77,7 @@ async function submit() {
           <option value="">新建云钱包备份</option>
           <option v-for="w in wallets" :key="w.walletId" :value="w.walletId">{{ w.matched ? '账户匹配 · ' : '' }}{{ w.alias }} · {{ modeName(w) }} · {{ w.unit }} · {{ w.walletId.slice(0,6) }}</option>
         </select></label>
-        <small>{{ wallets.length ? '在另一台电脑已开启同步时，请核对别名及编号后选择同一个钱包。' : '还没有可关联的云钱包。其他电脑已发布时，请先返回跨设备汇总并立即同步。' }}</small>
+        <small>{{ wallets.length ? '在另一台电脑已开启同步时，请核对别名及编号后选择同一个钱包。' : '还没有可关联的云钱包。其他电脑已发布时，请先返回云同步并立即同步。' }}</small>
         <label>共享别名<input v-model.trim="alias" maxlength="48" placeholder="在另一台电脑上识别此钱包" required /></label>
         <label v-if="cloud?.mode === 'remote'" class="check">
           <input type="checkbox" v-model="replica" />本机没有该账户的授权，用空白钱包建立只读副本
@@ -99,7 +99,7 @@ async function submit() {
         </div>
         <small v-if="restore">新建本机供应商 · {{alias}}</small>
         <span v-else>{{ preview.days }} 个账务日{{ preview.first ? ' · ' + preview.first + ' 至 ' + preview.last : '' }} · {{ status.identity?.settings.models ? '包含模型名' : '不含模型名' }}</span>
-        <small>本地钱包备份包含当前期间的充值、消费、校准流水及金额和时间。远程钱包按日核对。日用量随钱包共享，不上传备注、密钥或会话。{{ status.identity?.settings.matchAccounts && preview.link.mode==='remote' ? '已允许共享已验证的站点和账户 ID。' : '不传站点和账户 ID。' }}请勿重复登记同一笔充值或导入另一台电脑已经扣款的日志。</small>
+        <small>本地钱包备份包含当前期间的逐笔充值和校准、按日汇总的消费。远程钱包按日核对。日用量随钱包共享，不上传备注、密钥或会话。{{ status.identity?.settings.matchAccounts && preview.link.mode==='remote' ? '已允许共享已验证的站点和账户 ID。' : '不传站点和账户 ID。' }}请勿重复登记同一笔充值或导入另一台电脑已经扣款的日志。</small>
         <small v-if="preview.existing && !restore && preview.link.mode==='local'" class="warning">共同期初、历史充值和历史消费以云端为准。本机原有的当期收支会参与合并。</small>
         <small v-if="preview.replacing" class="warning">这会替换本机上次导入的其他设备收支。只有本机原始收支会加入新备份。若要保留原合计，请返回并选择原云钱包。</small>
         <small v-if="preview.replica" class="warning">确认后本机进入远程只读期间，只贡献用量与估算，不会登录供应商。</small>

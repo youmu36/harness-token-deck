@@ -27,7 +27,7 @@ async function retire() {
       <small>上次发布 {{ date(device.uploadedAt, true) }}{{ device.retired ? ' · 已接管，保留至 ' + device.through : '' }}</small>
       <form class="stack" @submit.prevent="emit('apply','syncExclude',{device:device.device,lineage:device.lineage,source,first,last,exclude:true})">
         <h2>排除重复采集的用量</h2>
-        <small>仅影响本机设备汇总中的用量和估算。不同电脑使用了同一份日志时，选择重复的来源和日期。资金流水不受影响。</small>
+        <small>仅影响本机报表及钱包中的用量估算。不同电脑使用了同一份日志时，选择重复的来源和日期。资金流水不受影响。</small>
         <div class="fields">
           <label>来源<select v-model="source"><option v-for="s in state.sources" :key="s.name">{{ s.name }}</option></select></label>
           <label>首日<input type="date" v-model="first" required /></label>

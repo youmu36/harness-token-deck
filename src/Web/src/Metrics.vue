@@ -2,7 +2,7 @@
 import {computed} from 'vue'
 import {type Totals,amounts,pct,num,short} from './store'
 import Icon from './Icon.vue'
-const props=defineProps<{t:Totals;ledger?:boolean}>()
+const props=defineProps<{t:Totals;ledger?:boolean;combined?:boolean;remote?:boolean}>()
 const cards=computed(()=>{
  const t=props.t, partial=t.count>t.cacheSamples, unknown=t.unknown>0
  const token=(name:string,icon:string,value:number|null,hint='')=>({
@@ -14,9 +14,9 @@ const cards=computed(()=>{
   token('新增输入','down',t.fresh,partial?'拆分不完整':''),
   token('缓存命中','cache',t.cacheSamples?t.read:null,partial?'已知部分':''),
   token('输出','up',t.count?t.output:null),
-  {name:'缓存命中率',icon:'rate',value:pct(t.rate),hint:num(t.cacheSamples)+' 笔可确认'},
+  props.combined?{name:'请求数',icon:'sum',value:num(t.count),hint:'笔'}:{name:'缓存命中率',icon:'rate',value:pct(t.rate),hint:num(t.cacheSamples)+' 笔可确认'},
   token('总 Token','sum',t.count?t.total:null,num(t.count)+' 笔请求'),
-  {name:'本地估算',icon:'coin',value:amounts(t.cost),hint:unknown?num(t.unknown)+' 笔未定价':'按币种'}
+  {name:props.combined?'合计估算':props.remote?'设备估算':'本地估算',icon:'coin',value:amounts(t.cost),hint:unknown?num(t.unknown)+' 笔未定价':'按币种'}
  ]
 })
 </script>

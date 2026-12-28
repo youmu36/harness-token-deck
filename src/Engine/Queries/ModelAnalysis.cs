@@ -38,10 +38,12 @@ public sealed partial class Ledger
                 var (from,until)=Range(filter);
                 start=from.ToString("yyyy-MM-dd");end=until.AddDays(-1).ToString("yyyy-MM-dd");
             }
-            var info=load==null?Status(start,end):(Revision:(long?)One("SELECT max(seq) FROM price_history")??0,Through:0L,Pending:false,Incomplete:false);
+            Require(filter.Device==null || load==null && filter.Device!="all","分析仅支持单台设备的历史用量");
+            var devices=ReadDevices(filter with {Analysis=true,Topic=velocity?"TPS":"性价比"},start,end,cancel);
+            var info=load==null?devices?.Info??Status(start,end):(Revision:(long?)One("SELECT max(seq) FROM price_history")??0,Through:0L,Pending:false,Incomplete:false);
             var page=filter.Revision!=null && filter.Revision!=info.Revision?0:Math.Clamp(filter.Page,0,100000);
             var result=new ModelReport(start,end,[],info.Revision,info.Through,info.Pending,info.Incomplete,page);
-            if(velocity)return DailySpeeds(filter,result,cancel);
+            if(velocity)return devices==null?DailySpeeds(filter,result,cancel):PeerSpeeds(filter,devices,result);
             var groups=new Dictionary<(string Key,string Unit),Comparison>();
             var detail=filter.Model!=null;
             Comparison Lookup(string key,string unit="")
@@ -49,7 +51,24 @@ public sealed partial class Ledger
                 if(!groups.TryGetValue((key,unit),out var value))groups[(key,unit)]=value=new();
                 return value;
             }
-            if(load!=null)
+            if(devices!=null)
+            {
+                foreach(var line in devices.Rows)
+                {
+                    var t=line.Value;
+                    var c=Lookup(detail?line.Group:line.Model,line.Unit??"");
+                    c.Count+=t.Count;
+                    if(line.PricedTokens is not long tokens || t.Cost.Count!=1)
+                    {
+                        if(t.Count>t.Unknown)c.Reason="旧版未共享已计价 Token";
+                        continue;
+                    }
+                    c.Priced+=t.Count-t.Unknown;
+                    c.Tokens+=tokens;
+                    c.Amount+=t.Cost.Values.Single();
+                }
+            }
+            else if(load!=null)
             {
                 Require(load.Valid,"请填写有效的非零负载");
                 var selected=SelectedModels(filter,cancel) is {} json?Unpack<HashSet<string>>(json):null;
@@ -146,6 +165,45 @@ public sealed partial class Ledger
         }
         Finish();
         return result;
+    }
+    static ModelReport PeerSpeeds(Filter f,DeviceReportData data,ModelReport result)
+    {
+        // Each point is a publisher-computed mean. Only combine disjoint session
+        // samples on the same device and day. Preserve equal weighting across days.
+        var detail=f.Model!=null;
+        var split=data.Speeds.Where(x=>x.Speed.Group!=null)
+            .Select(x=>(x.Day,x.Speed.Source,x.Speed.Model)).ToHashSet();
+        var complete=data.Speeds.Where(x=>x.Speed.IncludesUnassigned)
+            .Select(x=>(x.Day,x.Speed.Source,x.Speed.Model)).ToHashSet();
+        var selected=data.Speeds.Where(x=>
+        {
+            var s=x.Speed;
+            if(detail && f.Model!=s.Model)return false;
+            if(f.Provider!=null && f.Provider!=(s.Provider??"") || f.GroupId!=null && f.GroupId!=(s.Group??""))return false;
+            var key=(x.Day,s.Source,s.Model);
+            if(split.Contains(key) && (detail || f.GroupId!=null || f.Provider!=null))
+            {
+                if(x.Unassigned)return true;
+                return detail || f.GroupId!=null?s.Group!=null:s.Group==null && s.Provider!=null;
+            }
+            return s.Provider==null && (!x.Unassigned || !complete.Contains(key));
+        });
+        static string Basis(IEnumerable<string?> values)=>values.Contains("分钟粗估")?"分钟粗估":
+            values.Contains("请求估算")?"请求估算":"生成计时";
+        foreach(var model in selected.GroupBy(x=>detail?x.Speed.Group??"":x.Speed.Model))
+        {
+            var series=new Dictionary<string,SpeedResult>();
+            foreach(var day in model.GroupBy(x=>x.Day,x=>x.Speed))
+            {
+                var count=day.Sum(x=>x.Samples);
+                var tps=count==0?null:day.Count()==1?day.First().Tps:day.Sum(x=>x.Tps*x.Samples)/count;
+                series[day.Key]=new(tps,Basis(day.Select(x=>x.Basis)),count,1,day.Sum(x=>x.Missing));
+            }
+            var valid=series.Values.Where(x=>x.Tps!=null).ToArray();
+            result.Rows.Add(new(model.Key,new(valid.Average(x=>x.Tps),Basis(valid.Select(x=>x.Basis)),valid.Sum(x=>x.Samples),
+                valid.Length,series.Values.Sum(x=>x.Missing)),null,detail?series:null));
+        }
+        return PageOf(result);
     }
     ModelReport DailySpeeds(Filter f,ModelReport result,CancellationToken cancel)
     {

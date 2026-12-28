@@ -32,7 +32,7 @@ public static partial class PageEvidence
     public static ReceiptRow Parse(PageLine line,string kind,int offset,string? unit)
     {
         Require(offset is >=-720 and <=840 && line.Time.Length<=30 && line.Details.Length<=500,"网页记录格式异常");
-        Require(DateTime.TryParseExact(line.Time.Trim(),["yyyy-MM-dd HH:mm:ss","yyyy/MM/dd HH:mm:ss"],
+        Require(DateTime.TryParseExact(line.Time.Trim(),["yyyy-M-d HH:mm:ss","yyyy/M/d HH:mm:ss"],
             CultureInfo.InvariantCulture,DateTimeStyles.None,out var date),"无法核对记录时间");
         var at=new DateTimeOffset(date,TimeSpan.FromMinutes(offset)).ToUnixTimeMilliseconds();
         if(kind=="log")return Log(at,line.Type,line.Details,unit);
@@ -44,6 +44,7 @@ public static partial class PageEvidence
                 return new(kind,null,at,null,null,null,"unknown",true,Issue:"不是正数美元到账");
             return new(kind,null,at,Number(value.Groups[2].Value),null,null,"unmatched",true,Issue:"待核对到账性质");
         }
+        if(kind=="wallet")return WalletOrder(line,at);
         Require(kind=="order");
         if(line.State is "已退款" or "退款中")return new(kind,null,at,null,null,null,"refund",true);
         if(line.State!="已完成" || line.Type.Contains("订阅",StringComparison.Ordinal))
@@ -57,6 +58,27 @@ public static partial class PageEvidence
             currency==null || unit!=null && currency!=unit,
             Issue:currency==null?"请确认币种":unit!=null && currency!=unit?"订单币种与预选不同，请单独核对":null,
             CurrencyShown:paid.Groups[1].Length>0);
+    }
+
+    static ReceiptRow WalletOrder(PageLine line,long at)
+    {
+        var reference=line.Reference;
+        if(reference is not {Length:>0 and <=96} || reference.Any(c=>!char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_')))
+            return new("wallet",null,at,null,null,null,"unknown",true,Issue:"缺少有效订单编号");
+        var state=line.State?.ToLowerInvariant();
+        if(state is "pending" or "待支付" or "失败" or "取消" or "failed" or "cancelled" || line.Type=="订阅")
+            return new("wallet",reference,at,null,null,null,"excluded");
+        if(state is not ("success" or "成功"))return new("wallet",reference,at,null,null,null,"refund",true,Issue:"退款或状态待核对");
+        var amount=Value().Match(line.Details.Trim());
+        var raw=(line.Paid??"").Trim().ToUpperInvariant();
+        var paid=Value().Match(raw.Replace("CNY","").Replace("USD","").Trim());
+        var cny=raw.Contains("CNY") || raw.Contains('¥') || raw.Contains('￥');
+        var usd=raw.Contains("USD") || raw.Contains('$') || raw.Contains('＄');
+        if(!amount.Success || amount.Groups[1].Value is not ("$" or "＄") || Number(amount.Groups[2].Value)<=0 ||
+            !paid.Success || cny==usd)
+            return new("wallet",reference,at,null,null,null,"unknown",true,Issue:"未核实额度或实付币种");
+        return new("wallet",reference,at,Number(amount.Groups[2].Value),Number(paid.Groups[2].Value),
+            cny?"CNY":"USD","credit",CurrencyShown:true);
     }
 
     public static string ValidateUrl(Binding binding,string? address)

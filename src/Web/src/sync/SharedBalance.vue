@@ -4,7 +4,7 @@ import Sheet from '../Sheet.vue'
 import { call, cloudRevision, date, error, money, refresh, state, toast, uid } from '../store'
 import type { Link } from './cloud'
 type Preview = {previewId: string; before: string; target: string; through: string; delta: string; devices: number}
-const props = defineProps<{ link: Link; minimum?: string }>()
+const props = defineProps<{ link: Pick<Link,'alias'|'provider'|'unit'>; minimum?: string }>()
 const emit = defineEmits<{ close: [] }>()
 const yesterday = date(state.now - 86400000, true).slice(0,10)
 const through = ref(yesterday), target = ref(''), preview = ref<Preview>(), saving = ref(false)

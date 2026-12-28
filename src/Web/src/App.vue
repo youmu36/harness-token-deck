@@ -10,7 +10,6 @@ const BalanceNotice=defineAsyncComponent(()=>import('./BalanceNotice.vue'))
 const Pricing=defineAsyncComponent(()=>import('./Pricing.vue'))
 const Finance=defineAsyncComponent(()=>import('./Finance.vue'))
 const Analytics=defineAsyncComponent(()=>import('./Analytics.vue'))
-const DeviceUsage=defineAsyncComponent(()=>import('./sync/DeviceUsage.vue'))
 const Cloud=defineAsyncComponent(()=>import('./sync/CloudHub.vue'))
 const Settings=defineAsyncComponent(()=>import('./Settings.vue'))
 const mounted=ref(false),alert=ref<HTMLElement>()
@@ -46,8 +45,8 @@ function navigate(i:number){page.value=names[i];if(i===2)walletId.value=''}
       <template v-else-if="page!==names[0]"><header><h1>{{page}}</h1></header>
         <div class="tabs" v-if="page===names[1]"><button v-for="t in ['模型池','未定价模型','历史价格重算']" :class="{active:priceTab===t}" @click="priceTab=t">{{t}}</button></div>
         <div class="tabs" v-if="page===names[2]"><button v-for="t in ['供应商','钱包']" :class="{active:tab===t}" @click="tab=t;walletId=''">{{t}}</button></div>
-        <div class="tabs" v-if="page===names[3]"><button v-for="t in ['用量与成本','数据分析','设备用量']" :class="{active:statTab===t}" @click="statTab=t">{{t}}</button></div>
-        <Pricing v-if="page===names[1]"/><Finance v-if="page===names[2]"/><DeviceUsage v-if="page===names[3]&&statTab==='设备用量'"/><Analytics v-else-if="page===names[3]"/><Cloud v-if="page===names[4]"/><Settings v-if="page===names[5]"/>
+        <div class="tabs" v-if="page===names[3]"><button v-for="t in ['用量与成本','数据分析']" :class="{active:statTab===t}" @click="statTab=t">{{t}}</button></div>
+        <Pricing v-if="page===names[1]"/><Finance v-if="page===names[2]"/><Analytics v-if="page===names[3]"/><Cloud v-if="page===names[4]"/><Settings v-if="page===names[5]"/>
       </template>
     </div></Suspense><p v-else-if="!hidden&&!error">正在打开本地账本…</p>
   </main>

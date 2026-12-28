@@ -7,6 +7,7 @@ export type CloudSettings = {
   matchAccounts: boolean
   models: boolean
   dailyUsage: boolean
+  reportGroups: boolean
   pricing: boolean
   unassigned: boolean
   startup: boolean

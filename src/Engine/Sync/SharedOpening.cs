@@ -29,7 +29,18 @@ public sealed partial class Ledger
             WHERE e.period=$0 AND e.kind='actual' AND e.day=$1 AND a.start>$2
             """,cancel,state.Id,day,cutoff))
             refund+=Unpack<Reconciliation>(row[0]).Refund;
-        return raw with {Credit=credit,Gift=gift,Paid=paid,Refund=refund,Unclassified=pending,IncomeComplete=false};
+        decimal estimate=0;
+        long requests=0,missing=0;
+        foreach(var row in StreamRows("""
+            SELECT data FROM facts WHERE provider=$0 AND branch IS NOT NULL AND day=$1 AND at>$2
+            """,cancel,state.Provider,day,cutoff))
+        {
+            var fact=Unpack<Fact>(row[0]);
+            if(fact.Period!=state.Id)continue;
+            requests++;
+            if(fact.Amount is decimal value)estimate+=value;else missing++;
+        }
+        return raw with {Estimate=estimate,Requests=requests,Missing=missing,Credit=credit,Gift=gift,Paid=paid,Refund=refund,Unclassified=pending,IncomeComplete=false};
     }
 
     decimal SharedCoverage(WalletPeriod state,SyncLink link,string axis)

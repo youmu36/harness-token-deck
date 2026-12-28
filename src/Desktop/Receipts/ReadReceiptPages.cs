@@ -59,6 +59,12 @@ internal partial class Shell
         var location=web.Source;
         await VerifyPageOwner(web,site,scope,cancel);
         if(kind=="log" && await Action("filter")=="true")await Task.Delay(160,cancel);
+        if(kind=="log" && await Action("type")=="true")
+        {
+            await Task.Delay(180,cancel);
+            Require(await Action("choose")=="true","请在日志筛选中选择充值后再试");
+            await Task.Delay(180,cancel);
+        }
         var applied=kind!="log" || await Action("apply")=="true";
         if(interval!=null)
         {
@@ -100,6 +106,8 @@ internal partial class Shell
         await VerifyPageOwner(web,site,scope,cancel);
         var range=pages.Finish();
         Require(range.Pages>0,range.Issue??"未识别记录，请手动设置筛选并重试");
+        if(kind=="wallet")return range with {Complete=false,Issue=range.Issue??
+            "近期订单仅供核对。订单时间未必是到账时间，较早记录请从通用日志补查。"};
         if(interval!=null)return range with {From=interval.Start,Through=interval.End};
         if(!applied)return range with {Complete=false,Issue="未核实日志筛选已提交，请重新搜索后核对"};
         return !allTime && scope.History?range with {Complete=false,Issue="未证实已覆盖开账前全部历史，仅供参考"}:range;

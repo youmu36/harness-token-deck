@@ -8,10 +8,11 @@ const emit=defineEmits<{inspect:[value:Drill]}>()
 const cost=computed(()=>p.theme==='成本')
 const dates=computed(()=>Object.keys(p.report.periods))
 const units=computed(()=>[...new Set([...Object.keys(p.report.total.cost),...Object.keys(p.report.providers).map(providerUnit).filter(Boolean)])])
-function providerUnit(id:string){return vendor(id)?.provider.currency||''}
+function providerName(id:string){return p.report.dimensions?id||'未共享或未归属供应商':vendor(id)?.provider.name||'未归属供应商'}
+function providerUnit(id:string){return p.report.dimensions?.providers[id]??vendor(id)?.provider.currency??''}
 const owners=computed(()=>new Map(catalog.versions.map(v=>[v.groupId,v.provider])))
-function owner(id:string){return owners.value.get(id)||''}
-function groupLabel(id:string){return id?label(groupPrice(id)):'未归属组'}
+function owner(id:string){return p.report.dimensions?.groups[id]??owners.value.get(id)??''}
+function groupLabel(id:string){if(p.report.dimensions)return id||'未共享或未归属组';return id?label(groupPrice(id)):'未归属组'}
 const current=computed(()=>units.value.includes(unit.value)?unit.value:units.value[0]||'USD')
 const highlight=ref(''),equivalent=ref(false)
 const palette=computed(()=>{
@@ -21,6 +22,10 @@ const palette=computed(()=>{
  }
  catalog.versions.forEach((v,i)=>put('g'+v.groupId,i))
  wallets.value.forEach((w,i)=>put('p'+w.provider.id,i))
+ if(p.report.dimensions){
+  Object.keys(p.report.groups).forEach((id,i)=>put('g'+id,i))
+  Object.keys(p.report.providers).forEach((id,i)=>put('p'+id,i))
+ }
  return colors
 })
 watch([dimension,current],()=>{off.value=[];expanded.value=false;active.value=-1})
@@ -43,7 +48,7 @@ const shares=computed(()=>{
   return {...x,percent,start,color:ink(x.id)}
  })
 })
-const components=computed(()=>['普通输入','缓存读取','缓存写入','输出'].map((name,i)=>({name,value:sumMoney(ids.value
+const components=computed(()=>['普通输入','缓存读取','缓存写入','输出'].map((name,i)=>({name,value:p.report.dimensions?.components[current.value]?.[i]??sumMoney(ids.value
  .filter(k=>p.report.groups[k].cost[current.value]!=null).map(id=>p.report.groups[id].components[i]))})))
 const ranking=computed(()=>p.report.ranking[current.value]??[])
 const partial=computed(()=>p.report.to>=date(Date.now(),true).slice(0,10))
@@ -88,7 +93,7 @@ const series=computed(()=>{
    const amount=t?.cost[current.value]??(amounts.length?sumMoney(amounts):null),sum=p.report.total.cost[current.value]
    const covered=merged.reduce((n,t)=>n+t.covered,0)
    const rate=covered?100*merged.reduce((n,t)=>n+t.read,0)/covered:null
-   const name=!t?'其余合并':byProvider.value?vendor(k)?.provider.name||'未归属供应商':groupLabel(k)
+   const name=!t?'其余合并':byProvider.value?providerName(k):groupLabel(k)
    lines.push({id:t?'item'+k:'others',name,color:t?ink(k,byProvider.value):'var(--muted)',
     points:dates.value.map(d=>point(keys,d)),dash:['','6 3','2 3','9 3 2 3'][i%4],
     caption:cost.value?money(amount,current.value)+(Number(sum)>0&&amount!=null?' · '+pct(100*Number(amount)/Number(sum)):''):pct(rate)})
@@ -186,13 +191,13 @@ const hint=computed(()=>emptyHint.value||(!selectedDay.value?'悬停或聚焦图
    <small v-else>本币种没有正费用</small>
    <button class="link" v-for="s in shares" @click="emit('inspect',{groupId:s.id})"><i :style="{background:s.color}"></i>{{groupLabel(s.id)}} · {{money(s.amount,current)}} · {{pct(s.percent)}}</button>
   </div>
-  <div class="stack"><h2>四项费用</h2><div v-for="c in components"><div class="spread">{{c.name}}<b>{{money(report.total.cost[current]==null?null:c.value,current)}}</b></div><progress v-if="report.total.cost[current]!=null" :value="Number(c.value)" :max="Number(report.total.cost[current])||1"/></div></div>
+  <div v-if="report.dimensions?.hasComponents!==false" class="stack"><h2>四项费用</h2><div v-for="c in components"><div class="spread">{{c.name}}<b>{{money(report.total.cost[current]==null?null:c.value,current)}}</b></div><progress v-if="report.total.cost[current]!=null" :value="Number(c.value)" :max="Number(report.total.cost[current])||1"/></div></div>
   <div class="stack ranking"><h2>模型消费前 25 名</h2><button class="spread plain" v-for="(item,i) in ranking" @click="emit('inspect',{model:item.model})">{{i+1}} · {{item.model}}<b>{{+item.amount===0?'免费':money(item.amount,current)}}</b></button></div>
  </div>
  <template v-else>
   <h2>{{byProvider?'供应商':'价格组'}}缓存明细</h2>
   <div class="table"><table><thead><tr><th>{{byProvider?'供应商':'价格组'}}</th><th>有效样本</th><th>读取</th><th>新增输入</th><th>命中率</th><th>压缩</th><th>逐笔异常</th><th>模型</th></tr></thead>
-  <tbody><tr v-for="[k,t] in rows"><th>{{byProvider?vendor(k)?.provider.name||'未归属':groupLabel(k)}}</th><td>{{t.cacheSamples}} / {{t.count}}</td><td>{{t.cacheSamples?num(t.read):'—'}}</td><td>{{num(t.fresh)}}</td><td>{{pct(t.rate)}}</td><td>{{t.compact}}</td><td>{{t.classified?t.breaks+' / '+t.largeMisses:'—'}}<small v-if="t.classified&&t.classified<t.count">覆盖 {{t.classified}} 笔</small></td>
+  <tbody><tr v-for="[k,t] in rows"><th>{{byProvider?providerName(k):groupLabel(k)}}</th><td>{{t.cacheSamples}} / {{t.count}}</td><td>{{t.cacheSamples?num(t.read):'—'}}</td><td>{{num(t.fresh)}}</td><td>{{pct(t.rate)}}</td><td>{{t.compact}}</td><td>{{t.classified?t.breaks+' / '+t.largeMisses:'—'}}<small v-if="t.classified&&t.classified<t.count">覆盖 {{t.classified}} 笔</small></td>
    <td><button class="link" @click="emit('inspect',byProvider?{provider:k}:{groupId:k})">{{byProvider?'查看模型':'查看组内模型'}}</button></td>
   </tr></tbody></table></div>
   <small>命中率按有效输入加权。异常列依次为缓存击穿、大量未命中笔数。无逐笔证据显示 —，不推断原因。</small>

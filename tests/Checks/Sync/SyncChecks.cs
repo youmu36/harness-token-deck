@@ -16,6 +16,9 @@ static partial class SyncChecks
         await Exchange(root,check,reject);
         await CloudBackup(root,check,reject);
         await IndependentUsage(root,check,reject);
+        await PeerReports(root,check,reject);
+        await TwoExistingLedgers(root,check);
+        ReportSizes(check);
         UpgradeBackups(root,check);
         await History(root,check,reject);
         await RemoteExchange(root,check,reject);

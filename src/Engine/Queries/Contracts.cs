@@ -4,7 +4,8 @@ namespace Deck;
 public record Filter(string? Source = null, string? Provider = null, string? GroupId = null, string? Model = null, string Mode = "7", bool Analysis = false, string? Month = null, bool Hours = false,
     bool IncludeToday=false,int Page=0,string? DetailDay=null,long? Revision=null,string? Topic=null,
     string[]? Categories=null,string? Search=null,string? Sort=null,bool Desc=false,string? Column=null,
-    string? WithinProvider=null,string? WithinGroup=null,string? WithinModel=null,bool Overview=false);
+    string? WithinProvider=null,string? WithinGroup=null,string? WithinModel=null,bool Overview=false,
+    string? Device=null,string? Lineage=null,string? Space=null);
 public record BranchInfo(long Id, string Session, long Number, long First, long Last, string Day, string Model, string State, bool Eligible, long Serial, long Started);
 public record Report(Totals Total, Dictionary<string, Totals> Models, Dictionary<string, Totals> Hours,
     Dictionary<string, Totals> Periods, Dictionary<string, Totals> Groups, string From, string To)
@@ -22,6 +23,7 @@ public record Report(Totals Total, Dictionary<string, Totals> Models, Dictionary
     public Dictionary<string,Dictionary<string,TrendPoint>> Trends {get;}=[];
     public Dictionary<string,HashSet<string>> MissingByDay {get;}=[];
     public int ModelCount {get;set;}
+    public ReportDimensions? Dimensions {get;init;}
 }
 
 [System.Text.Json.Serialization.JsonDerivedType(typeof(CostPoint))]

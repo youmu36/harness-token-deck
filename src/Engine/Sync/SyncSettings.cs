@@ -22,18 +22,28 @@ public sealed partial class Ledger
         lock(gate)return syncSpace==null?[]:Rows("SELECT data FROM sync_link WHERE space=$0",syncSpace)
             .Select(r=>Unpack<SyncLink>(r[0])).ToArray();
     }
+    SyncDevice[] Devices(SyncIdentity owner)=>Rows("""
+            SELECT h.device,h.lineage,json_extract(h.manifest,'$.alias'),h.stamp,r.through FROM sync_heads h
+            LEFT JOIN sync_retired r USING(space,device,lineage)
+            WHERE h.space=$0 AND h.device<>$1 ORDER BY h.stamp DESC
+            """,owner.Space,owner.Device)
+            .Select(r=>new SyncDevice((string)r[0]!, (string)r[1]!,(string)r[2]!,(long)r[3]!,r[4]!=null,(string?)r[4])).ToArray();
+    public object ReportDevices()
+    {
+        lock(gate)
+        {
+            var owner=Identity;
+            return new {identity=owner==null?null:new {owner.Space,owner.LastSuccess},
+                devices=owner==null?[]:Devices(owner)};
+        }
+    }
     public SyncPreferences SyncStatus()
     {
         lock(gate)
         {
             var owner=Identity;
             if(owner==null)return new(null,[],0,[],false);
-            var devices=Rows("""
-                SELECT h.device,h.lineage,json_extract(h.manifest,'$.alias'),h.stamp,r.through FROM sync_heads h
-                LEFT JOIN sync_retired r USING(space,device,lineage)
-                WHERE h.space=$0 AND h.device<>$1 ORDER BY h.stamp DESC
-                """,owner.Space,owner.Device)
-                .Select(r=>new SyncDevice((string)r[0]!, (string)r[1]!,(string)r[2]!,(long)r[3]!,r[4]!=null,(string?)r[4])).ToArray();
+            var devices=Devices(owner);
             return new(owner,SyncLinks(),(int)(long)One("SELECT count(*) FROM sync_dirty WHERE space=$0",syncSpace)!,devices,true);
         }
     }
@@ -115,10 +125,10 @@ public sealed partial class Ledger
             Run("UPDATE sync_identity SET settings=$0 WHERE space=$1",Pack(next),syncSpace);
             var before=current.Settings;
             if(next.Alias==before.Alias && next.Models==before.Models && next.Unassigned==before.Unassigned &&
-                next.MatchAccounts==before.MatchAccounts && next.DailyUsage==before.DailyUsage && next.Pricing==before.Pricing)return;
+                next.MatchAccounts==before.MatchAccounts && next.DailyUsage==before.DailyUsage && next.ReportGroups==before.ReportGroups && next.Pricing==before.Pricing)return;
             ClearScope();
             if(next.Pricing!=before.Pricing)MarkSync("prices","state");
-            if(next.DailyUsage && (!before.DailyUsage || next.Models!=before.Models))MarkAll(UsageLink());
+            if(next.DailyUsage && (!before.DailyUsage || next.Models!=before.Models || next.ReportGroups!=before.ReportGroups || next.Unassigned!=before.Unassigned))MarkAll(UsageLink());
             if(!next.DailyUsage)Run("DELETE FROM sync_dirty WHERE space=$0 AND wallet='usage'",syncSpace);
             if(next.Models!=current.Settings.Models)
                 foreach(var link in SyncLinks())MarkAll(link);
@@ -133,6 +143,7 @@ public sealed partial class Ledger
     }
     void ClearScope()
     {
+        remoteViews.Clear();reportDays.Clear();
         balanceDrafts.Clear();priceDraft=null;
         RememberWithdrawnCommit();
         Run("""
@@ -152,6 +163,7 @@ public sealed partial class Ledger
             SELECT $0,$1,month FROM (
                 SELECT DISTINCT substr(day,1,7) AS month FROM published WHERE hour=-1
                     AND (CASE WHEN $1='usage' THEN provider<>'' ELSE provider=$2 END)
+                UNION SELECT DISTINCT substr(day,1,7) FROM speed_daily WHERE $1 IN ('usage','unassigned') AND (provider<>'')=($1='usage')
                 UNION SELECT DISTINCT substr(day,1,7) FROM wallet_day WHERE period=$3
                 UNION SELECT DISTINCT substr(day,1,7) FROM wallet_entry WHERE period=$3 AND kind='movement'
                 UNION SELECT DISTINCT substr(day,1,7) FROM sync_sent_day WHERE space=$0 AND wallet=$1)
@@ -166,6 +178,7 @@ public sealed partial class Ledger
     }
     void SyncDayChanged(string period,string day)
     {
+        remoteViews.Remove(period);
         if(syncSpace==null)return;
         Run("""
             INSERT OR REPLACE INTO sync_dirty(space,wallet,month)
@@ -175,6 +188,13 @@ public sealed partial class Ledger
     void SyncPublication(string today,bool complete)
     {
         if(syncSpace==null)return;
+        if(remoteViews.Count>0)
+            foreach(var row in Rows("""
+                SELECT l.localPeriod FROM sync_link l WHERE l.space=$0 AND
+                    (EXISTS(SELECT 1 FROM staged s WHERE s.provider=l.provider AND s.hour=-1)
+                    OR ($2 AND EXISTS(SELECT 1 FROM progress p JOIN published u USING(day)
+                        WHERE u.provider=l.provider AND p.official=0 AND p.day<$1 AND u.hour=-1)))
+                """,syncSpace,today,complete))remoteViews.Remove((string)row[0]!);
         Run("""
             INSERT OR REPLACE INTO sync_dirty(space,wallet,month)
             SELECT DISTINCT l.space,l.wallet,substr(s.day,1,7) FROM staged s JOIN sync_link l ON l.provider=s.provider
@@ -187,6 +207,20 @@ public sealed partial class Ledger
             WHERE l.space=$0 AND p.official=0 AND p.day<$1 AND u.hour=-1
             """,syncSpace,today);
         var settings=SyncOwner().Settings;
+        if(settings.DailyUsage || settings.Unassigned)Run("""
+            INSERT OR REPLACE INTO sync_dirty(space,wallet,month)
+            SELECT DISTINCT $0,CASE WHEN provider='' THEN 'unassigned' ELSE 'usage' END,substr(day,1,7)
+            FROM (SELECT day,provider FROM speed_stage
+                  UNION SELECT day,provider FROM speed_daily WHERE session IN (SELECT session FROM staged_sessions)
+                  UNION SELECT s.day,s.provider FROM speed_daily s JOIN progress p USING(day) WHERE $3 AND p.official=0 AND s.day<$4)
+            WHERE (provider='' AND $1) OR (provider<>'' AND $2)
+            """,syncSpace,settings.Unassigned,settings.DailyUsage,complete,today);
+        if(settings.DailyUsage && settings.Unassigned)Run("""
+            INSERT OR REPLACE INTO sync_dirty(space,wallet,month)
+            SELECT DISTINCT $0,'usage',substr(day,1,7)
+            FROM (SELECT day FROM speed_stage WHERE provider=''
+                  UNION SELECT day FROM speed_daily WHERE provider='' AND session IN (SELECT session FROM staged_sessions))
+            """,syncSpace);
         if(settings.DailyUsage)Run("""
             INSERT OR REPLACE INTO sync_dirty(space,wallet,month)
             SELECT DISTINCT $0,'usage',substr(day,1,7) FROM staged WHERE provider<>'' AND hour=-1

@@ -10,7 +10,8 @@ public sealed partial class Ledger
         {
             var (from,until)=Range(filter);
             var start=from.ToString("yyyy-MM-dd");var end=until.AddDays(-1).ToString("yyyy-MM-dd");
-            var revision=Status(start,end).Revision;
+            var devices=ReadDevices(filter,start,end,cancel);
+            var revision=devices?.Info.Revision??Status(start,end).Revision;
             var page=Math.Clamp(filter.Page,0,100000);
             Dictionary<string,Totals> result=[];
             if(filter.Revision!=revision)return new(revision,0,false,result);
@@ -28,16 +29,20 @@ public sealed partial class Ledger
             var scope=new HashSet<string>(StringComparer.Ordinal);
             var search=filter.Search?.Trim();
             var all=new Dictionary<string,Totals>();
-            foreach(var row in PublishedRows(filter,start,end,true,cancel))
+            IEnumerable<ReportLine> LocalDetail()
             {
-                var model=(string)row[0]!;
+                foreach(var row in PublishedRows(filter,start,end,true,cancel))
+                    yield return new("",(string)row[0]!, (string)row[1]!, (string)row[2]!,false,ReportRow(row[3]));
+            }
+            foreach(var line in devices?.Rows??LocalDetail())
+            {
+                var model=line.Model;
                 scope.Add(model);
-                if(filter.WithinProvider!=null && filter.WithinProvider!=(string)row[1]! ||
-                   filter.WithinGroup!=null && filter.WithinGroup!=(string)row[2]! ||
+                if(filter.WithinProvider!=null && filter.WithinProvider!=line.Provider ||
+                   filter.WithinGroup!=null && filter.WithinGroup!=line.Group ||
                    filter.WithinModel!=null && filter.WithinModel!=model ||
                    !string.IsNullOrEmpty(search) && !model.Contains(search,StringComparison.OrdinalIgnoreCase))continue;
-                var item=ReportRow(row[3]);
-                Bucket(all,model).Merge(item);
+                Bucket(all,model).Merge(line.Value);
             }
             decimal? Value(Totals t)=>filter.Sort switch
             {

@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import {computed,ref} from 'vue'
 import {type Totals,num,pct,date,amounts} from './store'
-const props=defineProps<{items:Totals[];labels:string[]}>()
+const props=defineProps<{items:Totals[];labels:string[];combined?:boolean}>()
 const active=ref(-1),max=computed(()=>Math.max(1,...props.items.map(x=>x.total)))
 function label(i:number){return props.labels[i]}
-function info(i:number){const t=props.items[i];return `${label(i)}  `+(t.count?`命中率 ${pct(t.rate)} · 新增 ${num(t.fresh)} · 命中 ${t.cacheSamples?num(t.read):'—'} · 输出 ${num(t.output)} · 总计 ${num(t.total)} · TPS ${num(t.tps,1)} · ${amounts(t.cost)}${t.compact?' · 上下文压缩':''}`:'暂无样本')}
+function info(i:number){const t=props.items[i];return `${label(i)}  `+(t.count?`${props.combined?num(t.count)+' 笔请求':'命中率 '+pct(t.rate)} · 新增 ${num(t.fresh)} · 命中 ${t.cacheSamples?num(t.read):'—'} · 输出 ${num(t.output)} · 总计 ${num(t.total)}${props.combined?'':' · TPS '+num(t.tps,1)} · ${amounts(t.cost)}${t.compact?' · 上下文压缩':''}`:'暂无样本')}
 </script>
 <template><div class="chart history">
  <div class="axis"><span v-for="n in [100,75,50,25,0]">{{num(Math.round(max*n/100))}}</span></div>

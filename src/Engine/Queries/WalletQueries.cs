@@ -28,7 +28,7 @@ public sealed partial class Ledger
     (decimal Spend,decimal Receipt,decimal? Remote) PendingAmounts(string id,BalanceInfo available,CancellationToken cancel)
     {
         // SQLite SUM would round decimal amounts to doubles.
-        var pending=PendingSpend(id,cancel);
+        var pending=Period(id).Remote?0:PendingSpend(id,cancel);
         var receipts=StreamRows("""
             SELECT r.data FROM config c JOIN remote_reports r ON r.id=substr(c.k,9)
             JOIN wallet_entry e ON e.kind='report' AND e.id=r.id JOIN wallet_state s ON s.activePeriod=e.period
@@ -55,31 +55,38 @@ public sealed partial class Ledger
                 var period=Period(provider.Id);
                 var wallet=DisplayWallet(period,Unpack<Wallet>(r[1]),cancel);
                 var day = new Totals(); var month = new Totals(); var paid = new Dictionary<string, decimal>();
+                var shared=SharedRemote(period,cancel);
                 decimal dayCorrection=0,monthCorrection=0;
-                foreach (var x in StreamRows("SELECT data,day FROM buckets WHERE provider=$0 AND day BETWEEN $1 AND $2 AND history=0", cancel,provider.Id, first, today))
-                {
-                    var t = cards?ReportRow(x[0]):Unpack<Totals>(x[0]); month.Merge(t); if ((string)x[1]! == today) day.Merge(t);
-                }
-                foreach (var x in StreamRows("SELECT data FROM movements WHERE provider=$0 AND day BETWEEN $1 AND $2",cancel,provider.Id,first,today))
-                {
-                    var m = Unpack<Movement>(x[0]);
-                    if(!LegacyJournal(period) && m.Period!=period.Id)continue;
-                    if(m.Kind=="本地消费校准")
+                if(shared==null || !cards)
+                    foreach (var x in StreamRows("SELECT data,day FROM buckets WHERE provider=$0 AND day BETWEEN $1 AND $2 AND history=0", cancel,provider.Id, first, today))
                     {
-                        monthCorrection+=m.Amount;
-                        if(m.Day==today)dayCorrection+=m.Amount;
+                        var t = cards?ReportRow(x[0]):Unpack<Totals>(x[0]); month.Merge(t); if ((string)x[1]! == today) day.Merge(t);
                     }
-                    if (m.Unit != null) paid[m.Unit] = paid.GetValueOrDefault(m.Unit) + (m.Paid ?? m.Credit);
-                }
+                if(shared==null)
+                    foreach (var x in StreamRows("SELECT data FROM movements WHERE provider=$0 AND day BETWEEN $1 AND $2",cancel,provider.Id,first,today))
+                    {
+                        var m = Unpack<Movement>(x[0]);
+                        if(!LegacyJournal(period) && m.Period!=period.Id)continue;
+                        if(m.Kind=="本地消费校准")
+                        {
+                            monthCorrection+=m.Amount;
+                            if(m.Day==today)dayCorrection+=m.Amount;
+                        }
+                        if (m.Unit != null) paid[m.Unit] = paid.GetValueOrDefault(m.Unit) + (m.Paid ?? m.Credit);
+                    }
                 decimal? peerToday=null,peerMonth=null;
-                if(period.Replica && syncSpace!=null && SyncLinks().Any(l=>l.LocalPeriod==period.Id))
+                if(shared!=null)
                 {
-                    var range=ReadDevices(provider.Id,null,first,today,cancel,replicaOnly:true);
-                    peerMonth=range.SpendConflict?null:range.Actual;
-                    var latest=ReadDevices(provider.Id,null,today,today,cancel,replicaOnly:true);
-                    peerToday=latest.SpendConflict?null:latest.Actual;
-                    if(!range.CreditConflict)paid=range.Paid;
-                    if(!cards)wallet=Snapshot(provider.Id,cancel).Wallet;
+                    var conflict=false;
+                    foreach(var (date,summary) in shared.Summaries)
+                    {
+                        if(string.CompareOrdinal(date,first)<0 || string.CompareOrdinal(date,today)>0)continue;
+                        if(date==today)peerToday=summary.Actual;
+                        conflict|=summary.SpendConflict;
+                        if(summary.Actual is decimal cost)peerMonth=(peerMonth??0)+cost;
+                        foreach(var (unit,value) in summary.Paid)paid[unit]=paid.GetValueOrDefault(unit)+value;
+                    }
+                    if(conflict)peerMonth=null;
                 }
                 if(!period.Remote)
                     foreach(var (date,m) in ImportedDays(period.Id,first,today,cancel))
@@ -91,7 +98,7 @@ public sealed partial class Ledger
                     }
                 Charge For(Totals t,string start,decimal? extra)
                 {
-                    if(period.Replica)return new(extra,extra==null?"暂无结算":"云端已知消费");
+                    if(shared!=null || period.Replica)return new(extra,extra==null?"暂无结算":"云端已知消费");
                     var charge=LocalCharge(t,start);
                     return extra==null || charge.Source=="实扣"?charge:new((charge.Amount??0)+extra,"跨设备消费");
                 }

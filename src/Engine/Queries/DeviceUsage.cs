@@ -48,33 +48,9 @@ public sealed partial class Ledger
                     Include(owner.Device,(string)row[0]!, (long)row[1]! ==1,
                         UsageNumbers.From((string)row[2]!, (string)row[3]!, (long)row[4]! ==1,ReportRow(row[5])));
 
-            var exclusions=Exclusions();
-            var links=SyncLinks().Select(l=>l.WalletId).ToHashSet();
-            foreach(var head in StreamRows("SELECT manifest FROM sync_heads WHERE space=$0 AND device<>$1 AND ($2 IS NULL OR device=$2)",
-                cancel,owner.Space,owner.Device,filter.Device).Select(r=>Unpack<SyncManifest>(r[0])))
-            {
-                // A device-wide projection supersedes the same usage in its wallet projections.
-                var permitted=head.Files.Select(f=>f.WalletId).ToHashSet();
-                if(permitted.Contains("usage"))permitted.IntersectWith(["usage","unassigned"]);
-                else permitted.RemoveWhere(w=>w!="unassigned" && !links.Contains(w));
-                var omit=exclusions.Where(e=>e.Device==head.Device && e.Lineage==head.Lineage).ToArray();
-                foreach(var r in StreamRows("""
-                    SELECT d.wallet,d.data FROM sync_peer_day d LEFT JOIN sync_retired t USING(space,device,lineage)
-                    WHERE d.space=$0 AND d.device=$1 AND d.lineage=$2 AND d.stream='usage'
-                    AND d.day BETWEEN $3 AND $4 AND (t.through IS NULL OR d.day<=t.through)
-                    """,cancel,owner.Space,head.Device,head.Lineage,start,end))
-                {
-                    if(!permitted.Contains((string)r[0]!))continue;
-                    var day=Unpack<CloudDay>(r[1]);
-                    if(day.Deleted)continue;
-                    foreach(var row in day.Rows)
-                    {
-                        if(omit.Any(e=>e.Source==row.Source && string.CompareOrdinal(day.Day,e.First)>=0 &&
-                            string.CompareOrdinal(day.Day,e.Last)<=0))continue;
-                        Include(head.Device,day.Day,day.Official,row);
-                    }
-                }
-            }
+            foreach(var peer in PeerDays(owner,filter.Device,null,start,end,cancel))
+                foreach(var row in peer.Data.Rows)
+                    Include(peer.Device,peer.Data.Day,peer.Data.Official,row);
             static DeviceUsageRow Result((string Day,string Device,string Model) key,UsageAccumulator a)=>
                 new(key.Day,key.Device,key.Model,a.Requests,a.Tokens,a.Input,a.Output,a.Read,a.Written,a.CacheSamples,
                     a.WriteSamples,a.Unknown,a.Compact,a.Breaks,a.LargeMisses,a.Classified,a.Rate,a.Tps,a.Estimated,a.Cost,a.InterimDays.Count>0);

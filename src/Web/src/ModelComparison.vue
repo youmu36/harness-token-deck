@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,ref,watch} from 'vue'
-import {hidden,catalog,date,state,toast,groupPrice,label,num,speed} from './store'
+import {hidden,cloudRevision,catalog,date,state,toast,groupPrice,label,num,speed} from './store'
 import {endpoints,normalized,useRead,type Filter,type Range} from './reports'
 type Rate={days:number;missing:number;tps:string|null;basis:string|null;samples:number}
 type Row={key:string;speed:Rate|null;trend:Record<string,Rate>|null;cost:{currency:string;tokensPerUnit:string|null;free:boolean;missing:string|null;tokens:number;priced:number;count:number}|null}
@@ -11,7 +11,8 @@ const {data:report,loading,cancel,read}=useRead<Data>('modelsReport')
 const standard=defineModel<boolean>('standard',{required:true})
 const focus=ref(''),model=computed(()=>props.filter.model||focus.value)
 const load=props.load
-const simulated=computed(()=>!props.velocity&&standard.value)
+const remote=computed(()=>!!props.filter.device)
+const simulated=computed(()=>!remote.value&&!props.velocity&&standard.value)
 const period=computed(()=>endpoints(props.filter,props.today))
 const valid=computed(()=>Object.values(load).every(v=>Number.isSafeInteger(v)&&v>=0)&&Object.values(load).some(v=>v>0)
  &&load.normal+load.read+load.write<=1e12&&load.output<=1e12)
@@ -23,7 +24,7 @@ function inspect(name:string){
 }
 function back(){focus.value='';page.value=previousPage}
 const prices=computed(()=>simulated.value?catalog.versions.map(v=>v.id).join(','):'')
-const scope=computed(()=>JSON.stringify([normalized(props.filter,simulated.value),props.velocity,simulated.value,
+const scope=computed(()=>JSON.stringify([normalized(props.filter,simulated.value),remote.value?cloudRevision.value:null,props.velocity,simulated.value,
  simulated.value?null:[period.value,state.settings.offset],props.filter.categories.length?state.catalogRevision:null]))
 const simulation=computed(()=>simulated.value?JSON.stringify([prices.value,load]):'')
 watch(scope,()=>{previousTop=0;focus.value='';page.value=0;active.value=0},{flush:'sync'})
@@ -52,7 +53,7 @@ watch([scope,focus,page,hidden,()=>props.refresh,simulation],(_,old,cleanup)=>{
  cleanup(()=>clearTimeout(id))
 },{immediate:true})
 function value(r:Row){return r.speed?.tps??r.cost?.tokensPerUnit??null}
-function groupName(key:string){return key?label(groupPrice(key)):'未归属组'}
+function groupName(key:string){if(remote.value)return key||'未共享或未归属组';return key?label(groupPrice(key)):'未归属组'}
 function volume(r:Row){
  if(r.cost?.free)return '免费'
  const raw=value(r),n=raw==null?null:Number(raw)/10000
@@ -86,7 +87,7 @@ function hint(r:Row){
  <div class="spread wrap">
   <div><button v-if="focus" class="link" @click="back">← 返回概览</button><button v-if="focus" class="link" @click="emit('select',focus)">应用到整页</button>
    <h2>{{model||'模型概览'}} · {{velocity?'输出速度':'性价比'}}</h2></div>
-  <div v-if="!velocity" class="tabs"><button :class="{active:!standard}" @click="standard=false">实际使用</button><button :class="{active:standard}" @click="standard=true">标准化比较</button></div>
+  <div v-if="!velocity&&!remote" class="tabs"><button :class="{active:!standard}" @click="standard=false">实际使用</button><button :class="{active:standard}" @click="standard=true">标准化比较</button></div>
  </div>
  <div v-if="simulated" class="fields"><label v-for="(title,k) in {normal:'普通输入',output:'输出',read:'缓存读取',write:'缓存创建'}">{{title}}<input type="number" min="0" max="1000000000000" :aria-label="title" v-model.number="load[k]"/></label></div>
  <small v-if="simulated">按当前报价模拟，概览列出各模型最低可比价。缺少阶梯或时段条件时不参与比较。<span class="warning" v-if="!valid">请输入非负整数，总量须大于零，输入合计和输出各不超过一万亿。</span></small>
@@ -116,7 +117,7 @@ function hint(r:Row){
  </div>
  </div>
  <div v-if="report&&(page||report.more)" class="row"><button :disabled="!page" @click="page--">上一页</button>第 {{page+1}} 页<button :disabled="!report.more" @click="page++">下一页</button></div>
- <p v-if="report&&!sections.length" class="empty">{{simulated?'当前条件没有可用报价，请检查供应商、价格组和模型筛选。':'此范围暂无可比记录，请检查时间和筛选条件。'}}</p>
+ <p v-if="report&&!sections.length" class="empty">{{simulated?'当前条件没有可用报价，请检查供应商、价格组和模型筛选。':remote?'当前范围没有可比的日统计。请检查日期，并在来源设备升级后同步日用量。':'此范围暂无可比记录，请检查时间和筛选条件。'}}</p>
 </section>
 </template>
 <style scoped>

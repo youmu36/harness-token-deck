@@ -44,6 +44,8 @@ public sealed partial class Ledger
                 SELECT p.day,p.revision,p.through,p.official FROM progress p
                 WHERE p.day>=$0 AND p.day<$1 AND (
                     EXISTS(SELECT 1 FROM published u WHERE u.day=p.day AND (CASE WHEN $4='usage' THEN u.provider<>'' ELSE u.provider=$2 END) AND u.hour=-1)
+                    OR ($4 IN ('usage','unassigned') AND EXISTS(SELECT 1 FROM speed_daily v
+                        WHERE v.day=p.day AND (v.provider<>'')=($4='usage')))
                     OR EXISTS(SELECT 1 FROM sync_sent_day s WHERE s.space=$3 AND s.wallet=$4 AND s.day=p.day AND s.commitId IS NULL))
                 ORDER BY p.day
                 """,cancel,start,until,link.Provider,owner.Space,walletId);
@@ -55,9 +57,11 @@ public sealed partial class Ledger
                     WHERE (CASE WHEN $2='usage' THEN provider<>'' ELSE provider=$0 END)
                         AND day=$1 AND hour=-1 ORDER BY source,grouped,history
                     """,cancel,link.Provider,day,walletId);
-                var usage=DailyRows.Project(rows);
+                var independent=walletId is "usage" or "unassigned";
+                var usage=independent?ReportDay(day,walletId,owner.Settings,cancel):DailyRows.Project(rows);
+                var speeds=independent?ReportSpeeds(day,walletId=="usage",owner.Settings,cancel):null;
                 list.Add(new(walletId,"all",day,"usage",(long)row[1]!, (long)row[2]!,link.Offset,(long)row[3]! ==1 && aligns(day),
-                    usage.IsEmpty,usage));
+                    usage.IsEmpty,usage,Speeds:speeds));
             }
             if(link.Mode!="usage")AddMoneyDays(list,link,start,until,aligns,cancel);
             return new(SyncFormat.Schema,owner.Space,owner.Device,owner.Lineage,walletId,month,list.ToArray());

@@ -69,7 +69,7 @@ watch(
       :provider="provider"
       :day="period"
       :period-id="periodId"
-      :remote="true"
+      :remote="true" :currency="currency"
       :label="mode"
       v-slot="{ row: { observation: o, mark: m } }"
     >

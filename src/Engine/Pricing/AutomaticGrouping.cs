@@ -51,19 +51,26 @@ public sealed partial class Ledger
             if(!force && round.Owner.Cache.TryGetValue(tag,out var saved) && round.At-saved.Checked<300000)
                 return round.Matches[tag]=saved.Result;
         }
-        KeyMatch match;
-        try
+        KeyMatch Read()
         {
-            match=tag.Length==0?s.Name is "Zcode" or "Claude Code"?new(null,0,Reason:"缺少请求级配置"):Identify?.Invoke(s)??new(null,0):
-                IdentifyProvider?.Invoke(s,tag)??new(null,0);
+            try
+            {
+                return tag.Length==0?s.Name is "Zcode" or "Claude Code"?new(null,0,Reason:"缺少请求级配置"):Identify?.Invoke(s)??new(null,0):
+                    IdentifyProvider?.Invoke(s,tag)??new(null,0);
+            }
+            catch(IOException){return new(null,0,true,Reason:"配置文件暂时不可读，下次扫描重试",Retryable:true);}
+            catch{return new(null,0,true,Reason:"无法核对来源配置");}
         }
-        catch {match=new(null,0,true,Reason:"无法核对来源配置");}
+        var match=Read();
+        if(match.Retryable && round.Stamp==ConfigurationStamp?.Invoke(s))match=Read();
         lock(gate)
         {
-            if(!Current(round,s))return new(null,0,true);
+            if(!Current(round,s) || round.Owner.Stamp!=round.Stamp)return new(null,0,true);
             match=match with {Address=null};
             if(round.Owner.Cache.Count>=257)round.Owner.Cache.Clear();
-            round.Owner.Cache[tag]=(match,round.At);
+            // A failed refresh invalidates the old proof, even when file metadata is unchanged.
+            if(match is {GroupId:not null,Conflict:false,Reason:null})round.Owner.Cache[tag]=(match,round.At);
+            else round.Owner.Cache.Remove(tag);
             return round.Matches[tag]=match;
         }
     }

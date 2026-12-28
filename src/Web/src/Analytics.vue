@@ -1,6 +1,6 @@
 <script lang="ts">
 import {computed,ref,reactive,shallowRef,watch,nextTick} from 'vue'
-import {publication,hidden,call,toast,statTab,state,vendor,num,money,amounts,pct,type Report} from './store'
+import {publication,cloudRevision,hidden,call,toast,statTab,state,vendor,num,money,amounts,pct,type Report} from './store'
 import {Budget,defaults,endpoints,normalized,useDay,useRead,type Range,type Drill} from './reports'
 const history=ref(defaults()),analysis=ref(defaults()),theme=ref('成本'),sessions=ref(false),standard=ref(false)
 const workload=reactive({normal:100000,output:100000,read:800000,write:0})
@@ -12,6 +12,7 @@ const pages=reactive({history:view(),analysis:view()})
 </script>
 <script setup lang="ts">
 import {defineAsyncComponent} from 'vue'
+import type {Device} from './sync/cloud'
 import Metrics from './Metrics.vue'
 import ReportTable,{type Detail} from './ReportTable.vue'
 import ReportToolbar from './ReportToolbar.vue'
@@ -22,10 +23,39 @@ const ModelComparison=defineAsyncComponent(()=>import('./ModelComparison.vue'))
 const isAnalysis=computed(()=>statTab.value==='数据分析')
 const f=computed({get:()=>isAnalysis.value?analysis.value:history.value,set:value=>{if(isAnalysis.value)analysis.value=value;else history.value=value}})
 const ui=computed(()=>isAnalysis.value?pages.analysis:pages.history)
-const inspecting=computed(()=>sessions.value&&!isAnalysis.value)
+const {data:status,read:readDevices,cancel:cancelDevices}=useRead<{identity?:{space:string;lastSuccess:number};devices:Device[]}>('reportDevices')
+watch([cloudRevision,hidden,()=>state.cloudConnected],()=>{
+ cancelDevices(false)
+ if(!hidden.value && state.cloudConnected)void readDevices({})
+ else if(!state.cloudConnected)cancelDevices()
+},{immediate:true})
+const devices=computed(()=>status.value?.devices??[])
+const remote=computed(()=>!!f.value.device)
+const combined=computed(()=>f.value.device==='all')
+function choose(value:string){
+ const selected=devices.value.find(d=>d.device+'/'+d.lineage===value)
+ if(value && value!=='all'&&!selected)return
+ const device=selected?.device??(value==='all'?'all':null)
+ const changed=(prior:ReturnType<typeof defaults>)=>({...defaults(),mode:prior.mode,month:prior.month,
+  includeToday:device?(!prior.device||prior.includeToday):false,source:prior.source,device,
+  lineage:selected?.lineage??null,space:device?status.value?.identity?.space??null:null})
+ sessions.value=false
+ standard.value=false
+ Object.assign(pages.history,view())
+ if(value!=='all')Object.assign(pages.analysis,view())
+ for(const g of Object.values(graphs)){g.off=[];g.active=-1}
+ history.value=changed(history.value)
+ if(value!=='all')analysis.value=changed(analysis.value)
+}
+watch([status,()=>state.cloudConnected],([cloud,connected])=>{
+ if(!history.value.device&&!analysis.value.device)return
+ if(!connected || cloud&&[history.value,analysis.value].some(x=>x.device&&
+  (x.space!==cloud.identity?.space||x.device!=='all'&&!cloud.devices.some(d=>d.device===x.device&&d.lineage===x.lineage))))choose('')
+},{immediate:true})
+const inspecting=computed(()=>sessions.value&&!isAnalysis.value&&!remote.value)
 const topic=computed(()=>isAnalysis.value?theme.value:'历史')
 const comparing=computed(()=>['TPS','性价比'].includes(topic.value))
-const simulated=computed(()=>topic.value==='性价比'&&standard.value)
+const simulated=computed(()=>!remote.value&&topic.value==='性价比'&&standard.value)
 const request=ref(0),busy=ref(false),today=useDay()
 const drill=ref<Drill>(),anchor=ref<HTMLElement>()
 const localControls=ref(table())
@@ -42,7 +72,7 @@ const evidence=useRead<Pick<Report,'actual'|'adjustments'|'revision'>>('accountE
 const cache=new Budget<Report>(2),details=new Budget<Detail>(4),version=ref(0)
 const args=computed(()=>({...normalized(f.value),analysis:isAnalysis.value,topic:topic.value,overview:true}))
 const range=computed(()=>endpoints(f.value,today.value))
-const scope=computed(()=>JSON.stringify([normalized(f.value),...range.value,state.settings.offset,isAnalysis.value,inspecting.value,
+const scope=computed(()=>JSON.stringify([normalized(f.value),remote.value?cloudRevision.value:null,...range.value,state.settings.offset,isAnalysis.value,inspecting.value,
  f.value.categories.length?state.catalogRevision:null]))
 const key=computed(()=>JSON.stringify([scope.value,topic.value]))
 let revision=0
@@ -50,7 +80,7 @@ function invalidate(){
  cache.clear();details.clear();revision=0
 }
 function reload(){cancel(false);evidence.cancel();invalidate();request.value++}
-watch(scope,()=>{last.value=undefined;exitDrill()},{flush:'sync'})
+watch(scope,()=>{last.value=undefined;summary.value=undefined;exitDrill()},{flush:'sync'})
 watch(hidden,v=>{
  if(v){returnFocus=null;invalidate();evidence.cancel()}
 },{flush:'sync'})
@@ -72,7 +102,7 @@ async function summarize(){
  finally{busy.value=false}
 }
 watch(publication,p=>{
- if(!p||hidden.value||inspecting.value||!p.days.some(d=>d>=range.value[0]&&d<=range.value[1]))return
+ if(remote.value&&!combined.value||!p||hidden.value||inspecting.value||!p.days.some(d=>d>=range.value[0]&&d<=range.value[1]))return
  if(p.revision<=revision)return
  cancel(false);evidence.cancel()
  invalidate()
@@ -97,7 +127,7 @@ const minute=computed(()=>f.value.includeToday?Math.floor(state.now/60000):0)
 watch([report,minute,()=>state.settlementRevision,()=>state.hasPending,()=>state.balanceRevision],()=>{
  evidence.cancel()
  const r=report.value
- if(!r||!r.total.count||r.incomplete||loading.value||hidden.value||topic.value!=='成本'||f.value.provider===''||f.value.model||f.value.source||f.value.groupId!=null||f.value.categories.length)return
+ if(remote.value||!r||!r.total.count||r.incomplete||loading.value||hidden.value||topic.value!=='成本'||f.value.provider===''||f.value.model||f.value.source||f.value.groupId!=null||f.value.categories.length)return
  void evidence.read({...args.value,revision:r.revision},data=>{
   if(data.revision!==r.revision){reload();return false}
   return r===report.value
@@ -132,17 +162,18 @@ function apply(local:Drill){
 }
 </script>
 <template>
-<ReportToolbar v-model="f" v-model:theme="theme" :analysis="isAnalysis" :standard="simulated" :inspecting="inspecting" :busy="busy"
+<ReportToolbar :devices="devices" :last-sync="status?.identity?.lastSuccess" @choose="choose" v-model="f" v-model:theme="theme" :analysis="isAnalysis" :standard="simulated" :inspecting="inspecting" :busy="busy"
  :today="today" :summary="stamped" :loading="loading||comparisonLoading" @refresh="reload" @summarize="summarize" @sessions="switchSessions"/>
 <SessionDetails v-if="inspecting" :filter="history" :refresh="request" :range="range"/>
 <ModelComparison v-else-if="comparing" v-model:standard="standard" :refresh="request" :filter="analysis" :load="workload" :velocity="theme==='TPS'" :today="today"
  @summary="summary=$event" @loading="comparisonLoading=$event" @select="apply({model:$event})"/>
 <template v-else-if="report">
- <div v-if="!report.total.count" class="panel empty">当前条件没有交集，请在筛选中清除模型、分类或组，或调整时间。</div>
+ <div v-if="!report.total.count" class="panel empty">{{remote?'当前范围暂无共享日用量。请检查来源设备的上传范围、日期和筛选条件。':'当前条件没有交集，请在筛选中清除模型、分类或组，或调整时间。'}}</div>
  <template v-else-if="!isAnalysis">
-  <Metrics :t="report.total"/><section class="panel"><div class="spread"><h2>用量分布</h2><small>{{state.settings.dark?'金':'蓝'}} · 非命中输入　青 · 命中　紫 · 输出</small></div><Bars :items="Object.values(report.periods)" :labels="Object.keys(report.periods)"/></section>
+  <small v-if="combined&&report.dimensions" class="row wrap">{{report.dimensions.devices}} 台设备 · 仅合计用量和同币种费用，命中率和 TPS 请按设备查看。<span v-if="report.dimensions.partial" class="warning">部分设备未提供当前范围的数据。</span></small>
+  <Metrics :t="report.total" :combined="combined" :remote="remote"/><section class="panel"><div class="spread"><h2>用量分布</h2><small>{{state.settings.dark?'金':'蓝'}} · 非命中输入　青 · 命中　紫 · 输出</small></div><Bars :combined="combined" :items="Object.values(report.periods)" :labels="Object.keys(report.periods)"/></section>
   <section class="panel stack"><h2>模型明细</h2><ReportTable kind="models" v-model="ui.models" :report="report" :args="detailArgs()" :cache="details" @stale="reload"/></section>
-  <section class="panel stack" v-if="f.mode!=='year'">
+  <section class="panel stack" v-if="!remote&&f.mode!=='year'">
    <label>小时明细<select v-model="ui.day" aria-label="展开账务日"><option value="">选择日期</option><option v-for="d in Object.keys(report.periods)" :key="d">{{d}}</option></select></label>
    <ReportTable v-if="ui.day" kind="hours" :day="ui.day" v-model="ui.hours" :report="report" :args="detailArgs()" :cache="details" @stale="reload"/>
   </section>
@@ -151,8 +182,8 @@ function apply(local:Drill){
   <Trends :key="theme" :report="report" :options="theme==='成本'?graphs.cost:graphs.cache" :theme="theme" @inspect="inspect"/>
   <section class="panel stack" v-if="theme==='成本'&&Object.keys(report.providers).length">
    <h2>按供应商比较</h2>
-   <div class="spread wrap" v-for="(t,id) in report.providers" :key="id"><button class="link provider" @click="inspect({provider:String(id)})">{{vendor(String(id))?.provider.name||'未归属供应商'}}</button>
-    <span>本地估算 {{amounts(t.cost)}} <small v-if="t.unknown">{{t.unknown}} 笔未定价</small></span>
+   <div class="spread wrap" v-for="(t,id) in report.providers" :key="id"><button class="link provider" @click="inspect({provider:String(id)})">{{remote?id||'未共享或未归属供应商':vendor(String(id))?.provider.name||'未归属供应商'}}</button>
+    <span>{{remote?'设备估算':'本地估算'}} {{amounts(t.cost)}} <small v-if="t.unknown">{{t.unknown}} 笔未定价</small></span>
     <span v-if="evidence.data.value?.adjustments[id]">校准差额 {{money(evidence.data.value.adjustments[id],vendor(String(id))?.provider.currency)}}</span>
     <span v-if="evidence.data.value?.actual[id]">同期实扣 {{money(evidence.data.value.actual[id].amount,vendor(String(id))?.provider.currency)}}</span>
     <span>{{num(t.total)}} Token · {{pct(t.rate)}} 命中</span>

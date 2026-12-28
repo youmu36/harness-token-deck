@@ -29,7 +29,7 @@ public sealed partial class Ledger
             else if(draft.Supplement!=null)ApplySupplement(state,draft);
             else
             {
-                Require((!state.Replica || BalanceValue(provider).Amount==v.Before) &&
+                Require((!state.Remote || BalanceValue(provider).Amount==v.Before) &&
                     draft.Original.ReadingRevision==state.ReadingRevision &&
                     (state.Remote || One("SELECT 1 FROM facts WHERE provider=$0 AND at>$1 AND branch IS NOT NULL LIMIT 1",provider,v.Cutoff)==null),
                     StaleWallet);

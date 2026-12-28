@@ -13,7 +13,7 @@ public sealed partial class Ledger
             if(actual.Source=="实扣")target[provider]=actual;
         }
     }
-    static bool AccountScope(Filter f)=>f.Analysis && f.Topic is null or "成本" && f.Source==null && f.Model==null &&
+    static bool AccountScope(Filter f)=>f.Device==null && f.Analysis && f.Topic is null or "成本" && f.Source==null && f.Model==null &&
         f.GroupId==null && f.Categories is not {Length:>0} && f.WithinProvider==null && f.WithinModel==null && f.WithinGroup==null;
     public object AccountEvidence(Filter filter,CancellationToken cancel)
     {

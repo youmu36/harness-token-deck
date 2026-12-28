@@ -2,6 +2,7 @@ import { watch } from 'vue'
 import { names, page, source, tab, statTab, priceTab } from './state'
 try {
   const nav = JSON.parse(localStorage.getItem('navigation') || '{}')
+  if (nav.page === "跨设备汇总") page.value = names[4]
   if (names.includes(nav.page)) page.value = nav.page
   if (typeof nav.source === 'string') source.value = nav.source
   if (['供应商', '钱包'].includes(nav.tab)) tab.value = nav.tab

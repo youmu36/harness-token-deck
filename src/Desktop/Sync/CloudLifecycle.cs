@@ -69,7 +69,7 @@ internal partial class Shell
         OperationCanceledException=>"同步已取消，保留原账与待办",
         FileNotFoundException or DirectoryNotFoundException=>"同步空间或分片尚未就绪，请核对 OneDrive 状态",
         UnauthorizedAccessException=>"无法访问同步目录，请检查 OneDrive 权限",
-        Microsoft.Identity.Client.MsalUiRequiredException=>"OneDrive 需要重新登录，请在跨设备汇总中重新连接",
+        Microsoft.Identity.Client.MsalUiRequiredException=>"OneDrive 需要重新登录，请在云同步中重新连接",
         Microsoft.Identity.Client.MsalException=>"微软账户登录未完成，请核对应用注册与账户授权",
         System.Net.Http.HttpRequestException=>"连接 OneDrive 失败，请检查网络并重试",
         InvalidDataException e=>e.Message,

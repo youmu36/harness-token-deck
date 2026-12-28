@@ -48,6 +48,11 @@ public sealed partial class Ledger
     {
         lock(gate)
         {
+            if(filter.Device!=null)
+            {
+                Require(!standard,"标准化比较使用本机当前报价");
+                return ReportOptions(filter,cancel).Models.ToArray();
+            }
             if(standard)
             {
                 var names=new HashSet<string>();

@@ -1,11 +1,11 @@
 <script setup lang="ts" generic="T">
 import {computed,nextTick,ref,watch} from 'vue'
-import {hidden,revision} from './store'
+import {hidden,revision,money} from './store'
 import {useRead} from './reports'
-const props=defineProps<{provider:string;remote:boolean;periodId?:string;day:string;label:string}>()
+const props=defineProps<{provider:string;currency?:string;remote:boolean;periodId?:string;day:string;label:string}>()
 defineSlots<{default(props:{row:T}):any}>()
 const page=ref(0),box=ref<HTMLElement>(),first=ref(0),heights=ref<number[]>([])
-const {read,data,loading,cancel}=useRead<{rows:T[];more:boolean}>('statement')
+const {read,data,loading,cancel}=useRead<{rows:T[];more:boolean;sharedDay?:{income:string;gift:string;refund:string;expense:{amount:string|null;source:string}}}>('statement')
 const count=computed(()=>data.value?.rows.length??0)
 const rows=computed(()=>data.value?.rows.slice(first.value,first.value+24)||[])
 const height=(i:number)=>heights.value[i]||70
@@ -43,8 +43,16 @@ watch([()=>props.provider,()=>props.day,()=>props.remote,revision,page,hidden],(
 },{immediate:true})
 </script>
 <template>
+<div v-if="data?.sharedDay&&currency" class="row wrap">
+ <b>共享日合计</b>
+ <span>本金 {{money(data.sharedDay.income,currency)}}</span>
+ <span>赠送 {{money(data.sharedDay.gift,currency)}}</span>
+ <span>消费 {{money(data.sharedDay.expense.amount,currency)}}</span>
+ <span>退款 {{money(data.sharedDay.refund,currency)}}</span>
+ <small>{{data.sharedDay.expense.source}} · 本机观测仅供核对</small>
+</div>
 <div ref="box" class="ledger-scroll" :aria-label="label" :aria-busy="loading" tabindex="0" @scroll="scroll">
- <div v-if="!count" class="empty">{{loading?'正在读取流水…':'当天暂无流水'}}</div>
+ <div v-if="!count" class="empty">{{loading?'正在读取流水…':data?.sharedDay?'当天暂无本机观测':'当天暂无流水'}}</div>
  <div aria-hidden="true" :style="{height:span(0,first)+'px'}"></div>
  <template v-for="(row,i) in rows" :key="page*100+first+i"><slot :row="row"/></template>
  <div aria-hidden="true" :style="{height:span(first+rows.length,count)+'px'}"></div>

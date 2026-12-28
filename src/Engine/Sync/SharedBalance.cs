@@ -81,6 +81,7 @@ public sealed partial class Ledger
                 draft.Heads.SequenceEqual(SeenDevices(owner.Space)) && SyncLinks().Contains(draft.Link),StaleWallet);
             StoreShared(draft.Link.WalletId,new(Id(),"adjustment",draft.Adjustment,draft.Parents,
                 draft.View.Through,draft.View.Target));
+            RefreshWalletCopy(draft.Link,false);
             Put(key,preview);
             MarkSync("","state");
         });

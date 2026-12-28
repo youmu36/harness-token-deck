@@ -6,7 +6,7 @@ public record PeriodOption(string Id,string Mode,long Start,long? End,decimal? C
 public record WalletSnapshot(string ProviderId,string PeriodId,string Mode,string Status,long Revision,
     decimal Balance,long? ObservedAt,long Cutoff,bool CreditPending,bool SpendPending,string? PaidUnit,
     Wallet Wallet,PeriodOption[] Periods,decimal Pending,decimal? Estimate,decimal? Actual,decimal? Difference,
-    string Basis,Dictionary<string,decimal> PaidByUnit,ReceiptStatus? Receipts);
+    string Basis,Dictionary<string,decimal> PaidByUnit,ReceiptStatus? Receipts,bool Linked=false);
 
 public sealed partial class Ledger
 {
@@ -38,7 +38,7 @@ public sealed partial class Ledger
 
     Wallet DisplayWallet(WalletPeriod state,Wallet local,CancellationToken cancel)
     {
-        if(!state.Remote)return state.Data.Frozen??local;
+        if(!state.Remote)return state.Data.Frozen??Combined(state.Provider,local);
         var t=ReadTotals(state,cancel);
         return new(0,t.PastCredit,t.PastSpent,t.TotalCredit-t.PastCredit,t.Gift,t.TotalSpent-t.PastSpent,
             Missing:t.Missing,ObservedBalance:state.Data.Last!.Balance);
@@ -64,6 +64,14 @@ public sealed partial class Ledger
             var periods=OptionsFor(provider,cancel);
             var t=p.Remote?ReadTotals(p,cancel):null;
             var estimate=p.Remote?t?.Estimate:wallet.Spent;
+            var localPaid=new Dictionary<string,decimal>();
+            if(!p.Remote && Imported(provider)!=null)
+            {
+                foreach(var row in StreamRows("SELECT data FROM wallet_day WHERE period=$0",cancel,p.Id))
+                    foreach(var (unit,value) in Unpack<WalletDay>(row[0]).Paid??[])localPaid[unit]=localPaid.GetValueOrDefault(unit)+value;
+                foreach(var (_,money) in ImportedDays(p.Id,"","9999-12-31",cancel))
+                    foreach(var (unit,value) in money.Paid)localPaid[unit]=localPaid.GetValueOrDefault(unit)+value;
+            }
             var basis=last==null?"本地消费":p.Data.CounterInterrupted?"计量口径已变化":last.Used!=null?"累计扣费":"仅余额";
             if(p.Replica)basis=peer?.EstimatedCharge==true?"含余额推算":"云端已知消费";
             decimal? actual=peer?.SpendConflict==true?null:peer?.Actual;
@@ -76,7 +84,8 @@ public sealed partial class Ledger
                 peer?.CreditPending??(baseline?.Credit.Choice=="skip" && !p.Data.CreditChecked),
                 peer?.SpendPending??(baseline?.Spend.Choice=="skip" && !p.Data.SpendChecked),
                 p.PaidUnit,wallet,periods,p.Remote?0:PendingSpend(provider,cancel),estimate,actual,comparable?actual-estimate:null,basis,
-                peer?.Paid??t?.Paid??[],p.Remote && !p.Replica?RecentStatus(provider):null);
+                peer?.Paid??t?.Paid??localPaid,p.Remote && !p.Replica?RecentStatus(provider):null,
+                syncSpace!=null && One("SELECT 1 FROM sync_link WHERE space=$0 AND localPeriod=$1",syncSpace,p.Id)!=null);
         }
     }
 }

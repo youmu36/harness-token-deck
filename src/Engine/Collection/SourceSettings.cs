@@ -12,6 +12,7 @@ public sealed partial class Ledger
         {
             if (One("SELECT 1 FROM config WHERE k LIKE 'zone:%' LIMIT 1") == null) Put("zone:0", Settings.Offset);
             Put("zone:" + Now, p.Offset);
+            PricingChanged();
         }
         Put("settings", p);
     },schedule:true);

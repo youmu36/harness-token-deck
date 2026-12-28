@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref } from 'vue'
 import Sheet from '../Sheet.vue'
-import { call, cloudRevision, date, error, money, state, toast, uid } from '../store'
+import { call, cloudRevision, date, error, money, refresh, state, toast, uid } from '../store'
 import type { Link } from './cloud'
 type Preview = {previewId: string; before: string; target: string; through: string; delta: string; devices: number}
 const props = defineProps<{ link: Link; minimum?: string }>()
@@ -29,6 +29,7 @@ async function submit() {
       preview.value = undefined
       cloudRevision.value++
       emit('close')
+      await refresh()
       toast('共享余额已校准，下次同步后其他设备可见')
     }
   } finally { saving.value = false }

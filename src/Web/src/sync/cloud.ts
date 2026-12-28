@@ -6,6 +6,8 @@ export type CloudSettings = {
   alias: string
   matchAccounts: boolean
   models: boolean
+  dailyUsage: boolean
+  pricing: boolean
   unassigned: boolean
   startup: boolean
   periodic: boolean
@@ -22,7 +24,7 @@ export type CloudWallet = {
   unit: string
   offset: number
 }
-export type Link = CloudWallet & { provider: string; cutoff: number | null }
+export type Link = CloudWallet & { backup: boolean; provider: string; cutoff: number | null }
 export type Device = {
   device: string
   lineage: string

@@ -83,6 +83,7 @@ public sealed partial class Ledger
             var move=Unpack<Movement>(row[0]);
             var id=$"branch:{branch}:"+move.Id[($"branch:{retired}:").Length..];
             var amount=One("SELECT data FROM movements WHERE id=$0",id) is string json?Unpack<Movement>(json).Amount:0;
+            if(move.Period!=null)SyncDayChanged(move.Period,move.Day);
             Run("DELETE FROM movements WHERE id=$0",move.Id);
             Run("DELETE FROM wallet_entry WHERE kind='movement' AND id=$0",move.Id);
             Move(move with { Id=id,Amount=amount+move.Amount });

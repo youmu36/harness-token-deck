@@ -12,12 +12,12 @@ public sealed partial class Ledger
         {
             lock(gate)return syncSpace!=null && One("""
                 SELECT 1 FROM sync_dirty WHERE space=$0
-                UNION ALL SELECT 1 FROM dirty d WHERE (d.provider='' AND $1) OR
+                UNION ALL SELECT 1 FROM dirty d WHERE (d.provider='' AND $1) OR (d.provider<>'' AND $2) OR
                     EXISTS(SELECT 1 FROM sync_link l WHERE l.space=$0 AND l.provider=d.provider)
-                UNION ALL SELECT 1 FROM staged s WHERE (s.provider='' AND $1) OR
+                UNION ALL SELECT 1 FROM staged s WHERE (s.provider='' AND $1) OR (s.provider<>'' AND $2) OR
                     EXISTS(SELECT 1 FROM sync_link l WHERE l.space=$0 AND l.provider=s.provider)
                 LIMIT 1
-                """,syncSpace,SyncOwner().Settings.Unassigned)!=null;
+                """,syncSpace,SyncOwner().Settings.Unassigned,SyncOwner().Settings.DailyUsage)!=null;
         }
     }
     public SyncDirty[] PendingSync()
@@ -31,7 +31,8 @@ public sealed partial class Ledger
         lock(gate)
         {
             var owner=SyncOwner();
-            var link=walletId=="unassigned" && owner.Settings.Unassigned?UnassignedLink():
+            var link=walletId=="usage" && owner.Settings.DailyUsage?UsageLink():
+                walletId=="unassigned" && owner.Settings.Unassigned?UnassignedLink():
                 SyncLinks().SingleOrDefault(x=>x.WalletId==walletId)??throw new InvalidDataException("该钱包未授权同步");
             var first=DateOnly.ParseExact(month+"-01","yyyy-MM-dd",CultureInfo.InvariantCulture);
             var start=month+"-01";
@@ -42,7 +43,7 @@ public sealed partial class Ledger
             var publication=StreamRows("""
                 SELECT p.day,p.revision,p.through,p.official FROM progress p
                 WHERE p.day>=$0 AND p.day<$1 AND (
-                    EXISTS(SELECT 1 FROM published u WHERE u.day=p.day AND u.provider=$2 AND u.hour=-1)
+                    EXISTS(SELECT 1 FROM published u WHERE u.day=p.day AND (CASE WHEN $4='usage' THEN u.provider<>'' ELSE u.provider=$2 END) AND u.hour=-1)
                     OR EXISTS(SELECT 1 FROM sync_sent_day s WHERE s.space=$3 AND s.wallet=$4 AND s.day=p.day AND s.commitId IS NULL))
                 ORDER BY p.day
                 """,cancel,start,until,link.Provider,owner.Space,walletId);
@@ -51,8 +52,9 @@ public sealed partial class Ledger
                 var day=(string)row[0]!;
                 var rows=StreamRows($"""
                     SELECT source,{model} AS grouped,history,data FROM published
-                    WHERE provider=$0 AND day=$1 AND hour=-1 ORDER BY source,grouped,history
-                    """,cancel,link.Provider,day);
+                    WHERE (CASE WHEN $2='usage' THEN provider<>'' ELSE provider=$0 END)
+                        AND day=$1 AND hour=-1 ORDER BY source,grouped,history
+                    """,cancel,link.Provider,day,walletId);
                 var usage=DailyRows.Project(rows);
                 list.Add(new(walletId,"all",day,"usage",(long)row[1]!, (long)row[2]!,link.Offset,(long)row[3]! ==1 && aligns(day),
                     usage.IsEmpty,usage));
@@ -91,12 +93,16 @@ public sealed partial class Ledger
         var cutoff=Math.Max(state.Start,link.Cutoff??state.Start);
         var firstDay=state.Remote?Day(cutoff,link.Offset):"";
         if(string.CompareOrdinal(start,firstDay)<0)start=firstDay;
+        var details=link.Backup && !state.Remote;
         foreach(var row in StreamRows("""
-            SELECT day,revision,data FROM wallet_day WHERE period=$0 AND day>=$1 AND day<$2 ORDER BY day
-            """,cancel,state.Id,start,until))
+            WITH dates AS (SELECT day FROM wallet_day WHERE period=$0 AND day>=$1 AND day<$2
+                UNION SELECT day FROM wallet_entry WHERE $3 AND period=$0 AND kind='movement' AND day>=$1 AND day<$2)
+            SELECT d.day,coalesce(w.revision,1),w.data FROM dates d LEFT JOIN wallet_day w
+                ON w.period=$0 AND w.day=d.day ORDER BY d.day
+            """,cancel,state.Id,start,until,details))
         {
             var day=(string)row[0]!;
-            var d=Unpack<WalletDay>(row[2]);
+            var d=row[2]==null?new WalletDay():Unpack<WalletDay>(row[2]);
             Charge? actual=null;
             if(day==firstDay && cutoff>state.Start)
             {
@@ -106,10 +112,11 @@ public sealed partial class Ledger
             else if(state.Remote)actual=PeriodDay(state,day,cancel)?.Expense;
             var closed=string.CompareOrdinal(day,today)<0 && aligns(day);
             var full=closed && state.Remote && cutoff<Midnight(day,link.Offset);
+            var entries=details?PostingsFor(state.Id,day,cancel):null;
             var money=new DayMoney(link.Unit,d.Credit,d.Gift,d.Spent,d.Pending,d.Adjustment,d.Correction,
                 d.Missing,d.Paid??[],actual?.Amount,d.Refund,d.Unclassified,actual?.Source??"本地消费",
-                full && actual?.Source=="实扣",d.Estimate,full && d.IncomeComplete);
-            var deleted=d.Requests==0 && d.Credit==0 && d.Gift==0 && d.Adjustment==0 && d.Correction==0 &&
+                full && actual?.Source=="实扣",d.Estimate,full && d.IncomeComplete,entries);
+            var deleted=entries is not {Length:>0} && d.Requests==0 && d.Credit==0 && d.Gift==0 && d.Adjustment==0 && d.Correction==0 &&
                 d.Spent==0 && d.Pending==0 && d.Refund==0 && d.Unclassified==0 && actual?.Amount==null;
             list.Add(new(link.WalletId,link.PeriodId,day,state.Remote?"remoteDay":"localDay",
                 (long)row[1]!,Math.Max(d.Through,actual?.Through??0),link.Offset,closed,deleted,[],deleted?null:money));

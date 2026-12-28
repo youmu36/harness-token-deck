@@ -23,7 +23,11 @@ public sealed partial class Ledger
         {
             RequireScope(owner);
             if(One("SELECT 1 FROM sync_dirty WHERE space=$0 AND month='state' LIMIT 1",owner.Space)!=null)
-                foreach(var link in SyncLinks())CaptureFields(link);
+                foreach(var link in SyncLinks())
+                {
+                    CaptureFields(link);
+                    RefreshWalletCopy(link,false);
+                }
         });
     }
     internal FrozenCommit? Outbox(SyncIdentity owner)
@@ -58,8 +62,18 @@ public sealed partial class Ledger
             states=links.Select(ExportWallet).ToArray();
         }
         var previous=LastHead(owner,owner.Device,owner.Lineage);
-        var files=(previous?.Files??[]).Where(f=>links.Any(l=>l.WalletId==f.WalletId) ||
-            f.WalletId=="unassigned" && owner.Settings.Unassigned).ToDictionary(x=>(x.WalletId,x.Slot));
+        // A paused local publisher remains part of the backup. Only reference already acknowledged
+        // objects. Never regenerate an unlinked wallet or include any edits made after pausing.
+        lock(gate)
+        {
+            RequireScope(owner);
+            var archived=(previous?.Wallets??[]).Where(w=>w.Mode=="local" && !links.Any(l=>l.WalletId==w.WalletId) &&
+                One("SELECT 1 FROM config WHERE k=$0",RetainedKey(owner.Space,w.WalletId))!=null);
+            states=[..states,..archived];
+        }
+        var files=(previous?.Files??[]).Where(f=>states.Any(l=>l.WalletId==f.WalletId) ||
+            f.WalletId=="unassigned" && owner.Settings.Unassigned ||
+            f.WalletId=="usage" && owner.Settings.DailyUsage).ToDictionary(x=>(x.WalletId,x.Slot));
         var commit=Id();
         // Freeze each bounded part outside the ledger lock. A concurrent edit invalidates this capture.
         foreach(var item in dirty.Where(r=>r.Month!="state"))
@@ -79,8 +93,11 @@ public sealed partial class Ledger
                 });
             }
         }
+        var pricing=owner.Settings.Pricing?previous?.Pricing:null;
+        if(owner.Settings.Pricing && (pricing==null || dirty.Any(d=>d.WalletId=="prices")))
+            pricing=FreezePrices(owner,links,commit,ct);
         var manifest=new SyncManifest(SyncFormat.Schema,owner.Space,owner.Device,owner.Lineage,owner.Sequence+1,commit,
-            owner.Head,Now,owner.Settings.Alias,files.Values.OrderBy(f=>f.Path,StringComparer.Ordinal).ToArray(),states);
+            owner.Head,Now,owner.Settings.Alias,files.Values.OrderBy(f=>f.Path,StringComparer.Ordinal).ToArray(),states,pricing);
         Manifest(manifest,owner.Space,ManifestPath(manifest),Now);
         _=Encode(manifest);
         var json=Pack(manifest);
@@ -97,12 +114,12 @@ public sealed partial class Ledger
         return new(manifest,dirty);
     }
 
-    internal byte[] FrozenPart(SyncIdentity owner,PartRef file)
+    internal byte[] FrozenPart(SyncIdentity owner,string path)
     {
         lock(gate)
         {
             RequireScope(owner);
-            return (byte[]?)One("SELECT data FROM sync_part WHERE space=$0 AND name=$1",owner.Space,file.Path)
+            return (byte[]?)One("SELECT data FROM sync_part WHERE space=$0 AND name=$1",owner.Space,path)
                 ??throw new InvalidDataException("本机同步分片缺失");
         }
     }

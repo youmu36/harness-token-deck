@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { ask } from '../confirm'
-import { wallets } from '../store'
+import { cloudRevision, hidden, wallets } from '../store'
+import { useRead } from '../useRead'
 import SyncRun from './SyncRun.vue'
-import { useCloud, modeName, type Link } from './cloud'
+import { useCloud, modeName, type CloudWallet, type Link } from './cloud'
 
+const PricingTransfer = defineAsyncComponent(() => import('./PricingTransfer.vue'))
+const DeviceUsage = defineAsyncComponent(() => import('./DeviceUsage.vue'))
 const WalletLink = defineAsyncComponent(() => import('./WalletLink.vue'))
 const CloudSettings = defineAsyncComponent(() => import('./CloudSettings.vue'))
 const DeviceReport = defineAsyncComponent(() => import('./DeviceReport.vue'))
@@ -12,15 +15,28 @@ const ConflictReview = defineAsyncComponent(() => import('./ConflictReview.vue')
 const DevicePolicy = defineAsyncComponent(() => import('./DevicePolicy.vue'))
 const { status, loading, busy, saving, command, reload } = useCloud(true)
 const mode = ref<'settings' | 'device' | 'conflict'>()
-const report = ref(false)
+const section = ref('钱包管理')
+const restoring = ref('')
+const backups = useRead<CloudWallet[]>('syncWallets')
+const available = computed(() => backups.data.value?.filter(w => !status.value?.links.some(l => l.walletId===w.walletId)) ?? [])
+watch([cloudRevision,hidden,()=>status.value?.identity?.space],()=>{
+  if (hidden.value || !status.value?.identity) return backups.cancel()
+  void backups.read({provider:''})
+},{immediate:true})
 const linking = ref('')
 const rows = computed(() => wallets.value.map(w => ({
   ...w.provider, link: status.value?.links.find(l => l.provider === w.provider.id)
 })).filter(w => w.state === 'active' || w.link).sort((a,b) => Number(!!b.link) - Number(!!a.link)))
-watch(() => status.value?.identity?.space, () => { report.value = false; linking.value = '' })
+watch(() => status.value?.identity?.space, () => { section.value = '钱包管理'; restoring.value = linking.value = '' })
+async function upgrade(link: Link) {
+  if (await ask('钱包页将合并其他设备的账目。下次同步会备份本机当前期间的逐笔收支、校准金额和时间，不上传备注、密钥或会话。请先升级其他设备。','启用钱包备份','启用备份'))
+    await command('syncUpgradeBackup',{provider:link.provider,walletId:link.walletId},'已启用备份，请点「立即同步」')
+}
 async function disable(link: Link) {
-  if (await ask('本机将停止共享「' + link.alias + '」。下次同步撤下当前索引中的关联，已发布的历史文件仍然保留。', '关闭钱包同步', '关闭同步'))
-    await command('syncDisable', { provider: link.provider, walletId: link.walletId }, '本机已关闭此钱包的同步')
+  const keepBackup = link.mode==='local' && link.backup
+  const detail = keepBackup ? '云端保留上次完成的备份，其他设备仍可恢复。本机未上传的更改不会写入备份。' : '下次同步撤下当前索引中的关联，历史文件仍保留。'
+  if (await ask('本机将停止共享「' + link.alias + '」。'+detail, '关闭钱包同步', '关闭同步'))
+    await command('syncDisable', { provider: link.provider, walletId: link.walletId, keepBackup }, '本机已关闭此钱包的同步')
 }
 </script>
 <template>
@@ -37,30 +53,40 @@ async function disable(link: Link) {
     <p v-if="!status">{{ loading ? '正在读取连接状态…' : '无法读取连接状态' }}</p>
     <SyncRun v-else-if="status.identity" :status="status" :disabled="saving" @run="command('syncStart')" @stop="id => command('syncCancel', { jobId: id })" />
     <template v-else>
-      <p>将多台电脑的用量、费用和钱包收支按日合并。连接后先查找云钱包，再逐个确认共享范围。</p>
-      <small>本机账目默认不共享。会话、逐笔流水和登录凭据留在各自设备上。</small>
+      <p>在多台电脑间合并钱包收支、按日对照用量，或从另一台设备导入模型和价格组。</p>
+      <small>首次连接只拉取。上传范围由本机选择，密钥、登录凭据和会话留在各自设备上。</small>
     </template>
   </section>
   <template v-if="status?.identity">
     <div class="tabs">
-      <button :class="{active:!report}" @click="report=false">钱包管理</button>
-      <button :class="{active:report}" @click="report=true">设备汇总</button>
+      <button v-for="s in ['钱包管理','设备用量','计价设置','设备汇总']" :key="s" :class="{active:section===s}" @click="section=s">{{s}}</button>
     </div>
-    <DeviceReport v-if="report" />
+    <DeviceReport v-if="section==='设备汇总'" :current="status" />
+    <DeviceUsage v-else-if="section==='设备用量'" />
+    <PricingTransfer v-else-if="section==='计价设置'" :status="status" @settings="mode='settings'" />
     <section v-else class="panel stack">
       <div class="spread wrap"><h2>已共享 {{ status.links.length }} 个钱包</h2><small>{{ status.devices.length }} 台其他设备</small></div>
-      <small v-if="!rows.length">请先在「供应商与钱包」创建本机钱包。</small>
-      <small v-else>首次共享可新建云钱包，其他设备请选择同一个云钱包。变更在下次同步时发布。</small>
+      <template v-if="available.length">
+        <h2>可恢复的云钱包</h2>
+        <div v-for="backup in available" :key="backup.walletId" class="spread wrap review">
+          <div><b>{{backup.alias}} · {{backup.unit}}</b><small>{{modeName(backup)}} · {{backup.walletId.slice(0,6)}}</small></div>
+          <button :disabled="busy" @click="restoring=backup.walletId">从备份创建钱包</button>
+        </div>
+        <small>本机已有对应供应商时，请在下方开启钱包同步，选择同一个云钱包。</small>
+      </template>
+      <small v-if="!rows.length && !available.length">请先在「供应商与钱包」创建本机钱包。</small>
+      <small v-else>第一台电脑新建云钱包后点「立即同步」。本地钱包双向合并收支，远程钱包按账户核对。</small>
       <div v-for="w in rows" :key="w.id" class="spread wrap sync-wallet">
         <div><b>{{ w.name }} · {{ w.currency }}</b>
-          <small v-if="w.link">{{ modeName(w.link) }} → {{ w.link.alias }} · {{ w.link.walletId.slice(0,6) }}</small>
+          <small v-if="w.link">{{ modeName(w.link) }} → {{ w.link.alias }} · {{ w.link.walletId.slice(0,6) }}{{ !w.link.backup && w.link.mode==='local' ? ' · 旧版日汇总' : '' }}</small>
           <small v-else>仅本机</small>
         </div>
+        <button v-if="w.link && !w.link.backup && w.link.mode==='local'" :disabled="busy" @click="upgrade(w.link)">启用钱包备份</button>
         <button v-if="w.link" :disabled="busy" @click="disable(w.link)">关闭钱包同步</button>
         <button v-else :disabled="busy" @click="linking=w.id">开启钱包同步</button>
       </div>
     </section>
-    <WalletLink v-if="linking" :provider="linking" :status="status" @close="linking=''" />
+    <WalletLink v-if="linking || restoring" :provider="linking" :restore="restoring" :status="status" @close="linking=restoring=''" />
     <ConflictReview v-if="mode==='conflict'" :status="status" :busy="busy" @close="mode=undefined" @resolve="args => command('syncResolve',args)" />
     <DevicePolicy v-if="mode==='device'" :status="status" :busy="busy" @close="mode=undefined" @apply="(method,args) => command(method,args)" />
   </template>

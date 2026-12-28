@@ -12,8 +12,8 @@ public sealed partial class Ledger
             SELECT d.space,d.wallet,p.day,$1 FROM sync_dirty d
             LEFT JOIN sync_link l USING(space,wallet)
             JOIN published p ON p.day BETWEEN d.month||'-01' AND d.month||'-31'
-                AND p.provider=coalesce(l.provider,'') AND p.hour=-1
-            WHERE d.space=$0 AND d.month<>'state' AND (l.provider IS NOT NULL OR d.wallet='unassigned')
+                AND (CASE WHEN d.wallet='usage' THEN p.provider<>'' ELSE p.provider=coalesce(l.provider,'') END) AND p.hour=-1
+            WHERE d.space=$0 AND d.month<>'state' AND (l.provider IS NOT NULL OR d.wallet IN ('unassigned','usage'))
             """,owner.Space,commit);
     }
 

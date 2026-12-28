@@ -25,7 +25,7 @@ internal static class SyncValidation
 
     internal static void Manifest(SyncManifest m,string space,string path,long now)
     {
-        Require(m.Schema==SyncFormat.Schema,"同步格式不支持，请升级客户端");
+        Require(m.Schema is 1 or SyncFormat.Schema && (m.Schema>=2 || m.Pricing==null),"同步格式不支持，请升级客户端");
         Require(m.Space==space && ValidId(m.Device) && ValidId(m.Lineage) && ValidId(m.CommitId) &&
             m.Sequence>0 && (m.Sequence==1?m.Parent==null:ValidId(m.Parent) && m.Parent!=m.CommitId) && ManifestPath(m)==path &&
             ValidAlias(m.Alias) && m.GeneratedAt>=0 && m.GeneratedAt<=now+300000,"清单与同步空间不匹配");
@@ -60,12 +60,14 @@ internal static class SyncValidation
             }
             SharedMerge.Validate(wallet);
         }
+        if(m.Pricing is {} pricing)Require(ValidId(pricing.Id) && pricing.UploadedAt>=0 && pricing.UploadedAt<=m.GeneratedAt+300000 && pricing.Bytes is {Length:>0 and <=64} &&
+            pricing.Bytes.All(size=>size is >0 and <=MaxPart),"计价快照索引无效");
         foreach(var file in m.Files)
         {
             Require(file.Revision>0 && file.Bytes is >0 and <=MaxPart && file.Path is {Length:>37 and <=200} &&
                 (file.Segment==null || file.Segment.Length==2 && DateOnly.TryParseExact(file.Slot,"yyyy-MM-dd",
                     CultureInfo.InvariantCulture,DateTimeStyles.None,out _)) &&
-                (file.WalletId=="unassigned" || m.Wallets.Any(w=>w.WalletId==file.WalletId)) &&
+                (file.WalletId=="unassigned" || file.WalletId=="usage" && m.Schema>=2 || m.Wallets.Any(w=>w.WalletId==file.WalletId)) &&
                 DateOnly.TryParseExact(file.Month+"-01","yyyy-MM-dd",CultureInfo.InvariantCulture,DateTimeStyles.None,out _),
                 "同步分片索引无效");
             var partId=file.Path[^37..^5];
@@ -75,7 +77,7 @@ internal static class SyncValidation
 
     internal static void Part(MonthPart p,SyncManifest m,PartRef file)
     {
-        Require(p.Schema==SyncFormat.Schema && p.Space==m.Space && p.Device==m.Device && p.Lineage==m.Lineage &&
+        Require(p.Schema is 1 or SyncFormat.Schema && p.Schema<=m.Schema && p.Space==m.Space && p.Device==m.Device && p.Lineage==m.Lineage &&
             p.Month==file.Month && p.WalletId==file.WalletId && p.Days is {Length:>0 and <=62} &&
             p.Days.All(d=>d!=null) && p.Days.DistinctBy(d=>(d.Day,d.Stream)).Count()==p.Days.Length,"日数据范围不匹配");
         var state=m.Wallets.SingleOrDefault(w=>w.WalletId==p.WalletId);
@@ -100,6 +102,15 @@ internal static class SyncValidation
                     cash.Actual==null && cash.Unclassified==0) &&
                 ValidCoverage(d,cash,state,m.GeneratedAt) &&
                 cash.Paid.All(x=>x.Key is "CNY" or "USD" && x.Value>=0) && cash.Basis.Length<=30,"不支持的日金额");
+            if(d.Money?.Entries is {} entries)
+                Require(p.Schema>=2 && d.Stream=="localDay" && entries.Length<=10000 && entries.All(e=>e!=null &&
+                    e.At>=0 && e.At<=m.GeneratedAt+300000 && e.Credit>=0 && e.Paid is not <0 &&
+                    e.Unit is null or "CNY" or "USD" && (e.Paid==null || e.Unit!=null) &&
+                    (e.Kind is "入账" or "远程充值" or "远程赠送" or "远程混合"
+                        ?e.Amount>0 && e.Credit<=e.Amount
+                        :e.Credit==0 && e.Paid==null && e.Unit==null && e.Kind is "校准" or "本地消费" or "消费调整"
+                            or "本地消费校准" or "历史充值更正" or "历史消费更正" or "消费总额更正" or "累计消费更正" or "实扣退款核销")),
+                    "钱包流水无效");
         }
     }
 

@@ -54,7 +54,7 @@ internal partial class Shell
                 case "groupKey" or "webLogin" or "unbind" or "changeState" or "bind":
                     answer=await AccountCommands(method,a);break;
                 case "syncConnect" or "syncDisconnect" or "syncSettings" or "syncStart" or "syncCancel" or "syncDisable"
-                    or "syncConfirmLink" or "syncConfirmBalance" or "syncResolve" or "syncRetire" or "syncExclude":
+                    or "syncConfirmLink" or "syncUpgradeBackup" or "syncImportPricing" or "syncConfirmBalance" or "syncResolve" or "syncRetire" or "syncExclude":
                     answer=await CloudCommand(method,a);break;
                 case "receiptStart":
                     // Release WebMessageReceived before entering a modal WebView2 message loop.

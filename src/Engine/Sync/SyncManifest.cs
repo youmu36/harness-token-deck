@@ -7,7 +7,9 @@ public sealed record PartRef(string Path,int Bytes,long Revision,string WalletId
     internal string Slot=>Segment==null?Month:Month+"-"+Segment;
 }
 public sealed record SyncManifest(int Schema,string Space,string Device,string Lineage,long Sequence,string CommitId,
-    string? Parent,long GeneratedAt,string Alias,PartRef[] Files,CloudWallet[] Wallets);
+    string? Parent,long GeneratedAt,string Alias,PartRef[] Files,CloudWallet[] Wallets,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    PricingIndex? Pricing=null);
 public interface ISyncStore
 {
     Task<SyncPage> ListAsync(string folder,string? cursor,CancellationToken cancel);

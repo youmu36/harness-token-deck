@@ -41,6 +41,7 @@ public sealed partial class Ledger
     {
         var p=ActiveProvider(provider) with {Name=Name(name)};
         Run("UPDATE providers SET data=$0 WHERE id=$1",Pack(p),provider);
+        PricingChanged();
     });
     PriceGroup[] Groups(string? provider=null) =>
         Rows("SELECT data FROM price_groups WHERE $0 IS NULL OR provider=$0 ORDER BY rowid",provider)
@@ -85,6 +86,7 @@ public sealed partial class Ledger
                 SaveGroup(g with { State=state });
                 groups=[g];
             }
+            PricingChanged();
             InvalidateMatches();
             if (state=="active")
             {

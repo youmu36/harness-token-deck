@@ -4,7 +4,7 @@ using static Deck.SyncValidation;
 
 namespace Deck;
 
-public sealed class SyncCoordinator(Ledger ledger,ISyncStore store,SyncIdentity? authorized=null,bool periodic=false)
+public sealed class SyncCoordinator(Ledger ledger,ISyncStore store,SyncIdentity? authorized=null,bool periodic=false,string? restore=null)
 {
     readonly object gate=new();
     Task<SyncResult>? running;
@@ -22,6 +22,7 @@ public sealed class SyncCoordinator(Ledger ledger,ISyncStore store,SyncIdentity?
     {
         var owner=ledger.Identity??throw new InvalidDataException("尚未连接云同步");
         if(authorized!=null)ledger.RequireScope(authorized);
+        Require(restore==null || pullOnly && ValidId(restore),"恢复钱包只能拉取");
         if(periodic && !ledger.ReadyForPeriodicSync())throw new SyncDeferredException();
         if(!pullOnly)ledger.Summarize(cancel);
         ledger.RequireScope(owner);
@@ -31,7 +32,7 @@ public sealed class SyncCoordinator(Ledger ledger,ISyncStore store,SyncIdentity?
         var commits=await CommitIndex.Read(ledger,store,owner,cancel);
         commits.Remove((owner.Device,owner.Lineage),out var local);
         owner=await CheckLocal(owner,local,cancel);
-        var (downloaded,skipped)=await new SyncPull(ledger,store).Read(owner,commits,cancel);
+        var (downloaded,skipped)=await new SyncPull(ledger,store,restore).Read(owner,commits,cancel);
         int uploaded=0;
         var frozen=pullOnly?null:ledger.FreezeSync(owner,cancel,periodic);
         if(frozen!=null && frozen.Manifest.CommitId==local?.Id)
@@ -47,11 +48,19 @@ public sealed class SyncCoordinator(Ledger ledger,ISyncStore store,SyncIdentity?
             var m=frozen.Manifest;
             foreach(var file in m.Files.Where(f=>f.Path.EndsWith(m.CommitId+".json",StringComparison.Ordinal)))
             {
-                var bytes=ledger.FrozenPart(owner,file);
+                var bytes=ledger.FrozenPart(owner,file.Path);
                 Require(bytes.Length==file.Bytes,"本机冻结分片不完整");
                 Part(Decode<MonthPart>(bytes),m,file);
                 if(await PublishOnce(owner,file.Path,bytes,cancel))uploaded++;
             }
+            if(m.Pricing is {} prices && prices.Id==m.CommitId)
+                for(int i=0;i<prices.Bytes.Length;i++)
+                {
+                    var path=PricingPart.PathFor(m.Device,m.Lineage,prices.Id,i);
+                    var bytes=ledger.FrozenPart(owner,path);
+                    Require(bytes.Length==prices.Bytes[i],"本机计价快照不完整");
+                    if(await PublishOnce(owner,path,bytes,cancel))uploaded++;
+                }
             if(await PublishOnce(owner,ManifestPath(m),Encode(m),cancel))uploaded++;
             ledger.Acknowledge(owner,frozen);
         }

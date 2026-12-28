@@ -75,7 +75,7 @@ internal partial class Shell
         InvalidDataException e=>e.Message,
         _=>"未能完整核对同步数据，已保留上一版，请检查网络和同步目录"
     };
-    string StartSync(bool pullOnly=false,TimeSpan? timeout=null,bool periodic=false)
+    string StartSync(bool pullOnly=false,TimeSpan? timeout=null,bool periodic=false,string? restore=null)
     {
         if(syncTask is {IsCompleted:false})return syncJob!;
         var owner=ledger.Identity??throw new InvalidDataException("请先连接 OneDrive");
@@ -89,7 +89,7 @@ internal partial class Shell
             if(blockCloudForTest)await Task.Delay(Timeout.Infinite,lifetime.Token);
 #endif
             var store=await OpenCloud(owner,lifetime.Token);
-            return await new SyncCoordinator(ledger,store,owner,periodic).RunAsync(lifetime.Token,pullOnly);
+            return await new SyncCoordinator(ledger,store,owner,periodic,restore).RunAsync(lifetime.Token,pullOnly);
         },lifetime.Token);
         jobs.Add(job);
         Post(new {cloud=new {jobId=id,busy=true}});

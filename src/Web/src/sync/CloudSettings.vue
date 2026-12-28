@@ -7,7 +7,7 @@ import { useCloud, type CloudSettings } from './cloud'
 const emit = defineEmits<{ close: [] }>()
 const { status, loading, busy, saving, command } = useCloud(true)
 const settings = ref<CloudSettings>({
-  alias: '', transport: 'folder', environment: 'test', models: false, unassigned: false, matchAccounts: false,
+  alias: '', transport: 'folder', environment: 'test', dailyUsage: false, pricing: false, models: false, unassigned: false, matchAccounts: false,
   startup: false, periodic: false, intervalHours: 8, remind: false
 })
 const scope = computed(() => status.value?.identity?.space)
@@ -19,7 +19,7 @@ watch(status, (value, previous) => {
   if (!value.identity && (!initialized || previous?.connected)) {
     settings.value.transport = value.folder || !value.registered ? 'folder' : 'graph'
     settings.value.intervalHours = 8
-    settings.value.matchAccounts = settings.value.models = settings.value.unassigned = settings.value.startup = settings.value.periodic = settings.value.remind = false
+    settings.value.dailyUsage = settings.value.pricing = settings.value.matchAccounts = settings.value.models = settings.value.unassigned = settings.value.startup = settings.value.periodic = settings.value.remind = false
   }
   initialized = true
 })
@@ -64,25 +64,29 @@ async function disconnect() {
           <div class="review">连接后先读取可用的云钱包。每个钱包都需要单独确认，默认不上传本机账目。</div>
         </template>
         <template v-else>
-          <h2>额外共享内容</h2>
+          <h2>本机上传范围</h2>
+          <label class="check"><input type="checkbox" v-model="settings.dailyUsage" />所有供应商的日用量与估算成本，包括未绑定云钱包的供应商</label>
           <div class="row wrap">
             <label class="check"><input type="checkbox" v-model="settings.models" />按模型拆分并共享模型名</label>
             <label class="check"><input type="checkbox" v-model="settings.unassigned" />未归属供应商的用量和估算</label>
           </div>
           <label class="check"><input type="checkbox" v-model="settings.matchAccounts" />共享已核实的站点地址、类型与数字账户 ID，帮助其他设备配对</label>
           <small v-if="settings.matchAccounts">云文件中可读到这些配对信息。不会自动合并钱包，关闭后已发布的历史文件仍会保留。</small>
+          <small>已关联的钱包会随账目上传各自的日用量。其他设备可在「数据统计与分析 → 设备用量」按日查看，无需开启本机上传。</small>
+          <label class="check"><input type="checkbox" v-model="settings.pricing" />模型池、分类、报价和所有启用供应商的价格组</label>
+          <small v-if="settings.pricing">会上传模型名、供应商名、分组名、组内价格和上传时的倍率。其他设备预览后才能导入。</small>
           <h2>同步时机</h2>
           <div class="row wrap">
             <label class="check"><input type="checkbox" v-model="settings.startup" />启动时仅拉取</label>
-            <label class="check"><input type="checkbox" v-model="settings.periodic" />定时同步</label>
+            <label class="check"><input type="checkbox" v-model="settings.periodic" aria-label="定时同步" />定时同步</label>
             <select v-if="settings.periodic" aria-label="定时同步间隔" v-model="settings.intervalHours">
               <option v-for="hours in [4,8,24]" :key="hours" :value="hours">每 {{ hours }} 小时</option>
             </select>
-            <label class="check"><input type="checkbox" v-model="settings.remind" />退出时有变化再提醒</label>
+            <label class="check"><input type="checkbox" v-model="settings.remind" aria-label="退出提醒" />退出时有变化再提醒</label>
           </div>
           <small>定时同步到点后，等待分支冻结、采集追平并结算后再同步。全部关闭时仅手动同步。关闭到托盘不会触发退出提醒。取消共享后，云端历史文件仍保留。</small>
         </template>
-        <small>云文件含可读的别名、日用量、费用和必要的钱包状态。授权、会话及逐笔流水仅留在本机。云端汇总不能替代备份。</small>
+        <small>云文件为可读文本，可包含本地钱包流水的日期、时间、类型和金额。密钥、登录状态、流水备注和会话留在本机。</small>
         <div class="spread wrap">
           <button type="button" v-if="status.connected" :disabled="saving" @click="disconnect">断开 OneDrive</button>
           <button type="button" v-else :disabled="saving" @click="emit('close')">取消</button>

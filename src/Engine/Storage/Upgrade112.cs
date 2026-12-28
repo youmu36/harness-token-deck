@@ -2,7 +2,6 @@ namespace Deck;
 
 public sealed partial class Ledger
 {
-    internal const int SchemaVersion=112;
     const string Upgrade112="""
         CREATE INDEX session_page ON session_numbers(started DESC,serial DESC,session);
         CREATE INDEX history_window ON facts(source,at) WHERE branch IS NULL;

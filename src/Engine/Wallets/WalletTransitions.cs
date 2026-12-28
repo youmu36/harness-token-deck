@@ -69,7 +69,8 @@ public sealed partial class Ledger
         Require(v.Cutoff>=state.Start && !(state.Data.Last?.At>v.Cutoff),StaleWallet);
         SuspendLink(provider);
         if(!state.Remote)FreezePending(state);
-        var old=state.Remote?state.Data:state.Data with { Frozen=WalletOf(provider) };
+        var old=state.Remote?state.Data:state.Data with { Frozen=Combined(provider,WalletOf(provider)) };
+        Run("DELETE FROM config WHERE k=$0","wallet:import:"+provider);
         Run("UPDATE wallet_period SET endInclusive=$0,data=$1 WHERE id=$2",v.Cutoff,Pack(old),state.Id);
         var id=Id();
         var paidUnit=draft.Baseline?.Credit.EvidenceSetId is string set?ReviewFor(set).PaidUnit:null;

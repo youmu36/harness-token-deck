@@ -47,6 +47,8 @@ internal partial class Shell
             ["diary"] = static (host,a,cancel) => host.ledger.DiaryMonth(a.Str("provider"),a.Str("month"),a.Read<bool>("remote"),cancel,a.Opt("periodId")),
             ["syncStatus"] = static (host,_,_) => host.CloudState(),
             ["syncWallets"] = static (host,a,_) => host.ledger.CloudOptions(a.Str("provider")),
+            ["deviceUsage"] = static (host,a,cancel) => host.ledger.DeviceUsage(a.Read<DeviceUsageFilter>(),cancel),
+            ["pricingSources"] = static (host,_,_) => host.ledger.PricingSources(),
             ["deviceSummary"] = static (host,a,cancel) => host.DeviceReport(a,cancel),
             ["walletSnapshot"] = static (host,a,cancel) => host.ledger.Snapshot(a.Str("providerId"),cancel),
             ["receiptRows"] = static (host,a,_) => host.ledger.ReceiptRows(a.Str("id"),a.Read<int>("page")),

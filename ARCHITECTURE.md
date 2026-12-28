@@ -10,7 +10,7 @@ Windows 宿主、账本引擎和本地 Vue 页面通过消息桥协作。新增�
 | 记账与远程授权 | [Usage](src/Engine/Usage)、[Pricing](src/Engine/Pricing)、[Wallets](src/Engine/Wallets)、[Remote](src/Engine/Remote) | [金额与对账](docs/guide/accounting.md) |
 | 数据库与维护 | [Storage](src/Engine/Storage)、[Maintenance](src/Engine/Maintenance) | [事务与备份](docs/guide/collection.md) |
 | 用量与报表 | [Statistics](src/Engine/Statistics)、[Queries](src/Engine/Queries) | [修订与统计](docs/guide/statistics.md) |
-| 日级同步 | [同步引擎](src/Engine/Sync)、[传输与授权](src/Desktop/Sync)、[设备视图](src/Web/src/sync) | [同步范围](docs/guide/statistics.md) |
+| 钱包、日用量和计价设置同步 | [同步引擎](src/Engine/Sync)、[传输与授权](src/Desktop/Sync)、[设备视图](src/Web/src/sync) | [同步范围](docs/guide/statistics.md) |
 | 桌面与界面 | [Desktop](src/Desktop)、[Web](src/Web/src) | [窗口及显示](docs/guide/desktop.md) |
 | 验证 | [Checks](tests/Checks)、[Smoke](src/Desktop/Smoke)、[tools](tools) | [按改动选择检查](docs/guide/checks.md) |
 

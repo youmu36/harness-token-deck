@@ -16,11 +16,12 @@ type Preview = {
   replica: boolean
   existing: boolean
   matched: boolean
+  replacing: boolean
 }
-const props = defineProps<{ provider: string; status: Status }>()
+const props = defineProps<{ provider: string; restore: string; status: Status }>()
 const emit = defineEmits<{ close: [] }>()
 const { data, read, loading } = useRead<CloudWallet[]>('syncWallets')
-const selected = ref(''), alias = ref(''), replica = ref(false), agreed = ref(false), saving = ref(false)
+const selected = ref(props.restore), alias = ref(''), replica = ref(false), agreed = ref(false), saving = ref(false)
 const wallets = computed(() => data.value?.filter(w => !props.status.links.some(l => l.walletId === w.walletId)) ?? [])
 const cloud = computed(() => wallets.value.find(w => w.walletId === selected.value))
 const preview = ref<Preview>()
@@ -28,7 +29,8 @@ let commandId = ''
 watch([cloudRevision, hidden], () => {
   if (!hidden.value) void read({ provider: props.provider })
 }, { immediate: true })
-watch(selected, () => {
+watch(cloud, () => {
+  if (preview.value) return
   alias.value = cloud.value?.alias ?? ''
   replica.value = false
 })
@@ -44,17 +46,19 @@ async function submit() {
   try {
     if (!preview.value) {
       const args = { provider: props.provider, walletId: selected.value || null, alias: alias.value, replica: replica.value }
-      preview.value = await call<Preview>('syncPreviewLink', args)
+      preview.value = props.restore
+        ? await call<Preview>('syncPreviewRestore',{walletId:props.restore,name:alias.value})
+        : await call<Preview>('syncPreviewLink', args)
       commandId = uid()
       agreed.value = false
     } else if (agreed.value) {
       await call('syncConfirmLink', { previewId: preview.value.previewId, commandId })
-      const replicaCreated = preview.value.replica
+      const existing = preview.value.existing
       preview.value = undefined
       cloudRevision.value++
       emit('close')
-      toast('已关联钱包，下次同步时交换日汇总')
-      if (replicaCreated) await refresh()
+      toast(existing ? '已关联并恢复云端钱包历史' : '已关联，点「立即同步」创建云端备份')
+      await refresh()
     }
   } finally { saving.value = false }
 }
@@ -62,10 +66,15 @@ async function submit() {
 <template>
   <Sheet :title="preview ? '确认共享范围' : '选择云钱包'" :locked="saving" @close="emit('close')">
     <form class="stack" @submit.prevent="submit">
-      <small>本机 · {{ vendor(provider)?.provider.name }} · {{ vendor(provider)?.provider.currency }}</small>
-      <template v-if="!preview">
+      <small v-if="!restore">本机 · {{ vendor(provider)?.provider.name }} · {{ vendor(provider)?.provider.currency }}</small>
+      <template v-if="!preview && restore">
+        <b>{{cloud?.alias}} · {{cloud?.unit}} · {{restore.slice(0,6)}}</b>
+        <label>新建本机供应商<input v-model.trim="alias" maxlength="48" required /></label>
+        <small>确认后新建本机钱包并拉取云端历史。本地钱包可继续记账，远程钱包创建只读副本。</small>
+      </template>
+      <template v-else-if="!preview">
         <label>关联方式<select v-model="selected" :disabled="loading">
-          <option value="">新建独立云钱包</option>
+          <option value="">新建云钱包备份</option>
           <option v-for="w in wallets" :key="w.walletId" :value="w.walletId">{{ w.matched ? '账户匹配 · ' : '' }}{{ w.alias }} · {{ modeName(w) }} · {{ w.unit }} · {{ w.walletId.slice(0,6) }}</option>
         </select></label>
         <small>{{ wallets.length ? '在另一台电脑已开启同步时，请核对别名及编号后选择同一个钱包。' : '还没有可关联的云钱包。其他电脑已发布时，请先返回跨设备汇总并立即同步。' }}</small>
@@ -88,15 +97,18 @@ async function submit() {
             <div><small>历史消费</small><strong>{{ money(preview.pastSpent, preview.link.unit) }}</strong></div>
           </div>
         </div>
-        <span>{{ preview.days }} 个账务日{{ preview.first ? ' · ' + preview.first + ' 至 ' + preview.last : '' }} · {{ status.identity?.settings.models ? '包含模型名' : '不含模型名' }}</span>
-        <small>按日共享用量、费用、钱包资金和必要状态。不含凭据、逐笔记录和会话。{{ status.identity?.settings.matchAccounts && preview.link.mode==='remote' ? '已允许共享已验证的站点和账户 ID。' : '不传站点和账户 ID。' }}可以在设备管理中排除重复采集的来源与日期。</small>
+        <small v-if="restore">新建本机供应商 · {{alias}}</small>
+        <span v-else>{{ preview.days }} 个账务日{{ preview.first ? ' · ' + preview.first + ' 至 ' + preview.last : '' }} · {{ status.identity?.settings.models ? '包含模型名' : '不含模型名' }}</span>
+        <small>本地钱包备份包含当前期间的充值、消费、校准流水及金额和时间。远程钱包按日核对。日用量随钱包共享，不上传备注、密钥或会话。{{ status.identity?.settings.matchAccounts && preview.link.mode==='remote' ? '已允许共享已验证的站点和账户 ID。' : '不传站点和账户 ID。' }}请勿重复登记同一笔充值或导入另一台电脑已经扣款的日志。</small>
+        <small v-if="preview.existing && !restore && preview.link.mode==='local'" class="warning">共同期初、历史充值和历史消费以云端为准。本机原有的当期收支会参与合并。</small>
+        <small v-if="preview.replacing" class="warning">这会替换本机上次导入的其他设备收支。只有本机原始收支会加入新备份。若要保留原合计，请返回并选择原云钱包。</small>
         <small v-if="preview.replica" class="warning">确认后本机进入远程只读期间，只贡献用量与估算，不会登录供应商。</small>
         <label class="check"><input type="checkbox" v-model="agreed" required />我已核对账户、币种和重复日志范围</label>
       </template>
       <div class="spread">
         <button type="button" :disabled="saving" @click="preview ? discard() : emit('close')">{{ preview ? '上一步' : '取消' }}</button>
         <button class="primary" :disabled="saving || loading || !alias || status.busy || (!!preview && !agreed)">
-          {{ preview ? '确认开启同步' : '预览关联' }}
+          {{ saving && preview?.existing ? '正在核对并恢复…' : preview ? '确认开启同步' : '预览关联' }}
         </button>
       </div>
     </form>

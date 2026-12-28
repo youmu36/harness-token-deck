@@ -49,6 +49,7 @@ const rows=computed(()=>{
    <small class="pending-money" v-if="k==='累计充值'">待核对 {{money(account.pendingReceipt,currency)}}</small>
   </div>
  </div>
+ <small v-if="local&&Object.keys(info.paidByUnit).length">当前期间跨设备实付　{{amounts(info.paidByUnit)}}</small>
  <small v-if="local&&Number(account.pendingSpend)">待处理消费已扣款，分支结算后计入累计消费。</small>
  <div v-if="!local" class="row wrap evidence">
   <span>本机估算 <b>{{money(info.estimate,currency)}}</b></span>

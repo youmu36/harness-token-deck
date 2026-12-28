@@ -62,12 +62,20 @@ internal partial class Shell
             else
             {
                 Require(syncTask is not {IsCompleted:false},"请等待本轮同步完成或先取消");
+                if(method=="syncConfirmLink" && ledger.PendingRestore(a.Str("previewId")) is {} wallet)
+                {
+                    // Stage and validate every publisher before creating a local account or changing its balance.
+                    StartSync(pullOnly:true,restore:wallet);
+                    await syncTask!;
+                }
                 await Work(()=>
                 {
                     switch(method)
                     {
+                        case "syncUpgradeBackup":ledger.UpgradeBackup(a.Str("provider"),a.Str("walletId"));break;
+                        case "syncImportPricing":ledger.ImportPricing(a.Read<PricingSelection>());break;
                         case "syncSettings":ledger.ChangeSync(a.Read<SyncSettings>());break;
-                        case "syncDisable":ledger.DisableSync(a.Str("provider"),a.Str("walletId"));break;
+                        case "syncDisable":ledger.DisableSync(a.Str("provider"),a.Str("walletId"),a.Read<bool>("keepBackup"));break;
                         case "syncResolve":ledger.ResolveSync(a.Str("walletId"),a.Str("field"),a.Read<string[]>("parents"),a.Read<decimal>("target"));break;
                         case "syncExclude":ledger.ExcludeUsage(a.Str("device"),a.Str("lineage"),a.Str("source"),a.Str("first"),a.Str("last"),a.Read<bool>("exclude"));break;
                         case "syncRetire":ledger.RetireDevice(a.Str("device"),a.Str("lineage"),a.Str("through"));break;

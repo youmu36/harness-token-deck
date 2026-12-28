@@ -59,7 +59,7 @@ static partial class SyncChecks
             db.Fund("fund","p",5,0,null,null);
             store.After=path=>{if(path.StartsWith("commits/"))throw new IOException("lost confirmation");};
             try{await new SyncCoordinator(db,store).RunAsync();throw new Exception("missed fault");}catch(IOException){ }
-            db.DisableSync("p",link.WalletId);
+            db.DisableSync("p",link.WalletId,keepBackup:false);
             check(db.Outbox(db.Identity!)==null && db.One("SELECT 1 FROM sync_part")==null,
                 "revocation discards private frozen payloads before further network access");
         }

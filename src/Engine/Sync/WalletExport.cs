@@ -32,7 +32,7 @@ public sealed partial class Ledger
             foreach(var (field,value) in values)StoreShared(link.WalletId,new(Id(),field,value,[]));
         Put(FieldBase(link.WalletId),values);
     }
-    void CaptureFields(SyncLink link)
+    void CaptureFields(SyncLink link,string? force=null)
     {
         var period=Period(link.Provider);
         if(period.Replica)return;
@@ -40,7 +40,7 @@ public sealed partial class Ledger
         var old=Config<Dictionary<string,decimal>>(FieldBase(link.WalletId));
         foreach(var (name,value) in fields)
         {
-            if(old.GetValueOrDefault(name)==value)continue;
+            if(name!=force && old.GetValueOrDefault(name)==value)continue;
             var all=SharedValues(link.WalletId).Where(v=>v.Field==name).ToArray();
             var shared=SharedMerge.Resolve(link.WalletId,name,all);
             if(shared.Conflict!=null)
@@ -55,7 +55,7 @@ public sealed partial class Ledger
             var tips=all.Where(x=>!parents.Contains(x.Id)).Select(v=>v.Id).ToArray();
             var delta=value-old.GetValueOrDefault(name);
             var target=link.Mode=="remote"?Math.Max(shared.Value?.Amount??0,value):
-                name=="adjustment"?(shared.Value?.Amount??0)+delta:value;
+                name is "adjustment" or "correction"?(shared.Value?.Amount??0)+delta:value;
             if(shared.Value?.Amount==target)continue;
             StoreShared(link.WalletId,new(Id(),name,target,tips,shared.Value?.Through,shared.Value?.Target+delta));
         }
@@ -90,6 +90,7 @@ public sealed partial class Ledger
         Require(field is not ("pastCredit" or "pastSpent") || target>=0);
         Require(link.Mode!="remote" || target>=current!.Options.Max(x=>x.Amount),"已确认的远程历史不能调低");
         StoreShared(wallet,new(Id(),field,target,expected));
+        RefreshWalletCopy(link,false);
         MarkSync("","state");
     });
 }

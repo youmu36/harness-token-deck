@@ -19,7 +19,7 @@ public sealed partial class Ledger
             Require(!Under(path,trial),LegacyHelp);
             Require(otherEdition==null || !Under(path,otherEdition),"本地试用版与安装版需使用不同的账本目录");
             Require(string.IsNullOrWhiteSpace(oneDrive) || !Under(path,oneDrive),
-                "请将账本放在 OneDrive 目录之外。跨设备只需共享日汇总。");
+                "请将账本放在 OneDrive 目录之外。请通过「跨设备汇总」同步钱包、用量和计价设置。");
             // The final component or its parents may not exist yet on first use.
             for(var dir=new DirectoryInfo(path);dir!=null;dir=dir.Parent)
                 Require(!dir.Exists || !dir.Attributes.HasFlag(FileAttributes.ReparsePoint),"账本目录不能是链接");

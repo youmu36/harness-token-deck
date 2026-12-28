@@ -17,7 +17,7 @@ type Summary = {
   pending: string; postedSpend: string; credit: string; gift: string; partialDays: number; conflicts: number
 }
 const props = defineProps<{ provider?: string; current?: Status }>()
-const own = props.provider ? undefined : useCloud()
+const own = props.current ? undefined : useCloud()
 const status = computed(() => props.current ?? own?.status.value)
 const provider = ref(props.provider ?? ''), device = ref(''), first = ref(''), last = ref('')
 const { data, read, cancel, loading } = useRead<Summary>('deviceSummary')

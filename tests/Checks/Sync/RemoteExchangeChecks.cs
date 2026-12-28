@@ -61,6 +61,8 @@ static partial class SyncChecks
         var snapshot=c.Snapshot("site");
         check(snapshot.PaidByUnit.GetValueOrDefault("CNY")==68 && snapshot.Actual==5 && snapshot.Difference==null &&
             !snapshot.CreditPending && !snapshot.SpendPending,"a read-only wallet shows the same paid units and partial charge as its device view");
+        check(c.DiaryMonth("site","2026-12",true).Single() is {Income:10,Expense.Amount:5} &&
+            c.Wallets().Accounts.Single().ThisMonth.Amount==5,"remote replica wallet and diary show the selected account-day once");
         var uploaded=c.LastHead(c.Identity!,c.Identity!.Device,c.Identity.Lineage)!.Wallets.Single();
         check(uploaded.Balance==null && uploaded.ObservedAt==0 && uploaded.Hint==null,"replica never re-exports a downloaded balance or identity");
         await second.RunAsync();

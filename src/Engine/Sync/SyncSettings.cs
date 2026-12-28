@@ -62,6 +62,8 @@ public sealed partial class Ledger
                 Run("UPDATE sync_identity SET settings=$0 WHERE space=$1",Pack(settings),space);
                 Put("active-sync",space);
                 if(settings.Unassigned)MarkAll(UnassignedLink(),space);
+                if(settings.DailyUsage)MarkAll(UsageLink(),space);
+                if(settings.Pricing)Run("INSERT OR REPLACE INTO sync_dirty(space,wallet,month) VALUES($0,'prices','state')",space);
             });
             syncSpace=space;
         }
@@ -113,8 +115,11 @@ public sealed partial class Ledger
             Run("UPDATE sync_identity SET settings=$0 WHERE space=$1",Pack(next),syncSpace);
             var before=current.Settings;
             if(next.Alias==before.Alias && next.Models==before.Models && next.Unassigned==before.Unassigned &&
-                next.MatchAccounts==before.MatchAccounts)return;
+                next.MatchAccounts==before.MatchAccounts && next.DailyUsage==before.DailyUsage && next.Pricing==before.Pricing)return;
             ClearScope();
+            if(next.Pricing!=before.Pricing)MarkSync("prices","state");
+            if(next.DailyUsage && (!before.DailyUsage || next.Models!=before.Models))MarkAll(UsageLink());
+            if(!next.DailyUsage)Run("DELETE FROM sync_dirty WHERE space=$0 AND wallet='usage'",syncSpace);
             if(next.Models!=current.Settings.Models)
                 foreach(var link in SyncLinks())MarkAll(link);
             if(next.Models!=current.Settings.Models && current.Settings.Unassigned && next.Unassigned)MarkAll(UnassignedLink());
@@ -128,7 +133,7 @@ public sealed partial class Ledger
     }
     void ClearScope()
     {
-        balanceDrafts.Clear();
+        balanceDrafts.Clear();priceDraft=null;
         RememberWithdrawnCommit();
         Run("""
             UPDATE sync_identity SET scope=scope+1 WHERE space=$0;
@@ -136,6 +141,7 @@ public sealed partial class Ledger
             DELETE FROM sync_inbox WHERE space=$0;
             """,syncSpace);
     }
+    SyncLink UsageLink()=>new("","usage","all","","已归属用量","usage","",Settings.Offset);
     SyncLink UnassignedLink()=>new("","unassigned","all","","未归属","usage","",Settings.Offset);
     void MarkSync(string wallet,string month)=>Run("INSERT OR REPLACE INTO sync_dirty(space,wallet,month) VALUES($0,$1,$2)",syncSpace,wallet,month);
     void MarkAll(SyncLink link,string? space=null)
@@ -144,8 +150,10 @@ public sealed partial class Ledger
         Run("""
             INSERT OR REPLACE INTO sync_dirty(space,wallet,month)
             SELECT $0,$1,month FROM (
-                SELECT DISTINCT substr(day,1,7) AS month FROM published WHERE provider=$2 AND hour=-1
+                SELECT DISTINCT substr(day,1,7) AS month FROM published WHERE hour=-1
+                    AND (CASE WHEN $1='usage' THEN provider<>'' ELSE provider=$2 END)
                 UNION SELECT DISTINCT substr(day,1,7) FROM wallet_day WHERE period=$3
+                UNION SELECT DISTINCT substr(day,1,7) FROM wallet_entry WHERE period=$3 AND kind='movement'
                 UNION SELECT DISTINCT substr(day,1,7) FROM sync_sent_day WHERE space=$0 AND wallet=$1)
             """,space,link.WalletId,link.Provider,link.LocalPeriod);
         Run("INSERT OR REPLACE INTO sync_dirty(space,wallet,month) VALUES($0,'','state')",space);
@@ -178,7 +186,14 @@ public sealed partial class Ledger
             JOIN sync_link l ON l.provider=u.provider
             WHERE l.space=$0 AND p.official=0 AND p.day<$1 AND u.hour=-1
             """,syncSpace,today);
-        if(SyncOwner().Settings.Unassigned)Run("""
+        var settings=SyncOwner().Settings;
+        if(settings.DailyUsage)Run("""
+            INSERT OR REPLACE INTO sync_dirty(space,wallet,month)
+            SELECT DISTINCT $0,'usage',substr(day,1,7) FROM staged WHERE provider<>'' AND hour=-1
+            UNION SELECT DISTINCT $0,'usage',substr(p.day,1,7) FROM progress p JOIN published u USING(day)
+            WHERE $2 AND p.official=0 AND p.day<$1 AND u.hour=-1 AND u.provider<>''
+            """,syncSpace,today,complete);
+        if(settings.Unassigned)Run("""
             INSERT OR REPLACE INTO sync_dirty(space,wallet,month)
             SELECT DISTINCT $0,'unassigned',substr(day,1,7) FROM staged WHERE provider='' AND hour=-1
             UNION SELECT DISTINCT $0,'unassigned',substr(p.day,1,7) FROM progress p JOIN published u USING(day)

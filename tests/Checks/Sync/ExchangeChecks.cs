@@ -40,8 +40,8 @@ static partial class SyncChecks
         var writes=store.Writes;var reads=store.Reads;
         await source.RunAsync();await target.RunAsync();
         check(store.Writes==writes && store.Reads==reads,"idle pass reuses cached headers and month payloads");
-        b.Correct("p","历史充值",0,125,false,-2,true,null);
-        a.Correct("p","历史充值",0,128,false,97,true,null);
+        b.Correct("p","历史充值",0,125,false,95,true,null);
+        a.Correct("p","历史充值",0,128,false,95,true,null);
         await Task.WhenAll(target.RunAsync(),source.RunAsync());
         await source.RunAsync();await target.RunAsync();
         var conflict=a.SyncConflicts().Single();

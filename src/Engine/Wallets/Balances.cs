@@ -85,6 +85,8 @@ public sealed partial class Ledger
             }
             return new(period.Data.Last!.Balance,"远程 · 待登录",period.Data.Site);
         }
+        if(Imported(provider) is {} copy)
+            return new(WalletOf(provider).Balance+copy.Delta.Balance,copy.Conflicts>0?"跨设备钱包 · 待复核":"跨设备钱包");
         return new(local(),"本地估算");
     }
 }

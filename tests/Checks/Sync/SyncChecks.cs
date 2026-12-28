@@ -14,6 +14,9 @@ static partial class SyncChecks
         await ForkedHistory(root,check);
         await PeerRecovery(root,check);
         await Exchange(root,check,reject);
+        await CloudBackup(root,check,reject);
+        await IndependentUsage(root,check,reject);
+        UpgradeBackups(root,check);
         await History(root,check,reject);
         await RemoteExchange(root,check,reject);
         await OpeningBoundary(root,check,reject);

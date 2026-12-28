@@ -32,7 +32,7 @@ static partial class SyncChecks
         var money=part.Days.Single(d=>d.Stream=="remoteDay");
         var state=db.ExportWallet(link);
         var owner=db.Identity!;
-        var header=new SyncManifest(1,owner.Space,owner.Device,owner.Lineage,1,Ledger.Id(),null,db.Now,"A",[],[state]);
+        var header=new SyncManifest(SyncFormat.Schema,owner.Space,owner.Device,owner.Lineage,1,Ledger.Id(),null,db.Now,"A",[],[state]);
         var file=new PartRef("example",1,money.Revision,link.WalletId,part.Month);
         void Validate(CloudDay d)=>SyncValidation.Part(part with {Days=[d]},header,file);
         Validate(money);

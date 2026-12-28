@@ -87,6 +87,7 @@ public sealed partial class Ledger
         Require(device!=owner.Device && SyncStatus().Devices.Any(d=>d.Device==device && d.Lineage==lineage) &&
             DateOnly.TryParseExact(through,"yyyy-MM-dd",out _),"请选择已核对的旧设备与保留日期");
         Run("INSERT OR REPLACE INTO sync_retired VALUES($0,$1,$2,$3)",owner.Space,device,lineage,through);
+        foreach(var link in SyncLinks())RefreshWalletCopy(link);
         // This is a local viewing preference. Other devices retain their own coverage choices.
     });
 }

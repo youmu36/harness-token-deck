@@ -84,6 +84,7 @@ public sealed partial class Ledger
         int added=0,filled=0,updated=0;
         Write(()=>
         {
+            PricingChanged();
             Require(preview.Offset==Settings.Offset || !chosen.Any(i=>rows[i].After!.Scheduled),"账务时区已改变，请重新预览分时价格");
             Require(preview.Binding=="public" || LookupSite(preview.Provider).Id==preview.Binding,"远程账户已更换，请重新读取");
             foreach(var index in chosen)

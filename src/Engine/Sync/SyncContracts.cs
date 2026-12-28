@@ -6,13 +6,15 @@ using static Deck.Rules;
 namespace Deck;
 
 public sealed record SyncSettings(string Alias,bool Models=false,bool Unassigned=false,bool Startup=false,
-    bool Periodic=false,bool Remind=false,string Transport="graph",string Environment="test",bool MatchAccounts=false,int IntervalHours=8);
+    bool Periodic=false,bool Remind=false,string Transport="graph",string Environment="test",bool MatchAccounts=false,int IntervalHours=8,
+    bool DailyUsage=false,bool Pricing=false);
 public sealed record SyncIdentity(string Space,string Device,string Lineage,long Sequence,string? Head,
     long Scope,SyncSettings Settings,long LastSuccess);
 public sealed record SyncLink(string Provider,string WalletId,string PeriodId,string LocalPeriod,string Alias,
-    string Mode,string Unit,int Offset,string? AccountRef=null,long? Cutoff=null);
+    string Mode,string Unit,int Offset,string? AccountRef=null,long? Cutoff=null,bool Backup=false);
 public sealed record SyncLinkPreview(string PreviewId,long ExpiresAt,SyncLink Link,long WalletRevision,
-    decimal Opening,decimal PastCredit,decimal PastSpent,int Days,bool Existing,string? First,string? Last,bool Replica,bool Matched=false);
+    decimal Opening,decimal PastCredit,decimal PastSpent,int Days,bool Existing,string? First,string? Last,bool Replica,bool Matched=false,
+    string? NewProvider=null,bool Replacing=false);
 public sealed record SyncPreferences(SyncIdentity? Identity,SyncLink[] Links,int Pending,SyncDevice[] Devices,bool Connected);
 public sealed record SyncDevice(string Device,string Lineage,string Alias,long UploadedAt,bool Retired=false,string? Through=null);
 public sealed record SyncExclusion(string Device,string Lineage,string Source,string First,string Last);
@@ -22,9 +24,13 @@ public sealed record WalletOption(string WalletId,string Alias,string Mode,strin
 public sealed record CloudWallet(string WalletId,string PeriodId,string Alias,string Mode,string Unit,int Offset,
     string? AccountRef,long Cutoff,long ObservedAt,decimal? Balance,string? Scale,bool CreditPending,bool SpendPending,
     SharedValue[] Values,decimal CoveredCredit=0,decimal CoveredSpend=0,AccountHint? Hint=null);
+// Only accounting fields cross devices. Local IDs can contain branch, account or provider identifiers.
+public sealed record CloudPosting(string Kind,decimal Amount,decimal Credit,decimal? Paid,string? Unit,long At,
+    decimal? Before,decimal? After,decimal? BalanceDelta);
 public sealed record DayMoney(string Unit,decimal Credit,decimal Gift,decimal Spent,decimal Pending,decimal Adjustment,
     decimal Correction,long Missing,Dictionary<string,decimal> Paid,decimal? Actual,decimal Refund,
-    decimal Unclassified,string Basis,bool Complete,decimal Estimate,bool IncomeComplete=false);
+    decimal Unclassified,string Basis,bool Complete,decimal Estimate,bool IncomeComplete=false,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] CloudPosting[]? Entries=null);
 public sealed record CloudDay(string WalletId,string PeriodId,string Day,string Stream,long Revision,long Through,
     int Offset,bool Official,bool Deleted,ImmutableArray<UsageNumbers> Rows,DayMoney? Money=null);
 public sealed record MonthPart(int Schema,string Space,string Device,string Lineage,string WalletId,string Month,
@@ -33,7 +39,9 @@ public sealed record SyncDirty(long Revision,string WalletId,string Month);
 
 public static class SyncFormat
 {
-    public const int Schema=1;
+    // Keep the OneDrive space and its existing immutable history. New commits use v2 payloads.
+    public const int SpaceSchema=1;
+    public const int Schema=2;
     public const int MaxPart=2*1024*1024;
     internal static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web)
     {

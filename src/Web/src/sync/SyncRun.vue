@@ -14,7 +14,7 @@ const emit = defineEmits<{ run: []; stop: [id: string] }>()
       <button v-if="cloudEvent?.busy" :disabled="disabled" @click="emit('stop', cloudEvent.jobId)">取消同步</button>
       <button v-else class="primary" :disabled="disabled" @click="emit('run')">{{ status.issue ? '重试同步' : '立即同步' }}</button>
     </div>
-    <span v-if="cloudEvent?.busy">正在核对设备和日汇总…</span>
+    <span v-if="cloudEvent?.busy">正在同步钱包、日用量和计价设置…</span>
     <span v-else-if="status.issue" class="warning">{{ status.issue }}</span>
     <small v-else-if="cloudEvent?.result">已写入 {{ cloudEvent.result.uploaded }} 个文件，更新 {{ cloudEvent.result.downloaded }} 台设备，{{ cloudEvent.result.skipped }} 台无需更新</small>
     <small>{{ status.identity.lastSuccess ? '上次完成 ' + date(status.identity.lastSuccess, true) : '尚未同步' }}

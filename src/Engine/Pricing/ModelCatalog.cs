@@ -7,6 +7,7 @@ public sealed partial class Ledger
 {
     public void Category(string? old, string? name, int? order = null) => Write(() =>
     {
+        PricingChanged();
         Require(old != "待分组");
         if (old == null) Run("INSERT INTO categories VALUES($0,(SELECT count(*) FROM categories))", Name(name));
         else if (order != null)
@@ -26,6 +27,7 @@ public sealed partial class Ledger
     {
         Require(One("SELECT 1 FROM categories WHERE name=$0", category) != null);
         quote?.Validate();
+        PricingChanged();
         Run("INSERT INTO models VALUES($0,$1,$2) ON CONFLICT(name) DO UPDATE SET category=excluded.category,quote=excluded.quote", One("SELECT name FROM models WHERE name=$0",name) as string??ModelId(name), category, quote == null ? null : Pack(quote));
     });
     public ImportQuote[] BatchQuotes(string text,bool confirm,string? destination=null,bool legacyOrder=false)
@@ -65,6 +67,7 @@ public sealed partial class Ledger
                 Require(rows.Count>0 && rows.All(x=>x.Error==null),"请先修正所有报价");
                 Write(()=>
                 {
+                    PricingChanged();
                     foreach(var row in rows) Run("INSERT INTO models VALUES($0,$1,$2) ON CONFLICT(name) DO UPDATE SET category=excluded.category,quote=excluded.quote",row.Name,row.Category,Pack(row.Quote));
                 });
             }

@@ -83,7 +83,7 @@ static partial class SyncChecks
         store.After=_=>cancel.Cancel();
         try{await publisher.RunAsync(cancel.Token);throw new Exception("expected cancellation");}catch(OperationCanceledException){ }
         store.After=null;
-        restarted.DisableSync("p",link.WalletId);
+        restarted.DisableSync("p",link.WalletId,keepBackup:false);
         await publisher.RunAsync();
         check(restarted.PendingSync().Length==0 && restarted.Outbox(restarted.Identity!)==null &&
             restarted.LastHead(restarted.Identity!,restarted.Identity!.Device,restarted.Identity.Lineage)!.Files.Length==0,

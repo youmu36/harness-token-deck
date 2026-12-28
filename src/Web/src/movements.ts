@@ -2,6 +2,7 @@ import { compareMoney } from './format'
 
 export type Movement = {
   id: string
+  origin?: string | null
   revision: number
   day: string
   at: number

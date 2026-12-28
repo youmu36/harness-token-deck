@@ -5,7 +5,7 @@ using System.Runtime.ExceptionServices;
 
 namespace Deck;
 
-internal sealed class SyncPull(Ledger ledger,ISyncStore store)
+internal sealed class SyncPull(Ledger ledger,ISyncStore store,string? restore)
 {
     internal async Task<(int Downloaded,int Skipped)> Read(SyncIdentity owner,
         Dictionary<(string Device,string Lineage),CommitIndex> streams,CancellationToken cancel)
@@ -46,7 +46,7 @@ internal sealed class SyncPull(Ledger ledger,ISyncStore store)
             if(known!=null)ValidateReplacement(known,manifest);
         }
         else Require(known.Sequence==head.Sequence,"重复使用的提交标识");
-        var needed=ledger.NeededParts(owner,manifest);
+        var needed=ledger.NeededParts(owner,manifest,restore);
         if(known?.CommitId==manifest.CommitId && needed.Length==0)return false;
         var staged=ledger.StagedParts(owner,manifest,needed);
         foreach(var file in needed)
@@ -60,12 +60,33 @@ internal sealed class SyncPull(Ledger ledger,ISyncStore store)
             Part(part,manifest,file);
             ledger.StagePart(owner,manifest,file,part,cancel);
         }
-        ledger.ApplyPeer(owner,manifest,needed,cancel);
+        string? prices=null;
+        if(manifest.Pricing is {} snapshot && snapshot.Id!=known?.Pricing?.Id)
+        {
+            var rows=new List<PriceLine>();
+            int? offset=null;
+            for(int i=0;i<snapshot.Bytes.Length;i++)
+            {
+                ledger.RequireScope(owner);
+                var bytes=await store.ReadAsync(PricingPart.PathFor(device,lineage,snapshot.Id,i),cancel);
+                Require(bytes.Length==snapshot.Bytes[i],"计价快照长度不符");
+                var part=Decode<PricingPart>(bytes);
+                offset??=part.Offset;
+                Require(part.Space==owner.Space && part.Device==device && part.Lineage==lineage && part.Id==snapshot.Id &&
+                    part.Page==i && part.Offset==offset && part.Rows is {Length:>0 and <=1500},"计价快照范围不符");
+                rows.AddRange(part.Rows);
+            }
+            prices=Ledger.Pack(PricingPart.Assemble(offset!.Value,rows));
+        }
+        ledger.ApplyPeer(owner,manifest,needed,cancel,prices,restore);
         return true;
     }
 
     static void ValidateReplacement(SyncManifest old,SyncManifest next)
     {
+        Require(next.Schema>=old.Schema,"发布设备的同步格式已回退，请升级该设备");
+        if(old.Pricing is {} before && next.Pricing?.Id==before.Id)
+            Require(before.UploadedAt==next.Pricing.UploadedAt && before.Bytes.SequenceEqual(next.Pricing.Bytes),"计价快照索引发生变化");
         var paths=next.Files.ToDictionary(f=>f.Path);
         var months=next.Files.Select(f=>(f.WalletId,f.Month)).ToHashSet();
         var wallets=next.Wallets.Select(w=>w.WalletId).ToHashSet();

@@ -33,7 +33,7 @@ internal sealed class OneDriveFolder : ISyncStore
         if(!File.Exists(marker) && expected==null)
         {
             Require(!Directory.EnumerateFileSystemEntries(root).Any(),"已有文件但找不到同步标识，已停止初始化");
-            var initial=new Marker(SyncFormat.Schema,Guid.NewGuid().ToString("N"),EnvironmentName);
+            var initial=new Marker(SyncFormat.SpaceSchema,Guid.NewGuid().ToString("N"),EnvironmentName);
             try{await CreateAsync("space.json",SyncFormat.Encode(initial),ct);}
             catch(SyncCollisionException){ }
         }
@@ -45,7 +45,7 @@ internal sealed class OneDriveFolder : ISyncStore
             !Path.GetFileName(file).Equals("space.json",StringComparison.OrdinalIgnoreCase)),
             "发现多份同步空间标识，请先处理 OneDrive 冲突副本");
         var data=SyncFormat.Decode<Marker>(await ReadAsync("space.json",ct));
-        Require(data.Environment==EnvironmentName && data.Schema==SyncFormat.Schema && SyncFormat.ValidId(data.Space) &&
+        Require(data.Environment==EnvironmentName && data.Schema==SyncFormat.SpaceSchema && SyncFormat.ValidId(data.Space) &&
             (expected==null || expected==data.Space),"同步空间发生变化，请重新核对");
         return data.Space;
     }

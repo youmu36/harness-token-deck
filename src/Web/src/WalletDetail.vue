@@ -5,6 +5,7 @@ import WalletSummary from './wallet/WalletSummary.vue'
 import {label,type LocalEdit,type Movement} from './movements'
 import StatementList from './StatementList.vue'
 import StatementDate from './StatementDate.vue'
+const DeviceReport=defineAsyncComponent(()=>import('./sync/DeviceReport.vue'))
 const WalletEdits=defineAsyncComponent(()=>import('./WalletEdits.vue'))
 const Remote=defineAsyncComponent(()=>import('./Remote.vue'))
 const WalletDiary=defineAsyncComponent(()=>import('./WalletDiary.vue'))
@@ -19,6 +20,7 @@ const remote=computed(()=>selected.value.mode==='remote')
 const frozen=computed(()=>selected.value.end!=null)
 const writable=computed(()=>!frozen.value&&provider.value.state==='active')
 const panes=computed(()=>['资金流水','日记账本',...(frozen.value||info.value.status==='replica'?[]:remote.value?['差额与实扣','补记记录']:['本地消费校准']),
+  ...(!frozen.value&&info.value.linked?['设备汇总']:[]),
   ...(writable.value&&account.value?.available.pending?['待核对']:[])])
 const edit=ref<LocalEdit>()
 watch(()=>account.value?.snapshot.periodId,()=>{picked.value='';section.value='资金流水'})
@@ -52,18 +54,19 @@ function closeRemote(){
   <!-- @vue-generic {Movement} -->
   <StatementList :provider="provider.id" :period-id="selected.id" :day="day" :remote="false" :label="section" v-slot="{row:m}">
     <div class="spread wrap movement" :key="m.id">
-     <div><small>{{m.at?date(m.at,true):m.day}}</small><b>{{label(m)}}</b> {{m.note}}
+     <div><small>{{m.at?date(m.at,true):m.day}}</small><b>{{label(m)}}</b> <small v-if="m.origin">{{m.origin}} · 在来源设备更正</small> {{m.note}}
        <small v-if="m.before!=null">{{money(m.before,provider.currency)}} → {{money(m.after,provider.currency)}}
        {{m.balanceDelta!==null?' · 本地余额变动 '+money(m.balanceDelta,provider.currency):''}}</small>
      </div>
      <div class="row wrap"><span>{{money(m.amount,provider.currency)}}
        <small v-if="m.unit">支付 {{money(m.paid??m.credit,m.unit)}} {{m.paid==null?'（默认）':''}}</small></span>
-       <button v-if="writable&&m.kind==='入账'" @click="edit={kind:'fund',movement:m}">更正与校准</button>
+       <button v-if="writable&&!m.origin&&m.kind==='入账'" @click="edit={kind:'fund',movement:m}">更正与校准</button>
        <button v-else-if="writable&&m.id.startsWith('remote:')" @click="remoteId=m.id.slice(7)">更正与校准</button>
      </div>
     </div>
   </StatementList>
  </section>
+ <section v-if="section==='设备汇总'" class="panel"><DeviceReport :key="provider.id" :provider="provider.id"/></section>
  <WalletDiary v-if="section==='日记账本'" :key="selected.id" :provider="provider" :selected="selected"/>
  <div class="row" v-if="section==='本地消费校准'&&writable"><button @click="edit={kind:'receipts'}">调整充值与赠送</button></div>
  <Remote v-if="remoteId||section==='待核对'||section==='本地消费校准'||(section==='资金流水'&&remote)"

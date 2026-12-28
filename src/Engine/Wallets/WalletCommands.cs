@@ -13,14 +13,16 @@ public sealed partial class Ledger
         if(!usage)RevisePolicy(id);
     }
 
-    public void Create(Provider provider, decimal? opening = null, decimal credit = 0, decimal spent = 0) => Write(() =>
+    public void Create(Provider provider, decimal? opening = null, decimal credit = 0, decimal spent = 0) =>
+        Write(()=>CreateCore(provider,opening,credit,spent));
+    void CreateCore(Provider provider,decimal? opening,decimal credit,decimal spent)
     {
         Require(credit >= 0 && spent >= 0 && Name(provider.Id) == provider.Id);
         var p = new Provider(provider.Id, Name(provider.Name), Currency(provider.Currency), Website:Address(provider.Website), Api:Address(provider.Api));
         if (Run("INSERT OR IGNORE INTO providers VALUES($0,$1)", p.Id, Pack(p)) == 0) { Require(Find<Provider>("providers", p.Id) == p); return; }
         Run("INSERT INTO wallets VALUES($0,$1)", p.Id, Pack(new Wallet(opening ?? credit - spent, credit, spent)));
         OpenLocal(p);
-    });
+    }
     public void Fund(string id, string provider, decimal credit, decimal gift, decimal? paid, string? unit, string? note = null,long? expected=null) => Write(() =>
     {
         var p = ActiveProvider(provider);
@@ -51,7 +53,8 @@ public sealed partial class Ledger
         {
             ActiveProvider(provider);
             RequireLocal(provider);
-            var w=WalletOf(provider);
+            var raw=WalletOf(provider);
+            var w=Combined(provider,raw);
             var old=field switch
             {
                 "累计消费"=>w.NetSpent,"历史消费"=>w.PastSpent,"消费总额"=>w.TotalSpent,
@@ -71,7 +74,27 @@ public sealed partial class Ledger
             revised=revised with { Adjust=w.Adjust+impact };
             _=revised.Balance; _=revised.TotalSpent; _=revised.TotalCredit;
             result=new(Id(),provider,Day(Now,Settings.Offset),field+"更正",delta,Note:note,At:Now,Before:old,After:target,BalanceDelta:impact);
-            if(confirm) { Move(result); SaveWallet(provider,revised); }
+            if(confirm)
+            {
+                Move(result);
+                var link=SyncLinks().SingleOrDefault(l=>l.Provider==provider && l.Backup);
+                var history=field=="历史充值"?"pastCredit":revised.PastSpent!=w.PastSpent?"pastSpent":null;
+                var saved=raw with {Adjust=raw.Adjust+impact,SpendingCorrection=raw.SpendingCorrection+(revised.SpendingCorrection-w.SpendingCorrection),
+                    PastCredit=history=="pastCredit"?revised.PastCredit:raw.PastCredit,
+                    PastSpent=history=="pastSpent"?revised.PastSpent:raw.PastSpent};
+                SaveWallet(provider,saved);
+                if(link!=null)
+                {
+                    CaptureFields(link,history);
+                    RefreshWalletCopy(link,false);
+                }
+                else if(Imported(provider) is {} copy)
+                {
+                    var d=copy.Delta;
+                    Put("wallet:import:"+provider,copy with {Delta=d with {
+                        PastCredit=revised.PastCredit-saved.PastCredit,PastSpent=revised.PastSpent-saved.PastSpent}});
+                }
+            }
         });
         return result!;
     }
@@ -85,12 +108,13 @@ public sealed partial class Ledger
             Run("INSERT INTO movements VALUES($0,$1,$2,$3)",m.Id,m.Provider,m.Day,data);
         TagEntry("movement",m.Id,m.Provider,m.Day,m.At,m.Period);
         ChangeMovement(m,1);
+        SyncDayChanged(m.Period,m.Day);
     }
     public void Adjust(string provider, decimal expected, decimal balance) => Write(() =>
     {
         ActiveProvider(provider);
         RequireLocal(provider);
-        var w = WalletOf(provider); Require(w.Balance == expected, "余额变化，请重新确认");
+        var w = WalletOf(provider); Require(Combined(provider,w).Balance == expected, "余额变化，请重新确认");
         Move(new(Id(), provider, Day(Now, Settings.Offset), "校准", balance - expected));
         SaveWallet(provider, w with { Adjust = w.Adjust + balance - expected,DeviceAdjustment=w.DeviceAdjustment+balance-expected });
     });

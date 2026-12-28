@@ -55,7 +55,7 @@ if ($RemoveDatabase) {
             try {
                 $header=New-Object byte[] 64
                 if ($stream.Read($header,0,64) -ne 64 -or [Text.Encoding]::ASCII.GetString($header,0,15) -ne 'SQLite format 3' -or
-                    $header[60] -or $header[61] -or $header[62] -or $header[63] -notin 110,111,112) { throw '未识别当前应用账本' }
+                    $header[60] -or $header[61] -or $header[62] -or $header[63] -notin 110,111,112,113) { throw '未识别当前应用账本' }
             } finally { $stream.Dispose() }
             foreach ($suffix in '-wal','-shm','-journal','') { [IO.File]::Delete($database+$suffix) }
             [IO.File]::Delete($pointer)

@@ -38,7 +38,7 @@ public sealed partial class Ledger
             ?period.Debit??Math.Max(0,period.Opening+period.Receipts-last.Balance):null;
         return (pending,receipts,remote);
     }
-    decimal PendingSpend(string id,CancellationToken cancel)=>StreamRows("""
+    decimal PendingSpend(string id,CancellationToken cancel)=>(Imported(id)?.Pending??0)+StreamRows("""
             SELECT amount FROM facts INDEXED BY pending WHERE provider=$0 AND settled=0
             AND branch IS NOT NULL AND amount IS NOT NULL
             """,cancel,id).Sum(x=>decimal.Parse((string)x[0]!,System.Globalization.CultureInfo.InvariantCulture));
@@ -71,7 +71,31 @@ public sealed partial class Ledger
                     }
                     if (m.Unit != null) paid[m.Unit] = paid.GetValueOrDefault(m.Unit) + (m.Paid ?? m.Credit);
                 }
-                Charge For(Totals t,string start)
+                decimal? peerToday=null,peerMonth=null;
+                if(period.Replica && syncSpace!=null && SyncLinks().Any(l=>l.LocalPeriod==period.Id))
+                {
+                    var range=ReadDevices(provider.Id,null,first,today,cancel,replicaOnly:true);
+                    peerMonth=range.SpendConflict?null:range.Actual;
+                    var latest=ReadDevices(provider.Id,null,today,today,cancel,replicaOnly:true);
+                    peerToday=latest.SpendConflict?null:latest.Actual;
+                    if(!range.CreditConflict)paid=range.Paid;
+                    if(!cards)wallet=Snapshot(provider.Id,cancel).Wallet;
+                }
+                if(!period.Remote)
+                    foreach(var (date,m) in ImportedDays(period.Id,first,today,cancel))
+                    {
+                        foreach(var (unit,value) in m.Paid)paid[unit]=paid.GetValueOrDefault(unit)+value;
+                        if(m.Spent==0 && m.Correction==0)continue;
+                        peerMonth=(peerMonth??0)+m.Spent+m.Correction;
+                        if(date==today)peerToday=(peerToday??0)+m.Spent+m.Correction;
+                    }
+                Charge For(Totals t,string start,decimal? extra)
+                {
+                    if(period.Replica)return new(extra,extra==null?"暂无结算":"云端已知消费");
+                    var charge=LocalCharge(t,start);
+                    return extra==null || charge.Source=="实扣"?charge:new((charge.Amount??0)+extra,"跨设备消费");
+                }
+                Charge LocalCharge(Totals t,string start)
                 {
                     if(!LegacyJournal(period))return WalletCharge(period,start,today,cancel);
                     var correction=start==today?dayCorrection:monthCorrection;
@@ -81,7 +105,7 @@ public sealed partial class Ledger
                 var available=Balance(provider.Id,wallet,includeSmall:!cards);
                 var (pending,receipts,remotePending)=cards?default:PendingAmounts(provider.Id,available,cancel);
                 return new Account(provider,wallet,day,month,paid,available,wallet.Credit,wallet.TotalCredit,
-                    For(day,today),For(month,first),pending,receipts,remotePending);
+                    For(day,today,peerToday),For(month,first,peerMonth),pending,receipts,remotePending);
             }).ToArray();
             if(selected!=null)return new(accounts,[]);
             var units = accounts.SelectMany(a => a.Paid.Keys.Append(a.Provider.Currency)).Distinct();
@@ -119,6 +143,12 @@ public sealed partial class Ledger
     }
     public Movement[] Movements(string id, int page = 0,CancellationToken cancel=default)
     {
-        lock (gate) return StreamRows("SELECT data FROM movements WHERE provider=$0 ORDER BY rowid DESC LIMIT 100 OFFSET $1", cancel, id, Math.Max(page, 0) * 100L).Select(x => BranchLabel(Unpack<Movement>(x[0]))).ToArray();
+        lock(gate)
+        {
+            if(One("SELECT 1 FROM wallet_peer p JOIN wallet_period w ON p.period=w.id WHERE w.provider=$0 LIMIT 1",id)!=null)
+                return CombinedMovements(id,null,null,null,Math.Max(page,0),cancel).Take(100).ToArray();
+            return StreamRows("SELECT data FROM movements WHERE provider=$0 ORDER BY rowid DESC LIMIT 100 OFFSET $1",
+                cancel,id,Math.Max(page,0)*100L).Select(x=>BranchLabel(Unpack<Movement>(x[0]))).ToArray();
+        }
     }
 }

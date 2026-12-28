@@ -79,6 +79,7 @@ public sealed partial class Ledger : IDisposable
             if (version < 110) Write(Migrate110);
             if (version < 111) Write(()=>Run(Upgrade111));
             if (version < 112) Write(()=>Run(Upgrade112));
+            if (version < 113) Write(()=>Run(Upgrade113));
             if(One("SELECT 1 FROM receipt_run WHERE state='running' LIMIT 1")!=null)Write(RecoverReceipts);
             if(One("SELECT v FROM config WHERE k='active-sync'") is string space)syncSpace=Unpack<string>(space);
             if(One("SELECT v FROM config WHERE k='model-spellings'") is string names)

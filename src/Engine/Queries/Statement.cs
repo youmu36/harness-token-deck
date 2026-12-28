@@ -10,19 +10,29 @@ public sealed partial class Ledger
         lock(gate)
         {
             var state=Period(provider,periodId);
+            var imported=state.Replica && monthly
+                ?Rows("""
+                    SELECT DISTINCT d.day FROM sync_peer_day d JOIN sync_link l USING(space,wallet)
+                    WHERE d.space=$0 AND l.localPeriod=$1 AND d.period=l.period AND d.stream='remoteDay'
+                    """,syncSpace,state.Id)
+                :Rows("""
+                    SELECT DISTINCT day FROM wallet_peer WHERE period=$0 AND
+                    ($1 OR json_array_length(data,'$.money.entries')>0)
+                    """,state.Id,monthly);
+            var dates=imported.Select(r=>(string)r[0]!);
             if(!LegacyJournal(state))
             {
                 var sql="SELECT DISTINCT day FROM wallet_entry WHERE period=$0 AND kind=$1";
                 if(monthly)sql+=" UNION SELECT day FROM wallet_day WHERE period=$0";
                 return StreamRows(sql,cancel,state.Id,state.Remote?"report":"movement").Select(r=>(string)r[0]!)
-                    .Select(d=>monthly?d[..7]:d).Distinct().OrderDescending(StringComparer.Ordinal).ToArray();
+                    .Concat(dates).Select(d=>monthly?d[..7]:d).Distinct().OrderDescending(StringComparer.Ordinal).ToArray();
             }
             var query=remote?"SELECT DISTINCT day FROM remote_days WHERE provider=$0":
                 "SELECT DISTINCT day FROM movements WHERE provider=$0";
             if(monthly)query+=remote?
                 " UNION SELECT DISTINCT day FROM evidence WHERE provider=$0":
                 " UNION SELECT DISTINCT day FROM buckets WHERE provider=$0 AND history=0";
-            var keys=StreamRows(query,cancel,provider).Select(r=>(string)r[0]!).Select(d=>monthly?d[..7]:d).ToHashSet();
+            var keys=StreamRows(query,cancel,provider).Select(r=>(string)r[0]!).Concat(dates).Select(d=>monthly?d[..7]:d).ToHashSet();
             if(monthly && remote)
             {
                 int offset=Settings.Offset;
@@ -51,11 +61,37 @@ public sealed partial class Ledger
                 if(string.CompareOrdinal(day,DayAgo(0))>0)continue;
                 var entry=!LegacyJournal(state)?PeriodDay(state,day,cancel):
                     remote?RemoteDay(provider,day,cancel):LocalDay(p,day,cancel);
+                entry=WithImportedDay(state,day,entry,cancel);
                 if(entry!=null)days.Add(entry);
             }
             return days.ToArray();
         }
     }
+    Movement[] CombinedMovements(string provider,string? day,string? localPeriod,string? importedPeriod,int page,CancellationToken cancel)
+    {
+        // Imported IDs are scoped to a publisher and a day. These rows are read-only and cannot be
+        // mistaken for local branch identifiers, editable receipts or site evidence.
+        return StreamRows("""
+            SELECT data,alias,device,idx,day,period,lineage FROM (
+                SELECT m.data AS data,NULL AS alias,NULL AS device,m.rowid AS idx,m.day AS day,
+                    e.period AS period,NULL AS lineage,e.at AS stamp
+                FROM movements m JOIN wallet_entry e ON e.kind='movement' AND e.id=m.id
+                WHERE m.provider=$0 AND ($1 IS NULL OR m.day=$1) AND ($3 IS NULL OR e.period=$3)
+                UNION ALL
+                SELECT j.value,p.alias,p.device,j.key,p.day,p.period,p.lineage,json_extract(j.value,'$.at')
+                FROM wallet_peer p JOIN wallet_period w ON p.period=w.id,json_each(p.data,'$.money.entries') j
+                WHERE w.provider=$0 AND ($4 IS NULL OR p.period=$4) AND ($1 IS NULL OR p.day=$1))
+            ORDER BY day DESC,stamp DESC,device,lineage,idx DESC LIMIT 101 OFFSET $2
+            """,cancel,provider,day,page*100L,localPeriod,importedPeriod).Select(row=>
+        {
+            if(row[1]==null)return BranchLabel(Unpack<Movement>(row[0]));
+            var m=Unpack<CloudPosting>(row[0]);
+            return new Movement($"cloud:{row[2]}:{row[6]}:{row[4]}:{row[3]}",provider,(string)row[4]!,m.Kind,m.Amount,m.Credit,m.Paid,
+                m.Unit,At:m.At,Before:m.Before,After:m.After,BalanceDelta:m.BalanceDelta,Period:(string)row[5]!,
+                Origin:(string)row[1]!);
+        }).ToArray();
+    }
+
     public record StatementBatch(Array Rows,bool More);
     public object Statement(string provider,string day,bool remote,int page,CancellationToken cancel=default)
         =>StatementPage(provider,day,remote,page,cancel).Rows;
@@ -68,6 +104,11 @@ public sealed partial class Ledger
             var state=Period(provider,periodId);
             if(!LegacyJournal(state))remote=state.Remote;
             var key=LegacyJournal(state)?null:state.Id;
+            if(!remote && One("SELECT 1 FROM wallet_peer WHERE period=$0 AND day=$1 LIMIT 1",state.Id,day)!=null)
+            {
+                var movements=CombinedMovements(provider,day,key,state.Id,page,cancel);
+                return new(movements.Take(100).ToArray(),movements.Length>100);
+            }
             var records=StreamRows(remote?"""
                 SELECT r.data,c.v FROM remote_days d JOIN remote_reports r USING(id) LEFT JOIN config c ON c.k='mark:'||d.id
                 WHERE d.provider=$0 AND d.day=$1 AND ($3 IS NULL OR EXISTS(SELECT 1 FROM wallet_entry x WHERE x.kind='report' AND x.id=r.id AND x.period=$3)) ORDER BY d.rowid DESC LIMIT 101 OFFSET $2

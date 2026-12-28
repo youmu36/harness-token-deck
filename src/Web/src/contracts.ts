@@ -105,6 +105,7 @@ export type Charge = { amount: string | null; source: string; through: number | 
 export type WalletMode = 'local' | 'remote'
 export type PeriodOption = {id:string; mode:WalletMode; start:number; end:number|null; closingBalance:string|null}
 export type WalletSnapshot = {
+  linked:boolean
   providerId:string
   periodId:string
   mode:WalletMode

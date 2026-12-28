@@ -70,11 +70,10 @@ public sealed partial class Ledger
     }
     void RemoveReceipt(Movement old)
     {
-        if(Period(old.Provider).Remote)
-        {
-            ChangeMovement(old,-1);
-            return;
-        }
+        var period=Period(old.Provider);
+        // Legacy receipts can predate wallet_day and have no posting in the current period.
+        if(old.Period==period.Id)ChangeMovement(old,-1);
+        if(period.Remote)return;
         var w=WalletOf(old.Provider);
         SaveWallet(old.Provider,w with {Credit=w.Credit-old.Credit,Gift=w.Gift-old.Gift,
             Adjust=w.Adjust+(old.Synced?0:old.Credit+old.Gift)});

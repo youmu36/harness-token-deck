@@ -81,6 +81,7 @@ public sealed partial class Ledger
     }
     void StoreEdition(Edition edition)
     {
+        PricingChanged();
         Run("INSERT INTO versions VALUES($0,$1)", edition.Id, Pack(edition));
         Run("INSERT INTO price_history(version,group_id) VALUES($0,$1)",edition.Id,edition.GroupId);
         foreach(var source in All.Where(s=>s.Version!=null && s.Version!=edition.Id))

@@ -40,6 +40,8 @@ internal partial class Shell
                 break;
             case "discardSyncPreview":ledger.DiscardSyncPreview(Str("previewId"));return true;
             case "syncPreviewBalance":return ledger.PreviewSharedBalance(Str("provider"),Str("through"),Read<decimal>("target"));
+            case "syncPreviewPricing":return ledger.PreviewPricing(Read<PricingSource>());
+            case "syncPreviewRestore":return ledger.PreviewRestore(Str("walletId"),Str("name"));
             case "syncPreviewLink":return ledger.PreviewLink(Str("provider"),Str("alias"),Opt("walletId"),Read<bool>("replica"));
             case "receiptPreview":return ledger.PreviewReceipts(Str("id"),Read<long>("revision"));
             case "receiptCurrency":return ledger.ReviewCurrency(Str("id"),Read<long>("revision"),Str("unit"),Read<int>("page"));

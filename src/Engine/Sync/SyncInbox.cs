@@ -8,13 +8,16 @@ public sealed partial class Ledger
         INSERT OR REPLACE INTO sync_heads VALUES($0,$1,$2,$3,$4,$5,$6)
         """,m.Space,m.Device,m.Lineage,m.Sequence,m.CommitId,m.GeneratedAt,json);
 
-    internal PartRef[] NeededParts(SyncIdentity owner,SyncManifest m)
+    internal PartRef[] NeededParts(SyncIdentity owner,SyncManifest m,string? restore=null)
     {
         lock(gate)
         {
             RequireScope(owner);
             var allowed=SyncLinks().Select(x=>x.WalletId).ToHashSet();
-            if(owner.Settings.Unassigned)allowed.Add("unassigned");
+            // Reading another device's published usage never authorizes publishing our own.
+            if(restore!=null)allowed.Add(restore);
+            allowed.Add("usage");
+            allowed.Add("unassigned");
             var cache=Rows("""
                 SELECT path FROM sync_cache WHERE space=$0 AND device=$1 AND lineage=$2
                 """,owner.Space,m.Device,m.Lineage).Select(r=>(string)r[0]!).ToHashSet();
@@ -57,7 +60,7 @@ public sealed partial class Ledger
         });
     }
 
-    internal void ApplyPeer(SyncIdentity owner,SyncManifest m,PartRef[] changes,CancellationToken cancel)
+    internal void ApplyPeer(SyncIdentity owner,SyncManifest m,PartRef[] changes,CancellationToken cancel,string? prices=null,string? restore=null)
     {
         Require(owner.Device!=m.Device,"不能导入本机提交");
         var header=Pack(m);
@@ -72,7 +75,7 @@ public sealed partial class Ledger
             var prefix=new object?[]{m.Space,m.Device,m.Lineage};
             var staged=Rows("SELECT DISTINCT path FROM sync_inbox WHERE space=$0 AND device=$1 AND lineage=$2",prefix)
                 .Select(r=>(string)r[0]!).ToHashSet();
-            Require(NeededParts(owner,m).SequenceEqual(changes) && staged.SetEquals(changes.Select(f=>f.Path)),
+            Require(NeededParts(owner,m,restore).SequenceEqual(changes) && staged.SetEquals(changes.Select(f=>f.Path)),
                 "分片不完整，保留上一版");
             Run("DELETE FROM sync_peer_state WHERE space=$0 AND device=$1 AND lineage=$2",prefix);
             foreach(var (state,data) in states)
@@ -97,6 +100,21 @@ public sealed partial class Ledger
                 WHERE i.space=$0 AND i.device=$1 AND i.lineage=$2 AND
                     (i.revision<d.revision OR i.revision=d.revision AND i.data<>d.data) LIMIT 1
                 """,prefix)==null,"日数据倒退或同一修订内容不一致");
+            // A v2 upload replaces the complete month (or all its day segments), including rows
+            // that disappeared on reclassification. Keep only explicitly indexed cached paths.
+            var paths=m.Files.Select(f=>f.Path).ToHashSet();
+            foreach(var r in Rows("SELECT path FROM sync_cache WHERE space=$0 AND device=$1 AND lineage=$2",prefix))
+                if(!paths.Contains((string)r[0]!))
+                    Run("DELETE FROM sync_cache WHERE space=$0 AND device=$1 AND lineage=$2 AND path=$3",[..prefix,r[0]]);
+            var reused=m.Files.Where(f=>!staged.Contains(f.Path)).Select(f=>(f.WalletId,f.Month)).ToHashSet();
+            foreach(var month in changes.DistinctBy(f=>(f.WalletId,f.Month)))
+            {
+                if(reused.Contains((month.WalletId,month.Month)))continue;
+                Run("""
+                    DELETE FROM sync_peer_day WHERE space=$0 AND device=$1 AND lineage=$2
+                    AND wallet=$3 AND day BETWEEN $4||'-01' AND $4||'-31'
+                    """,[..prefix,month.WalletId,month.Month]);
+            }
             Run("""
                 INSERT OR REPLACE INTO sync_peer_day
                 SELECT space,device,lineage,wallet,period,day,stream,revision,data FROM sync_inbox
@@ -108,7 +126,11 @@ public sealed partial class Ledger
                 cancel.ThrowIfCancellationRequested();
                 Run("INSERT OR REPLACE INTO sync_cache VALUES($0,$1,$2,$3,$4,$5)",[..prefix,file.WalletId,file.Slot,file.Path]);
             }
+            if(prices!=null)Run("INSERT OR REPLACE INTO config VALUES($0,$1)",PricingKey(m),prices);
+            if(m.Pricing==null)Run("DELETE FROM config WHERE k=$0",PricingKey(m));
             SaveHead(m,header);
+            foreach(var link in links.Values.Where(l=>m.Wallets.Any(w=>w.WalletId==l.WalletId)))
+                RefreshWalletCopy(link,old?.Alias!=m.Alias || changes.Any(f=>f.WalletId==link.WalletId),cancel);
         });
     }
 }

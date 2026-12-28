@@ -18,7 +18,7 @@ static partial class SyncChecks
         reject(()=>Test(new SharedValue(a,"opening",2,[b])),"missing shared parent");
         reject(()=>Test(new SharedValue(a,"opening",2,[nodes[1].Id])),"cross-field parent");
         reject(()=>Test(new(a,"opening",2,[b]),new(b,"opening",3,[a])),"cycle beside valid root");
-        reject(()=>Validate(manifest with {Schema=2}),"unsupported cloud version");
+        reject(()=>Validate(manifest with {Schema=SyncFormat.Schema+1}),"unsupported cloud version");
         reject(()=>Validate(manifest with {Sequence=2,Parent=manifest.CommitId}),"self-parented commit");
         reject(()=>Validate(manifest with {Files=[new("../bad",1,1,wallet.WalletId,"2026-01")]}),"part outside the publishing lineage");
         reject(()=>SyncFormat.Decode<SharedValue>("{}"u8.ToArray()),"missing required values");

@@ -10,7 +10,7 @@ public sealed partial class Ledger
     {
         if(Run("""
             INSERT OR IGNORE INTO models VALUES($0,coalesce((SELECT name FROM categories WHERE name=$1),'待分组'),NULL)
-            """,name,Group(name))>0)CatalogRevision++;
+            """,name,Group(name))>0){CatalogRevision++;PricingChanged();}
     }
 
     // Only the normal first launch opts in. Never re-enable a paused or restored source.
@@ -91,7 +91,7 @@ public sealed partial class Ledger
         {
             var name=ModelId(model);
             if(category==null)DiscoverModel(name);
-            else if(Run("INSERT OR IGNORE INTO models VALUES($0,$1,NULL)",name,category)>0)CatalogRevision++;
+            else if(Run("INSERT OR IGNORE INTO models VALUES($0,$1,NULL)",name,category)>0){CatalogRevision++;PricingChanged();}
         }
     });
 

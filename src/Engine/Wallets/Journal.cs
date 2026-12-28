@@ -128,6 +128,7 @@ public sealed partial class Ledger
                 var state=Period(provider);
                 var entry=!LegacyJournal(state)?PeriodDay(state,day,cancel):
                     remote?RemoteDay(provider,day,cancel):LocalDay(p,day,cancel);
+                entry=WithImportedDay(state,day,entry,cancel);
                 if(entry!=null)list.Add(entry);
             }
             var before=DayAgo(page*size+size-1);
@@ -139,6 +140,7 @@ public sealed partial class Ledger
                 SELECT 1 FROM movements WHERE provider=$0 AND day<$1
                 UNION ALL SELECT 1 FROM buckets WHERE provider=$0 AND history=0 AND day<$1 LIMIT 1
                 """,provider,before))!=null;
+            more|=page<10000 && One("SELECT 1 FROM wallet_peer WHERE period=$0 AND day<$1 LIMIT 1",Period(provider).Id,before)!=null;
             return new(list.ToArray(),more);
         }
     }

@@ -36,12 +36,12 @@ internal sealed class GraphStore(GraphRequests graph,string environment):ISyncSt
             var children=await graph.Json(HttpMethod.Get,$"items/{folder}/children?$select=name&$top=1",null,ct);
             Require(children.GetProperty("value").GetArrayLength()==0 && !children.TryGetProperty("@odata.nextLink",out _),
                 "已有文件但找不到同步标识，请等待 OneDrive 完成同步或恢复原目录");
-            var marker=new Marker(SyncFormat.Schema,Guid.NewGuid().ToString("N"),environment);
+            var marker=new Marker(SyncFormat.SpaceSchema,Guid.NewGuid().ToString("N"),environment);
             try{await CreateAsync(SpaceFile,SyncFormat.Encode(marker),ct);}catch(SyncCollisionException){ }
             bytes=await ReadAsync(SpaceFile,ct);
         }
         var found=SyncFormat.Decode<Marker>(bytes);
-        Require(found.Schema==SyncFormat.Schema && SyncFormat.ValidId(found.Space) && found.Environment==environment &&
+        Require(found.Schema==SyncFormat.SpaceSchema && SyncFormat.ValidId(found.Space) && found.Environment==environment &&
             (expectedSpace==null || expectedSpace==found.Space),"同步空间已改变，已停止上传");
         Space=found.Space;
     }

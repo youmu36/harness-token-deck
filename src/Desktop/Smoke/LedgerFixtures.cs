@@ -126,6 +126,7 @@ internal partial class Shell
         var at=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()-60000;
         string day=Rules.Day(at,480);
         cmd.CommandText="""
+            DROP TABLE wallet_peer;
             DROP INDEX session_page; DROP INDEX history_window; DROP TABLE sync_identity; DROP TABLE sync_link; DROP TABLE sync_dirty; DROP TABLE sync_outbox;
             DROP TABLE sync_sent_day; DROP TABLE sync_part; DROP TABLE sync_inbox; DROP TABLE sync_cache; DROP TABLE sync_heads; DROP TABLE sync_peer_day; DROP TABLE sync_peer_state;
             DROP TABLE sync_shared; DROP TABLE sync_retired; DROP TABLE sync_exclusion;

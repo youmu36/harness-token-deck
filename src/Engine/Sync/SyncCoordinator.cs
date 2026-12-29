@@ -33,6 +33,7 @@ public sealed class SyncCoordinator(Ledger ledger,ISyncStore store,SyncIdentity?
         commits.Remove((owner.Device,owner.Lineage),out var local);
         owner=await CheckLocal(owner,local,cancel);
         var (downloaded,skipped)=await new SyncPull(ledger,store,restore).Read(owner,commits,cancel);
+        if(!pullOnly)ledger.RepairOpenings(owner);
         int uploaded=0;
         var frozen=pullOnly?null:ledger.FreezeSync(owner,cancel,periodic);
         if(frozen!=null && frozen.Manifest.CommitId==local?.Id)

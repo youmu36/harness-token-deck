@@ -81,7 +81,7 @@ public sealed partial class RemoteClient
             var row=PageEvidence.Log(at,"充值",Text(item,"content")??"",null);
             if(row is not {Kind:"credit",Amount:>0})return [];
             var key=ReceiptKey(row,counts);
-            result.Add(new(key,at,row.Amount.Value,"充值日志与账户到账一致 · 实付未知"));
+            result.Add(new(key,at,row.Amount.Value,"充值日志与账户到账一致"));
         }
         return result.ToArray();
     }

@@ -26,16 +26,17 @@ public sealed partial class Ledger
             var scope=draft.Scope;
             Require(scope.CandidateId==null && draft.Revision==revision,StaleWallet);
             var state=Period(scope.Provider);
-            var before=AxisTotal(state,"credit",scope.History?scope.Cutoff:scope.Through);
-            var after=scope.History?draft.Credit:before+FreshDeposits(state,draft).Sum(d=>d.Amount-d.Bonus);
-            var outcome=after>before?"applied":after<before?"rejected":"aligned";
+            var before=scope.History?SupplementBase(state,"credit",scope.Cutoff,ActiveLink(state)):
+                AxisTotal(state,"credit",scope.Through);
+            var after=scope.History?draft.Credit:before+ReceiptPlan(state,draft).Delta;
+            var outcome=after==before?"aligned":scope.History && after<before?"rejected":"applied";
             var view=new WalletPreview(Id(),scope.Provider,"receipts",Math.Min(Now+300000,draft.Expires),
                 scope.History?scope.Cutoff:scope.Through,before,after,0,Axis:"credit",Outcome:outcome);
             draft.Sealed=true;
-            return Remember(new(view,state,scope.Binding.Id,ReceiptSet:id));
+            return Remember(new(view,state,scope.Binding.Id,ReceiptSet:id,SharedPeriod:scope.SharedPeriod));
         }
     }
-    Deposit[] FreshDeposits(WalletPeriod state,ReceiptDraft draft)
+    (Deposit[] Fresh,Evidence[] Replaced,decimal Delta) ReceiptPlan(WalletPeriod state,ReceiptDraft draft)
     {
         var deposits=draft.Rows.Where(r=>r.Kind is "credit" or "mixed" or "gift").Select(r=>
             new Deposit(r.Reference!,r.At,r.Amount!.Value,"网页核对",r.Gift,r.Kind=="gift"?null:r.Paid,
@@ -45,7 +46,18 @@ public sealed partial class Ledger
         Require(fresh.SelectMany(i=>i.References()).GroupBy(x=>x).All(g=>g.Count()==1),
             "同一凭据不能重复采用");
         Require(!fresh.Any(d=>OverlappingReceipt(state,d)),"与已确认的其他来源记录可能重叠，请复核原到账");
-        return fresh;
+        var delta=fresh.Sum(x=>x.Amount-x.Bonus);
+        var replaced=new List<Evidence>();
+        if(fresh.Length>0)
+            foreach(var previous in ReplaceableReports(state,fresh.Min(d=>d.At)-1,draft.Scope.Through))
+            {
+                var matching=fresh.Where(d=>d.At>previous.From && d.At<=previous.At).ToArray();
+                if(matching.Length==0)continue;
+                Require(matching.Sum(d=>d.Amount)==previous.Net,"与已有到账部分重叠，请先核对原记录");
+                delta-=MarkOf(previous.Id)?.Credit??0;
+                replaced.Add(previous);
+            }
+        return (fresh,replaced.ToArray(),delta);
     }
     void ApplyImportedReceipts(WalletPeriod state,WalletDraft confirmation)
     {
@@ -58,16 +70,12 @@ public sealed partial class Ledger
         }
         else
         {
-            var fresh=FreshDeposits(state,draft);
-            Require(fresh.Sum(x=>x.Amount-x.Bonus)==v.Delta,StaleWallet);
-            var pending=PendingReports(state,v.Cutoff);
+            var (fresh,replaced,delta)=ReceiptPlan(state,draft);
+            Require(delta==v.Delta,StaleWallet);
             var handled=new HashSet<string>();
-            foreach(var previous in pending)
+            foreach(var previous in replaced)
             {
                 var matching=fresh.Where(d=>d.At>previous.From && d.At<=previous.At).ToArray();
-                if(matching.Length==0)continue;
-                Require(previous.Revision==0 && MarkOf(previous.Id)==null && matching.Sum(d=>d.Amount)==previous.Net,
-                    "与已有待核对到账部分重叠，请先核对原记录");
                 RemoveCandidate(state,previous);
                 foreach(var item in matching)
                 {
@@ -100,9 +108,4 @@ public sealed partial class Ledger
     {
         if(unit!=null)Run("UPDATE wallet_state SET paidUnit=$0 WHERE provider=$1",Currency(unit),provider);
     }
-    Evidence[] PendingReports(WalletPeriod state,long through)=>StreamRows("""
-        SELECT r.data FROM wallet_entry e JOIN remote_reports r ON e.id=r.id
-        JOIN config c ON c.k='pending:'||e.id
-        WHERE e.period=$0 AND e.kind='report' AND e.at<=$1 ORDER BY e.at
-        """,default,state.Id,through).Select(r=>Unpack<Evidence>(r[0])).ToArray();
 }

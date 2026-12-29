@@ -27,6 +27,8 @@ sealed partial class CheckSuite(bool legacySQLite)
         {
             ["usage"]=()=>Sync(UsageChecks),
             ["wallet"]=WalletChecks,
+            ["receipts"]=ReceiptScenarios,
+            ["compatibility"]=()=>Sync(Compatibility),
             ["sync"]=()=>SyncChecks.Run(dir,Assert,Reject),
             ["accounts"]=AccountChecks,
             ["pricing"]=PriceChecks,
@@ -44,10 +46,15 @@ sealed partial class CheckSuite(bool legacySQLite)
         }
         if(group==null)
         {
-            foreach(var run in groups.Values)await run();
+            foreach(var (name,run) in groups)
+            {
+                var before=checks;
+                await run();
+                Console.WriteLine($"Group {name} passed ({checks-before} assertions)");
+            }
         }
         else await groups[group]();
-        Console.WriteLine($"{checks} checks passed");
+        Console.WriteLine($"{checks} assertions passed");
     }
 
     static Task Sync(Action run) { run();return Task.CompletedTask; }
@@ -64,23 +71,34 @@ sealed partial class CheckSuite(bool legacySQLite)
         FirstConversationChecks.Run(dir,Assert,Reject);
     }
 
-    async Task WalletChecks()
+    Task WalletChecks()
     {
-        ReceiptParsingChecks.Run(Assert,Reject);
-        ReceiptReviewChecks.Run(dir,Assert,Reject);
         WalletHistoryChecks.Run(dir,Assert,Reject);
         WalletEvidenceChecks.Run(dir,Assert,Reject);
         WalletTransitionChecks.Run(dir,Assert,Reject);
-        await RemoteBalances();
         RemoteConsumption();
+        return Task.CompletedTask;
+    }
+
+    void Compatibility()
+    {
         new FieldChecks(dir,time,Assert,Reject).Run();
         new RevisionChecks(dir,time,Assert,Reject).Run();
         new Ledger108Checks(dir,time,Assert,Reject).Run();
+    }
+
+    async Task ReceiptScenarios()
+    {
+        ReceiptParsingChecks.Run(Assert,Reject);
+        ReceiptReviewChecks.Run(dir,Assert,Reject);
+        PaymentChecks.Run(dir,Assert,Reject);
         await ReceiptChecks.Run(Make("deposits"),time,Assert,Reject);
+        await ReceiptSignalChecks.Run(dir,Assert);
     }
 
     async Task AccountChecks()
     {
+        await RemoteBalances();
         await AccountLoginChecks.Run(Assert);
         WebFactorChecks.Run(Make("web-factors"),Assert,Reject);
     }
@@ -115,7 +133,6 @@ sealed partial class CheckSuite(bool legacySQLite)
         time.Set("2026-12-17T10:00:00+08:00");
         await Scheduling();
         await BalanceFailureChecks.Run(dir,Assert);
-        await ReceiptSignalChecks.Run(dir,Assert);
         await RemoteFactors();
         TrayChecks.Run(dir,time,Assert);
         await OptimizationChecks.Run(dir,time,Assert,Reject);

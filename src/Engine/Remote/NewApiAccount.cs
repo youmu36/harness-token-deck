@@ -36,29 +36,34 @@ public sealed partial class RemoteClient
         var cookies=jar.GetCookieHeader(target);
         if(cookies.Length>0)request.Headers.Add("Cookie",cookies);
         using var response=await http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,timeout.Token);
+        CheckVerification(response);
         response.EnsureSuccessStatusCode();
         await response.Content.LoadIntoBufferAsync(256*1024,timeout.Token);
         using var doc=JsonDocument.Parse(await response.Content.ReadAsStreamAsync(timeout.Token));
         var result=doc.RootElement;
         Require(result.TryGetProperty("success",out var success) && success.ValueKind==JsonValueKind.True,
-            "登录验证未通过，请核对账户或使用访问令牌");
+            ExpiredResponse(result)?NewLoginRequired:RenewalUnavailable);
         if(response.Headers.TryGetValues("Set-Cookie",out var headers))
             foreach(var header in headers)jar.SetCookies(target,header);
         return result.GetProperty("data").Clone();
     }
 
-    static NewGrant GrantFor(string site,JsonElement data,CookieContainer jar)=>GrantFor(site,data,
+    static NewGrant GrantFor(string site,JsonElement data,CookieContainer jar,NewGrant previous)=>GrantFor(site,data,
         jar.GetCookies(new Uri(site+"/api/user/self"))["session"]?.Value,
-        jar.GetCookies(new Uri(site+RefreshPath))["new_api_refresh"]?.Value);
+        jar.GetCookies(new Uri(site+RefreshPath))["new_api_refresh"]?.Value,previous);
 
-    static NewGrant GrantFor(string site,JsonElement data,string? session,string? refresh)
+    static NewGrant GrantFor(string site,JsonElement data,string? session,string? refresh,NewGrant? previous=null)
     {
         var user=data.TryGetProperty("user",out var nested)?nested:data;
-        var id=user.GetProperty("id").GetInt64();
+        // Token-only renewal responses omit the user. The profile endpoint still
+        // has to prove the same owner before the updated grant can be saved.
+        var id=previous!=null && !data.TryGetProperty("user",out _) && !data.TryGetProperty("id",out _)?
+            long.Parse(previous.User,CultureInfo.InvariantCulture):user.GetProperty("id").GetInt64();
         Require(id>0,"站点没有返回用户 ID");
         var access=Text(data,"access_token");
         var sid=data.TryGetProperty("session",out var current) && current.ValueKind==JsonValueKind.Object?Text(current,"sid"):null;
-        long expires=data.TryGetProperty("access_expires_at",out var at)?at.GetInt64():0;
+        if(current.ValueKind==JsonValueKind.Undefined)sid=previous?.SessionId;
+        var expires=GrantExpiry(data);
         Require(access is {Length:>0 and <=16384} && !access.Any(char.IsWhiteSpace)
             || access==null && CookieValue(session),"未取得有效登录授权，请使用访问令牌");
         Require(refresh==null || CookieValue(refresh),"站点返回的续期授权无效");
@@ -99,28 +104,17 @@ public sealed partial class RemoteClient
         return (grant.User,NewEnvelope+Ledger.Pack(grant));
     }
 
-    async Task<NewGrant> CurrentNewGrant(Binding account,string file,string raw,CancellationToken cancel)
+    async Task<string> RenewNew(Binding account,string raw,CancellationToken cancel)
     {
-        static bool Due(NewGrant g)=>g.Expires>0 && g.Expires<=DateTimeOffset.UtcNow.ToUnixTimeSeconds()+30;
         var grant=Decode(account,raw);
-        if(!Due(grant))return grant;
-        await renewal.WaitAsync(cancel);
-        try
-        {
-            // A concurrent balance or factor request may already have rotated this grant.
-            grant=Decode(account,credential(file));
-            if(!Due(grant))return grant;
-            Require(saveGrant!=null && !string.IsNullOrEmpty(grant.Refresh),NewLoginRequired);
-            var jar=new CookieContainer();
-            jar.Add(new Uri(grant.Origin),new Cookie("new_api_refresh",grant.Refresh,"/api/user/auth"));
-            var data=await NewPost(grant.Origin,RefreshPath,new{},jar,cancel,grant.SessionId);
-            var updated=GrantFor(grant.Origin,data,jar);
-            Require(updated.User==grant.User && updated.Access!=null && updated.Refresh!=null &&
-                (grant.SessionId==null || updated.SessionId==grant.SessionId) && updated.Expires>0 && !Due(updated),NewLoginRequired);
-            await VerifyNewOwner(updated,cancel);
-            saveGrant!(account,NewEnvelope+Ledger.Pack(updated));
-            return updated;
-        }
-        finally{renewal.Release();}
+        Require(!string.IsNullOrEmpty(grant.Refresh),NewLoginRequired);
+        var jar=new CookieContainer();
+        jar.Add(new Uri(grant.Origin),new Cookie("new_api_refresh",grant.Refresh,"/api/user/auth"));
+        var data=await NewPost(grant.Origin,RefreshPath,new{},jar,cancel,grant.SessionId);
+        var updated=GrantFor(grant.Origin,data,jar,grant);
+        Require(updated.User==grant.User && updated.Access!=null && updated.Refresh!=null &&
+            (grant.SessionId==null || updated.SessionId==grant.SessionId) && ValidExpiry(updated.Expires),NewLoginRequired);
+        await VerifyNewOwner(updated,cancel);
+        return NewEnvelope+Ledger.Pack(updated);
     }
 }

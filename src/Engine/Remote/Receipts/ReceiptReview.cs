@@ -3,7 +3,7 @@ using static Deck.Rules;
 namespace Deck;
 
 public sealed record ReceiptContext(string Provider,string? CandidateId,Binding Binding,string PeriodId,long Revision,
-    long Cutoff,long Through,string Owner,bool History,int Offset,string? PaidUnit);
+    long Cutoff,long Through,string Owner,bool History,int Offset,string? PaidUnit,string? SharedPeriod=null);
 public sealed record ReviewItem(int Index,long At,decimal? Amount,decimal? Paid,string? Unit,string Kind,
     bool Review,decimal Gift,string? Issue,bool Blocked);
 public sealed record ReceiptReview(string Id,long Revision,bool Complete,bool History,string? Issue,int Count,int Pending,
@@ -62,8 +62,11 @@ public sealed partial class Ledger
             Require(owner!=null,"此授权无法核对账户身份，请使用账户登录或手动填写");
             var site=new Uri(binding.Address).Host;
             unit??=state.PaidUnit??(site is "moyuu.cc" or "long.moyuu.cc" or "sub.vankit.top"?"CNY":null);
-            return new(provider,candidateId,binding,state.Id,state.Revision,candidate?.Reading.At??state.Start,
-                reading!.At,owner!,history,state.Offset,string.IsNullOrEmpty(unit)?null:Currency(unit));
+            var link=candidate==null && history?ActiveLink(state):null;
+            var cutoff=candidate?.Reading.At??link?.Cutoff??state.Start;
+            Require(!history || reading!.At>=cutoff,"请先刷新余额，核实共同开账时点之后的账户");
+            return new(provider,candidateId,binding,state.Id,state.Revision,cutoff,
+                reading!.At,owner!,history,state.Offset,string.IsNullOrEmpty(unit)?null:Currency(unit),link?.PeriodId);
         }
     }
 
@@ -102,6 +105,7 @@ public sealed partial class Ledger
     {
         var state=Period(scope.Provider);
         Require(state.Id==scope.PeriodId && state.Revision==scope.Revision,StaleWallet);
+        if(scope.History && scope.CandidateId==null)Require(ActiveLink(state)?.PeriodId==scope.SharedPeriod,StaleWallet);
         var current=scope.CandidateId==null?Remote(scope.Provider):CandidateFor(scope.CandidateId,scope.Provider).Proposal.Binding;
         Require(current?.Id==scope.Binding.Id,"核对账户已改变，请重新读取");
     }

@@ -13,7 +13,7 @@ const label=down?'切回本地钱包':props.action==='credit'?'补记历史充�
 const {id:providerId,currency}=props.account.provider
 const snapshot=computed(()=>props.account.snapshot)
 const target=ref(down?props.account.available.amount:''),past=ref(true)
-const through=computed(()=>past.value?snapshot.value.cutoff:props.account.available.remote?.last?.at??snapshot.value.observedAt)
+const through=computed(()=>past.value?snapshot.value.cutoff:snapshot.value.observedAt)
 function next(){
   const {revision:expectedRevision,periodId}=snapshot.value
   if(down)return review('previewDowngrade',{providerId,expectedRevision,opening:target.value||null})
@@ -29,7 +29,7 @@ function next(){
     <label>核对范围<select v-model="past" @change="target=''">
      <option :value="true">仅开账前的历史</option><option :value="false">截至最新余额观测的总额</option>
     </select></label>
-    <small>截至 {{date(through!,true)}}，请填写核对到的{{action==='credit'?'充值本金':'消费'}}总额。系统会扣除已记金额，余额和当日收支保持不变。</small>
+    <small>{{snapshot.linked?'按共同钱包核对。':''}}截至 {{date(through!,true)}}，请填写核对到的{{action==='credit'?'充值本金':'消费'}}总额。系统会扣除已记金额，余额和当日收支保持不变。</small>
    </template>
    <button v-if="action==='credit'&&account.available.remote&&!account.available.remote.needsLogin&&['New API','sub2api 账户'].includes(account.available.remote.kind)"
      class="link" type="button" @click="reading=true">从网页收集历史充值</button>

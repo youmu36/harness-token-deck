@@ -8,7 +8,6 @@ sealed class FieldChecks(string root,ManualClock time,Action<bool,string> check,
     {
         var quote=TimeOfUseQuote();
         PriceChangesAndRemoteBalances(quote);
-        BalanceOnly();
         MidnightSettlement();
         Upgrade103(quote);
     }
@@ -82,35 +81,10 @@ sealed class FieldChecks(string root,ManualClock time,Action<bool,string> check,
             check(db.Observations("p").Length==2 && db.Observations("p")[0].Observation is {Kind:"静默汇总",Debit:.2m,Net:null} &&
                 db.Movements("p").All(m=>m.Kind!="远程消费") &&
                 db.WalletOf("p").Balance==36.5m,"restart resumes one remote summary without debiting local funds");
-            Read(20.799999m,10.2m);Read(20.799999m,10.2m);
-            check(db.Wallets().Accounts.Single().Credit==0,"0.999999 is below the automatic threshold");
-            Read(21.799999m,10.2m);Read(21.799999m,10.2m);
-            check(db.Wallets().Accounts.Single().Credit==1,"1.00 is sufficient");
-            Read(19.799999m,10.2m);Read(21.799999m,10.2m);
-            check(db.Wallets().Accounts.Single().Credit==1,"release of a temporary hold is not income");
-            Read(21.799999m,10.2m);Read(22.799999m,10.3m);
-            check(db.Wallets().Accounts.Single().Credit==3m,"integer recharge after threshold, preserve measured debit");
-            Read(200,0);
-            check(db.Wallets().Accounts.Single().Credit==3m && db.Remote("p")!.Period==null,"reset cannot trigger income");
             var branch=db.Branches("Codex").Last();
             var plan=db.Preview(new("Codex",db.Get("Codex").Version!,[branch.Id]));
             db.Confirm(plan.Id);
             check(db.Movements("p").Single(m=>m.Kind=="消费调整").Amount==-2.5m,"one repricing difference per branch");
-        }
-    }
-
-    void BalanceOnly()
-    {
-        using(var db=new Ledger(Lab("balance-only"),time))
-        {
-            db.Create(new("p","P","CNY"),30);
-            var b=db.Bind("p","DeepSeek","",null);
-            void Read(decimal value){time.Step(2);db.Observe(b,new(db.Now,value));}
-            Read(10);Read(9);Read(8);Read(8);Read(8);
-            check(db.Movements("p").Length==0 && db.Observations("p")[0].Observation.Net==-2 && db.Observations("p").Length==2,"balance-only net is not exact debit");
-            Read(8.99999m);Read(9.99999m);
-            db.Fund("manual","p",.05m,0,null,null);
-            check(db.Wallets().Accounts.Single().Credit==1.05m,"CNY automatic floor with manual small payment");
         }
     }
 

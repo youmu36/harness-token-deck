@@ -43,8 +43,6 @@ public sealed partial class Ledger
                 Require(remote.Unit==state.Unit && remote.Offset==Settings.Offset,"钱包币种或账务时区不同，请分别查看");
                 Require(remote.Mode==state.Kind || replica && remote.Mode=="remote" && !state.Remote,
                     "钱包模式不同，请核对关联方式");
-                if(state.Remote && !state.Replica)
-                    Require(state.Data.Last?.At>=remote.Cutoff,"本机余额早于云钱包开账时间，请先刷新余额再关联");
                 if(remote.Mode=="remote" && !state.Remote)
                     Require(Imported(provider)==null && WalletOf(provider)==new Wallet(0,0,0) &&
                         One("SELECT 1 FROM buckets WHERE provider=$0 LIMIT 1",provider)==null &&
@@ -53,18 +51,25 @@ public sealed partial class Ledger
             }
             Require(state.Offset==Settings.Offset,"该钱包账务偏移已变化，请先复核");
             var link=new SyncLink(provider,remote?.WalletId??Id(),remote?.PeriodId??Id(),state.Id,alias,
-                remote?.Mode??state.Kind,state.Unit,state.Offset,remote?.AccountRef??(state.Remote?Id():null),remote?.Cutoff??state.Start,Backup:true);
+                remote?.Mode??state.Kind,state.Unit,state.Offset,remote?.AccountRef??(state.Remote?Id():null),remote?.Cutoff??state.Start,
+                Backup:true,CreditPendingAtLink:remote?.CreditPending,SpendPendingAtLink:remote?.SpendPending);
             var local=state.Remote?DisplayWallet(state,WalletOf(provider),default):WalletOf(provider);
-            decimal Field(string name,decimal fallback)=>remote==null?fallback:SharedMerge.Resolve(remote.WalletId,name,remote.Values).Value?.Amount??fallback;
+            var canFill=state.Remote && !state.Replica && remote!=null && (remote.CreditPending || remote.SpendPending) &&
+                (state.Start<=remote.Cutoff || !IncompleteWallet(owner,remote.WalletId));
+            var credit=canFill?MissingOpening(state,remote!,"pastCredit"):null;
+            var spent=canFill?MissingOpening(state,remote!,"pastSpent"):null;
+            decimal Field(string name,decimal fallback)=>remote==null?fallback:
+                SharedMerge.Resolve(remote.WalletId,name,remote.Values).Value?.Amount??fallback;
             var range=Rows("""
                 SELECT count(*),min(day),max(day) FROM (
                     SELECT day FROM published WHERE provider=$0 AND hour=-1
                     UNION SELECT day FROM wallet_day WHERE period=$1 AND day>=$2)
                 """,provider,state.Id,state.Remote?Day(link.Cutoff!.Value,state.Offset):"").Single();
             var view=new SyncLinkPreview(Id(),Now+300000,link,state.Revision,Field("opening",local.Opening),
-                Field("pastCredit",local.PastCredit),Field("pastSpent",local.PastSpent),(int)(long)range[0]!,remote!=null,
+                credit??Field("pastCredit",local.PastCredit),spent??Field("pastSpent",local.PastSpent),(int)(long)range[0]!,remote!=null,
                 (string?)range[1],(string?)range[2],remote?.Mode=="remote" && !state.Remote,
-                remote?.Hint!=null && hint==remote.Hint,Replacing:Imported(provider) is {} priorCopy && priorCopy.WalletId!=link.WalletId);
+                remote?.Hint!=null && hint==remote.Hint,Replacing:Imported(provider) is {} priorCopy && priorCopy.WalletId!=link.WalletId,
+                CreditPending:remote?.CreditPending==true && credit==null,SpendPending:remote?.SpendPending==true && spent==null);
             foreach(var key in linkDrafts.Where(x=>x.Value.View.ExpiresAt<=Now).Select(x=>x.Key).ToArray())linkDrafts.Remove(key);
             Require(linkDrafts.Count<32,"请关闭其他同步预览");
             linkDrafts[view.PreviewId]=(view,owner.Scope,owner.Space,remote);
@@ -83,10 +88,12 @@ public sealed partial class Ledger
             Require(backup.Offset==Settings.Offset,"账务时区不同，请先核对时区");
             Require(!SyncLinks().Any(l=>l.WalletId==walletId),"此钱包已在本机关联");
             var link=new SyncLink(Id(),walletId,backup.PeriodId,"",backup.Alias,backup.Mode,backup.Unit,
-                backup.Offset,backup.AccountRef,backup.Cutoff,Backup:true);
+                backup.Offset,backup.AccountRef,backup.Cutoff,Backup:true,CreditPendingAtLink:backup.CreditPending,
+                SpendPendingAtLink:backup.SpendPending);
             decimal Field(string field)=>SharedMerge.Resolve(walletId,field,backup.Values).Value?.Amount??0;
             var view=new SyncLinkPreview(Id(),Now+300000,link,0,Field("opening"),Field("pastCredit"),
-                Field("pastSpent"),0,true,null,null,backup.Mode=="remote",NewProvider:Name(name));
+                Field("pastSpent"),0,true,null,null,backup.Mode=="remote",NewProvider:Name(name),
+                CreditPending:backup.CreditPending,SpendPending:backup.SpendPending);
             foreach(var key in linkDrafts.Where(x=>x.Value.View.ExpiresAt<=Now).Select(x=>x.Key).ToArray())linkDrafts.Remove(key);
             Require(linkDrafts.Count<32,"请关闭其他同步预览");
             linkDrafts[view.PreviewId]=(view,owner.Scope,owner.Space,backup);
@@ -109,6 +116,10 @@ public sealed partial class Ledger
     {
         lock(gate){linkDrafts.Remove(id);balanceDrafts.Remove(id);}
     }
+    bool IncompleteWallet(SyncIdentity owner,string wallet)=>Rows(
+        "SELECT manifest FROM sync_heads WHERE space=$0 AND device<>$1",owner.Space,owner.Device)
+        .Any(row=>NeededParts(owner,Unpack<SyncManifest>(row[0]),wallet).Any(f=>f.WalletId==wallet));
+
     public SyncLink ConfirmLink(string id,string command)
     {
         SyncLink? result=null;
@@ -126,10 +137,7 @@ public sealed partial class Ledger
                 stored.View.ExpiresAt>Now,StaleWallet);
             var preview=stored.View!;
             var link=preview.Link;
-            if(preview.NewProvider!=null)
-                foreach(var row in Rows("SELECT manifest FROM sync_heads WHERE space=$0 AND device<>$1",owner.Space,owner.Device))
-                    Require(!NeededParts(owner,Unpack<SyncManifest>(row[0]),link.WalletId).Any(f=>f.WalletId==link.WalletId),
-                        "钱包备份尚未完整下载，请重试");
+            if(preview.NewProvider!=null)Require(!IncompleteWallet(owner,link.WalletId),"钱包备份尚未完整下载，请重试");
             if(preview.NewProvider is {} name)
             {
                 Require(Settings.Offset==link.Offset && !PricingTargets().Any(p=>p.Name==name && p.Currency==link.Unit),
@@ -149,10 +157,15 @@ public sealed partial class Ledger
                     Require(Unpack<string>(previous)==p.Id,StaleWallet);
                     CaptureFields(link);
                 }
-                Require(DiscoverWallets().Any(w=>w.WalletId==remote.WalletId && Pack(w)==Pack(remote)),StaleWallet);
+                var latest=DiscoverWallets().SingleOrDefault(w=>w.WalletId==remote.WalletId)??throw new InvalidDataException(StaleWallet);
+                // Refreshing the site between preview and the final pull is normal.
+                // Keep the identity, period and history fixed. The newest device may use a different alias.
+                var comparable=remote.Mode=="remote"?latest with
+                    {Alias=remote.Alias,ObservedAt=remote.ObservedAt,Balance=remote.Balance,Scale=remote.Scale}:latest;
+                Require(Pack(comparable)==Pack(remote),StaleWallet);
                 var hint=CurrentHint(link.Provider);
                 Require(remote.Hint==null || hint==null || hint==remote.Hint,StaleWallet);
-                if(!p.Remote && remote.Mode=="remote")link=CreateReadOnlyLink(p,remote,link);
+                if(!p.Remote && remote.Mode=="remote")link=CreateReadOnlyLink(p,latest,link);
                 foreach(var node in remote.Values)StoreShared(link.WalletId,node);
             }
             Run("INSERT INTO sync_link VALUES($0,$1,$2,$3,$4,$5)",owner.Space,link.Provider,link.WalletId,link.PeriodId,

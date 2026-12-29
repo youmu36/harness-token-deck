@@ -16,5 +16,5 @@ public sealed record WalletPreview(string PreviewId,string ProviderId,string Kin
 
 internal sealed record Baseline(HistoryInput Credit,HistoryInput Spend,Reading First);
 internal sealed record WalletDraft(WalletPreview View,WalletPeriod Original,string? Binding,string? Candidate=null,
-    Baseline? Baseline=null,SupplementInput? Supplement=null,string? ReceiptSet=null);
+    Baseline? Baseline=null,SupplementInput? Supplement=null,string? ReceiptSet=null,string? SharedPeriod=null);
 internal sealed record CandidateRecord(WalletCandidate View,BindingProposal Proposal,Reading Reading,string Account);

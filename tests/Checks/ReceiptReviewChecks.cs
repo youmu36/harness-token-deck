@@ -25,6 +25,7 @@ static class ReceiptReviewChecks
         var decision=new[]{new ReceiptDecision(0,"credit"),new ReceiptDecision(1,"gift")};
         var approved=db.ReviewReceipts(review.Id,review.Revision,decision,0);
         var preview=db.PreviewReceipts(review.Id,approved.Revision);
+        check(preview is {Before:12,After:10,Delta:-2,Outcome:"applied"},"web review previews the net change from a default to a mixed credit");
         var committed=db.ConfirmWallet(new(preview.PreviewId,"receipts"));
         var w=db.Snapshot("v");
         check(w.Wallet.Credit==input.Expected.Money("credit") && w.Wallet.Gift==input.Expected.Money("gift") &&

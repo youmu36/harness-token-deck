@@ -15,7 +15,8 @@ const emit=defineEmits<{open:[id:string]}>()
     <template v-if="['远程到账','历史净增加'].includes(o.kind)">
      <span>到账 {{money(o.net,currency)}} · {{m?.kind||'待核对'}}
         <small v-if="o.proof">{{o.proof}} {{o.verifiedAmount?' · 核实金额 '+money(o.verifiedAmount,currency):''}}</small>
-        <small v-if="o.paymentUnknown&&m&&!m.paid&&['充值','混合'].includes(m.kind)">实付未知，暂未计入</small>
+        <small v-if="m?.paid!=null">{{o.paymentUnknown?'默认实付':'实付'}} {{money(m.paid,m.unit||currency)}}</small>
+        <small v-else-if="o.paymentUnknown&&m&&['充值','混合'].includes(m.kind)">实付未知，暂未计入</small>
         <small v-if="o.original!=null">原到账 {{o.original}}</small>
         <small v-if="o.candidate!=null">余额变动 {{money(o.balanceDelta,currency)}} · {{o.debit!=null?'累计消费差额 '+money(o.debit,currency):o.localEstimate!=null?'同期本地估算 '+money(o.localEstimate,currency):'仅余额推算'}} · 核对前 {{money(o.candidate,currency)}}</small>
        </span>

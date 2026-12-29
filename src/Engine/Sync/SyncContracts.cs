@@ -11,10 +11,11 @@ public sealed record SyncSettings(string Alias,bool Models=false,bool Unassigned
 public sealed record SyncIdentity(string Space,string Device,string Lineage,long Sequence,string? Head,
     long Scope,SyncSettings Settings,long LastSuccess);
 public sealed record SyncLink(string Provider,string WalletId,string PeriodId,string LocalPeriod,string Alias,
-    string Mode,string Unit,int Offset,string? AccountRef=null,long? Cutoff=null,bool Backup=false);
+    string Mode,string Unit,int Offset,string? AccountRef=null,long? Cutoff=null,bool Backup=false,
+    bool? CreditPendingAtLink=null,bool? SpendPendingAtLink=null);
 public sealed record SyncLinkPreview(string PreviewId,long ExpiresAt,SyncLink Link,long WalletRevision,
     decimal Opening,decimal PastCredit,decimal PastSpent,int Days,bool Existing,string? First,string? Last,bool Replica,bool Matched=false,
-    string? NewProvider=null,bool Replacing=false);
+    string? NewProvider=null,bool Replacing=false,bool CreditPending=false,bool SpendPending=false);
 public sealed record SyncPreferences(SyncIdentity? Identity,SyncLink[] Links,int Pending,SyncDevice[] Devices,bool Connected);
 public sealed record SyncDevice(string Device,string Lineage,string Alias,long UploadedAt,bool Retired=false,string? Through=null);
 public sealed record SyncExclusion(string Device,string Lineage,string Source,string First,string Last);
@@ -30,7 +31,8 @@ public sealed record CloudPosting(string Kind,decimal Amount,decimal Credit,deci
 public sealed record DayMoney(string Unit,decimal Credit,decimal Gift,decimal Spent,decimal Pending,decimal Adjustment,
     decimal Correction,long Missing,Dictionary<string,decimal> Paid,decimal? Actual,decimal Refund,
     decimal Unclassified,string Basis,bool Complete,decimal Estimate,bool IncomeComplete=false,
-    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] CloudPosting[]? Entries=null);
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] CloudPosting[]? Entries=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] decimal DefaultCredit=0);
 public sealed record CloudDay(string WalletId,string PeriodId,string Day,string Stream,long Revision,long Through,
     int Offset,bool Official,bool Deleted,ImmutableArray<UsageNumbers> Rows,DayMoney? Money=null,
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] DayVelocity[]? Speeds=null);
@@ -40,9 +42,9 @@ public sealed record SyncDirty(long Revision,string WalletId,string Month);
 
 public static class SyncFormat
 {
-    // Keep the OneDrive space and its existing immutable history. Version 3 adds compressed daily reports.
+    // V4 distinguishes default payments from confirmed amounts. Unaffected parts stay V3.
     public const int SpaceSchema=1;
-    public const int Schema=3;
+    public const int Schema=4;
     public const int MaxPart=2*1024*1024;
     internal static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web)
     {

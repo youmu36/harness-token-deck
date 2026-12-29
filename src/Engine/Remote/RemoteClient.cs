@@ -1,8 +1,5 @@
-using static Deck.RemoteJson;
 using System.Text.Json;
 using System.Net.Http.Headers;
-using System.Globalization;
-using static Deck.Rules;
 
 namespace Deck;
 
@@ -10,39 +7,34 @@ public sealed partial class RemoteClient(HttpClient http,Func<string,string> cre
 {
     async Task<JsonElement> Read(Binding account,string path,bool authenticate,CancellationToken cancel,int limit=1024*1024)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get,new Uri(new Uri(account.Address),path));
-        if(authenticate)
+        var uri=new Uri(new Uri(account.Address),path);
+        if(!authenticate)
         {
-            var file=resolveFile!=null?resolveFile(account):account.KeyGroup==null?account.Id:throw new InvalidDataException("未确认分组授权");
-            var raw=credential(file);
-            if(raw.StartsWith(NewEnvelope,StringComparison.Ordinal))
-            {
-                try
-                {
-                    var grant=await CurrentNewGrant(account,file,raw,cancel);
-                    AuthorizeNew(request,grant);
-                    var result=await SendJson(request,cancel,limit);
-                    if(path=="/api/user/self" && result.TryGetProperty("success",out var ok) && ok.ValueKind==JsonValueKind.False)
-                        throw new InvalidDataException(NewLoginRequired);
-                    return result;
-                }
-                catch(HttpRequestException ex) when(Unauthorized(ex))
-                {
-                    // Keep the binding available for an explicit, same-origin re-login.
-                    throw new InvalidDataException(NewLoginRequired);
-                }
-            }
-            var token=await Access(account,file,raw,cancel);
-            if(token.StartsWith("Bearer ",StringComparison.OrdinalIgnoreCase)) token=token[7..].Trim();
-            request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",token);
-            if(account.Kind=="New API" && account.User!=null) request.Headers.Add("New-Api-User",account.User);
+            using var anonymous=new HttpRequestMessage(HttpMethod.Get,uri);
+            try{return await SendJson(anonymous,cancel,limit);}
+            catch(HttpRequestException ex) when(Unauthorized(ex) && account.Id!="public")
+            {throw new InvalidDataException(PublicDenied);}
         }
+        var file=resolveFile!=null?resolveFile(account):account.KeyGroup==null?account.Id:throw new InvalidDataException("未确认分组授权");
+        var raw=credential(file);
+        if(raw.StartsWith(NewEnvelope,StringComparison.Ordinal) || raw.StartsWith(Envelope,StringComparison.Ordinal))
+            return await ReadWebAccount(account,file,raw,uri,cancel,limit);
+        using var request=new HttpRequestMessage(HttpMethod.Get,uri);
+        SetBearer(request,raw.Trim());
+        if(account.Kind=="New API" && account.User!=null)request.Headers.Add("New-Api-User",account.User);
         return await SendJson(request,cancel,limit);
+    }
+
+    static void SetBearer(HttpRequestMessage request,string token)
+    {
+        if(token.StartsWith("Bearer ",StringComparison.OrdinalIgnoreCase))token=token[7..].Trim();
+        request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",token);
     }
 
     async Task<JsonElement> SendJson(HttpRequestMessage request,CancellationToken cancel,int limit)
     {
         using var response=await http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,cancel);
+        CheckVerification(response);
         response.EnsureSuccessStatusCode();
         await response.Content.LoadIntoBufferAsync(limit,cancel);
         using var doc=JsonDocument.Parse(await response.Content.ReadAsStreamAsync(cancel));
@@ -50,7 +42,8 @@ public sealed partial class RemoteClient(HttpClient http,Func<string,string> cre
     }
     public static string Failure(Exception error)=>error switch
     {
-        HttpRequestException {StatusCode:System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized}=>"请检查访问令牌及用户 ID",
+        HttpRequestException {StatusCode:System.Net.HttpStatusCode.Forbidden}=>AccessDenied,
+        HttpRequestException {StatusCode:System.Net.HttpStatusCode.Unauthorized}=>"请检查访问令牌及用户 ID",
         HttpRequestException {StatusCode:var code} when code!=null=>$"站点返回 HTTP {(int)code}",
         HttpRequestException=>"站点连接失败",
         OperationCanceledException=>"查询超时",
@@ -63,7 +56,7 @@ public sealed partial class RemoteClient(HttpClient http,Func<string,string> cre
         timeout.CancelAfter(TimeSpan.FromSeconds(12));
         return timeout;
     }
-    public static bool Unauthorized(Exception ex)=>ex is HttpRequestException {StatusCode:System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized};
+    public static bool Unauthorized(Exception ex)=>ex is HttpRequestException {StatusCode:System.Net.HttpStatusCode.Unauthorized};
     public static string MaskKey(string? raw)
     {
         var value=raw?.StartsWith("sk-",StringComparison.Ordinal)==true?raw[3..]:raw;

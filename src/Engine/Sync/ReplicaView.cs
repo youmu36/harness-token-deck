@@ -7,7 +7,19 @@ public sealed partial class Ledger
     sealed class RemoteProjection(WalletPeriod period,SyncLink link)
     {
         public readonly bool Replica=period.Replica;
-        public readonly long Revision=period.Revision,ReadingRevision=period.ReadingRevision;
+        public readonly long Revision=period.Revision;
+        public long ReadingRevision=period.ReadingRevision;
+        public bool RefreshReading(WalletPeriod current)
+        {
+            if(ReadingRevision==current.ReadingRevision)return true;
+            // A quiet poll can supersede a peer's sample without changing any day.
+            if(Replica || Total.BalanceConflict || current.Data.CounterInterrupted!=period.Data.CounterInterrupted ||
+                current.Data.Last is not {} last || Total.ObservedAt==null || last.At<=Total.ObservedAt)return false;
+            ReadingRevision=current.ReadingRevision;
+            Total=Total with {Balance=last.Balance,ObservedAt=last.At};
+            Origin="本机";
+            return true;
+        }
         public readonly string CutoffDay=Day(link.Cutoff!.Value,link.Offset);
         readonly Dictionary<string,List<PublishedDay>> Days=[];
         readonly HashSet<(string Device,string Lineage,string Day)> omitted=[];
@@ -36,6 +48,15 @@ public sealed partial class Ledger
         }
         public void Finish(DeviceSummary result)
         {
+            // A disputed account day withholds the corresponding total, not the agreed
+            // opening. Preserve it for the history row independently of daily evidence.
+            if(result.CreditConflict || result.SpendConflict)
+            {
+                var values=readings.SelectMany(r=>r.Wallet.Values).ToArray();
+                decimal History(string field)=>SharedMerge.Resolve(link.WalletId,field,values).Value?.Amount??0;
+                result=result with {TotalCredit=result.TotalCredit??History("pastCredit")+result.Credit,
+                    TotalSpent=result.TotalSpent??History("pastSpent")+(result.Actual??0)};
+            }
             Origin=readings.FirstOrDefault(x=>x.Wallet.ObservedAt==result.ObservedAt &&
                 x.Wallet.Balance==result.Balance).Alias;
             decimal? estimate=null;
@@ -62,6 +83,7 @@ public sealed partial class Ledger
             Total=result with {Estimate=estimate,Unknown=missing,
                 Difference=Days.ContainsKey(CutoffDay) || estimate!=result.Estimate || missing!=0 || period.Data.CounterInterrupted?null:result.Difference};
             Days.Clear();Usage.Clear();omitted.Clear();readings.Clear();
+            Days.TrimExcess();Usage.TrimExcess();omitted.TrimExcess();readings.TrimExcess();
         }
     }
     readonly Dictionary<string,RemoteProjection> remoteViews=[];
@@ -74,7 +96,7 @@ public sealed partial class Ledger
         if(!p.Remote || p.End!=null || syncSpace==null)return null;
         cancel.ThrowIfCancellationRequested();
         if(remoteViews.TryGetValue(p.Id,out var hit) && hit.Revision==p.Revision &&
-            hit.ReadingRevision==p.ReadingRevision)return hit;
+            hit.RefreshReading(p))return hit;
         if(ActiveLink(p) is not {} link)return null;
         var view=new RemoteProjection(p,link);
         view.Finish(ReadDevices(p.Provider,null,null,null,cancel,view));

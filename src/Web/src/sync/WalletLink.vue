@@ -13,6 +13,8 @@ type Preview = {
   opening: string
   pastCredit: string
   pastSpent: string
+  creditPending: boolean
+  spendPending: boolean
   replica: boolean
   existing: boolean
   matched: boolean
@@ -93,14 +95,15 @@ async function submit() {
           </small>
           <div class="fields">
             <div v-if="preview.link.mode === 'local'"><small>共同期初</small><strong>{{ money(preview.opening, preview.link.unit) }}</strong></div>
-            <div><small>历史充值</small><strong>{{ money(preview.pastCredit, preview.link.unit) }}</strong></div>
-            <div><small>历史消费</small><strong>{{ money(preview.pastSpent, preview.link.unit) }}</strong></div>
+            <div><small>历史充值</small><strong>{{ preview.creditPending ? '待补' : money(preview.pastCredit, preview.link.unit) }}</strong></div>
+            <div><small>历史消费</small><strong>{{ preview.spendPending ? '待补' : money(preview.pastSpent, preview.link.unit) }}</strong></div>
           </div>
         </div>
         <small v-if="restore">新建本机供应商 · {{alias}}</small>
         <span v-else>{{ preview.days }} 个账务日{{ preview.first ? ' · ' + preview.first + ' 至 ' + preview.last : '' }} · {{ status.identity?.settings.models ? '包含模型名' : '不含模型名' }}</span>
         <small>本地钱包备份包含当前期间的逐笔充值和校准、按日汇总的消费。远程钱包按日核对。日用量随钱包共享，不上传备注、密钥或会话。{{ status.identity?.settings.matchAccounts && preview.link.mode==='remote' ? '已允许共享已验证的站点和账户 ID。' : '不传站点和账户 ID。' }}请勿重复登记同一笔充值或导入另一台电脑已经扣款的日志。</small>
         <small v-if="preview.existing && !restore && preview.link.mode==='local'" class="warning">共同期初、历史充值和历史消费以云端为准。本机原有的当期收支会参与合并。</small>
+        <small v-if="preview.existing && !preview.replica && preview.link.mode==='remote'">已确认的共同历史保留。待补项目会在日账下载完整后，按本机已核对的历史扣除重叠金额补齐。余额采用最新站点读数。</small>
         <small v-if="preview.replacing" class="warning">这会替换本机上次导入的其他设备收支。只有本机原始收支会加入新备份。若要保留原合计，请返回并选择原云钱包。</small>
         <small v-if="preview.replica" class="warning">确认后本机进入远程只读期间，只贡献用量与估算，不会登录供应商。</small>
         <label class="check"><input type="checkbox" v-model="agreed" required />我已核对账户、币种和重复日志范围</label>

@@ -20,21 +20,14 @@ public sealed partial class Ledger
             if(!ReceiptSeen(state,item)){fresh.Add(item);continue;}
             EnrichAutomaticReceipt(state,item);
         }
-        var reports=StreamRows("""
-            SELECT r.data FROM wallet_entry e JOIN remote_reports r ON e.id=r.id
-            JOIN config c ON c.k='pending:'||e.id
-            WHERE e.period=$0 AND e.kind='report' AND e.at>$1 AND e.at<=$2
-            ORDER BY e.at
-            """,default,state.Id,run.From,run.Through.At).Select(r=>Unpack<Evidence>(r[0])).ToArray();
+        var reports=ReplaceableReports(state,run.From,run.Through.At);
         var used=new HashSet<string>();
         int completed=0;
         string? issue=null;
         foreach(var report in reports)
         {
-            if(report.Revision!=0 || MarkOf(report.Id)!=null)continue;
             var matching=fresh.Where(x=>x.At>report.From && x.At<=report.At).ToArray();
-            // Only a new, uniquely identified Vankit redemption can use the provisional
-            // classification. Existing reviews, conflicting orders and net-only signals are untouched.
+            // An isolated redemption can corroborate a new Vankit signal without proving its payment.
             var provisional=run.Mode=="recent" && run.Binding.Address=="https://sub.vankit.top" &&
                 matching is [{Review:false,Paid:null,OtherReference:null}] &&
                 matching[0].Reference.StartsWith("redeem:",StringComparison.Ordinal) &&
@@ -49,7 +42,7 @@ public sealed partial class Ledger
             if(reason!=null){issue??=reason;continue;}
             RemoveCandidate(state,report);
             foreach(var item in matching)PostVerified(state,report,provisional?
-                item with {Proof="默认充值 · 兑换到账，实付未知，可在流水更正"}:item);
+                item with {Proof="默认充值 · 兑换到账，可在流水更正"}:item);
             completed++;
             foreach(var item in matching)used.Add(item.Reference);
         }
@@ -58,12 +51,34 @@ public sealed partial class Ledger
         return completed>0 || items.Length>0?null:"未查到可核实的成功订单";
     }
 
+    // Both pre-upgrade pending amounts and untouched inferred credits can be replaced.
+    // Keep the signal for queue history, but never move or delete manually covered evidence.
+    Evidence[] ReplaceableReports(WalletPeriod state,long from,long through)=>StreamRows("""
+        SELECT r.data FROM wallet_entry e JOIN remote_reports r ON e.id=r.id
+        WHERE e.period=$0 AND e.kind='report' AND e.at>$1 AND e.at<=$2
+          AND (EXISTS(SELECT 1 FROM config WHERE k='pending:'||e.id) OR
+               EXISTS(SELECT 1 FROM receipt_signal WHERE report=e.id AND period=e.period))
+          AND NOT EXISTS(SELECT 1 FROM wallet_coverage WHERE evidence='remote:'||e.id)
+        ORDER BY e.at
+        """,default,state.Id,from,through).Select(r=>Unpack<Evidence>(r[0]))
+        .Where(e=>e is {Kind:"远程到账",Revision:0,VerifiedAmount:null}).ToArray();
+
     void RemoveCandidate(WalletPeriod state,Evidence report)
     {
-        Require(report.Revision==0 && MarkOf(report.Id)==null);
-        var day=DayOf(state.Id,report.Day);
-        SaveDay(state.Id,report.Day,day with {Unclassified=day.Unclassified-report.Net!.Value});
-        Run("DELETE FROM config WHERE k=$0","pending:"+report.Id);
+        Require(report.Revision==0 && report.VerifiedAmount==null);
+        if(MarkOf(report.Id)!=null)
+        {
+            var key="remote:"+report.Id;
+            RemoveReceipt(Find<Movement>("movements",key));
+            Run("DELETE FROM movements WHERE id=$0",key);
+            Run("DELETE FROM wallet_entry WHERE kind='movement' AND id=$0",key);
+        }
+        else
+        {
+            var day=DayOf(state.Id,report.Day);
+            SaveDay(state.Id,report.Day,day with {Unclassified=day.Unclassified-report.Net!.Value});
+        }
+        Run("DELETE FROM config WHERE k IN ($0,$1)","pending:"+report.Id,"mark:"+report.Id);
         Run("DELETE FROM remote_reports WHERE id=$0",report.Id);
         Run("DELETE FROM wallet_entry WHERE kind='report' AND id=$0",report.Id);
     }
@@ -71,9 +86,9 @@ public sealed partial class Ledger
     {
         var e=observed with {Id=Id(),Day=Day(item.At,state.Offset),At=item.At,ObservedAt=observed.At,
             Net=item.Amount,Candidate=null,Debit=null,LocalEstimate=null,Proof=item.Proof,
-            VerifiedAmount=item.Amount,PaymentUnknown=item.Paid==null,Original=null,Revision=0};
+            VerifiedAmount=item.Amount,PaymentUnknown=item.Paid==null,Payment=null,Original=null,Revision=0};
         ReportObservation(e,"远程到账");
-        ClassifyCurrent(e.Id,DepositMark(item),null,0);
+        ClassifyCurrent(e.Id,WithPaymentDefault(state,DepositMark(item),observed.Payment),null,0,automatic:true);
         RememberReceipt(state,item,e.Id);
     }
     bool ReceiptSeen(WalletPeriod state,Deposit item)=>One("""
@@ -92,7 +107,7 @@ public sealed partial class Ledger
         var report=Unpack<Evidence>(data);
         if(report is not {Revision:1,PaymentUnknown:true} || report.Net!=item.Amount ||
             report.At!=item.At || report.Proof=="网页核对" ||
-            MarkOf(report.Id) is not {Kind:"充值" or "混合",Paid:null} mark ||
+            MarkOf(report.Id) is not {Kind:"充值" or "混合"} mark ||
             mark.Credit!=item.Amount-item.Bonus ||
             One("SELECT 1 FROM wallet_coverage WHERE evidence=$0","remote:"+report.Id)!=null)return;
         Run("UPDATE remote_reports SET data=$0 WHERE id=$1",Pack(report with {PaymentUnknown=false,Proof=item.Proof}),report.Id);

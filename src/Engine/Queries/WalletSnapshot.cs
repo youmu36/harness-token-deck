@@ -8,7 +8,7 @@ public record WalletSnapshot(string ProviderId,string PeriodId,string Mode,strin
     Wallet Wallet,PeriodOption[] Periods,decimal Pending,decimal? Estimate,decimal? Actual,decimal? Difference,
     string Basis,Dictionary<string,decimal> PaidByUnit,ReceiptStatus? Receipts,bool Linked=false,
     string? CalibrationDay=null,decimal Recalculated=0,int Conflicts=0,int PartialDays=0,
-    bool CreditConflict=false,bool SpendConflict=false,bool SyncPending=false);
+    bool CreditConflict=false,bool SpendConflict=false,bool SyncPending=false,decimal PaymentRate=1,string? PaymentCurrency=null);
 
 public sealed partial class Ledger
 {
@@ -78,13 +78,14 @@ public sealed partial class Ledger
                 actual=last.Used-initial;
             var comparable=peer==null && !p.Replica && actual!=null && wallet.Missing==0 &&
                 One("SELECT 1 FROM facts WHERE provider=$0 AND branch IS NOT NULL AND at>$1 LIMIT 1",provider,last?.At)==null;
-            return new(provider,p.Id,p.Kind,p.Replica?"replica":binding?.Stale==true?"stale":p.Status,p.Revision,BalanceValue(provider).Amount,peer?.ObservedAt??last?.At,p.Start,
+            return new(provider,p.Id,p.Kind,p.Replica?"replica":binding?.Stale==true?"stale":p.Status,p.Revision,BalanceValue(provider).Amount,peer?.ObservedAt??last?.At,link?.Cutoff??p.Start,
                 peer?.CreditPending??(baseline?.Credit.Choice=="skip" && !p.Data.CreditChecked),
                 peer?.SpendPending??(baseline?.Spend.Choice=="skip" && !p.Data.SpendChecked),
                 p.PaidUnit,wallet,periods,p.Remote?0:PendingSpend(provider,cancel),estimate,actual,comparable?actual-estimate:peer?.Difference,basis,
                 peer?.Paid??t?.Paid??localPaid,p.Remote && !p.Replica?RecentStatus(provider):null,
                 link!=null,copy?.Through,copy?.Recalculated??0,peer?.Conflicts??copy?.Conflicts??0,
-                peer?.PartialDays??0,peer?.CreditConflict??false,peer?.SpendConflict??false,link!=null && HasSyncPending);
+                peer?.PartialDays??0,peer?.CreditConflict??false,peer?.SpendConflict??false,link!=null && HasSyncPending,
+                p.Data.PaymentRate,p.Data.PaymentCurrency??p.Unit);
         }
     }
 }

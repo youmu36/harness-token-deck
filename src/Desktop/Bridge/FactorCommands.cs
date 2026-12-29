@@ -44,7 +44,7 @@ internal partial class Shell
                     selection=new(nonce,target,tokens,groups);
                     answer=new {groups,tokens,nonce};
                 }
-                catch(Exception ex){if(RemoteClient.Unauthorized(ex))ledger.RevokeIfCurrent(account);throw new InvalidDataException(RemoteClient.Failure(ex));}
+                catch(Exception ex){throw new InvalidDataException(RemoteClient.Failure(ex));}
                 break;
             }
             case "closeSelection":choiceRevision++;selection=null;answer=true;break;
@@ -65,7 +65,7 @@ internal partial class Shell
                     ledger.LinkToken(target,token.Id,token.Mask,reading,a.GetProperty("enabled").GetBoolean(),a.GetProperty("sync").GetBoolean());
                     answer=true;selection=null;
                 }
-                catch(Exception ex){if(RemoteClient.Unauthorized(ex))ledger.RevokeIfCurrent(site);throw new InvalidDataException(RemoteClient.Failure(ex));}
+                catch(Exception ex){throw new InvalidDataException(RemoteClient.Failure(ex));}
                 break;
             }
             default: throw new InvalidDataException("未知操作");

@@ -30,9 +30,10 @@ static class WalletHistoryChecks
         time.Step(3);
         var b=db.Remote("a")!;
         db.Observe(b,new(db.Now,100,0,500000));
-        var pending=db.PendingFunds("a",0).Single().Observation;
-        check(db.Snapshot("a").Wallet.Credit==0 && pending.Net==credit.Money("afterT"),"unverified increase remains pending");
-        db.Annotate(pending.Id,new("充值",Paid:68,Unit:"CNY"),pending.Net,pending.Revision);
+        var receipt=db.Observations("a").Single(f=>f.Mark!=null).Observation;
+        check(db.Snapshot("a").Wallet.Credit==credit.Money("afterT") && db.PendingFunds("a",0).Length==0 &&
+            db.Snapshot("a").PaidByUnit["USD"]==receipt.Net,"unverified increase immediately books principal and default payment");
+        db.Annotate(receipt.Id,new("充值",Paid:68,Unit:"CNY"),receipt.Net,receipt.Revision);
         time.Step(3);
         db.Observe(b,new(db.Now,80,20,500000));
         var delta=Preview("a","credit",db.Now,credit.Money("observedTotalCredit"));

@@ -82,11 +82,13 @@ public sealed partial class Ledger
             f.WalletId=="unassigned" && owner.Settings.Unassigned ||
             f.WalletId=="usage" && owner.Settings.DailyUsage).ToDictionary(x=>(x.WalletId,x.Slot));
         var commit=Id();
+        var schema=Math.Max(3,previous?.Schema??0);
         // Freeze each bounded part outside the ledger lock. A concurrent edit invalidates this capture.
         foreach(var item in dirty.Where(r=>r.Month!="state"))
         {
             ct.ThrowIfCancellationRequested();
             var part=ExportMonth(item.WalletId,item.Month,ct);
+            schema=Math.Max(schema,part.Schema);
             foreach(var file in files.Values.Where(f=>f.WalletId==item.WalletId && f.Month==item.Month).ToArray())
                 files.Remove((file.WalletId,file.Slot));
             foreach(var (file,data) in SplitMonth(part,item.Revision,commit))
@@ -103,7 +105,7 @@ public sealed partial class Ledger
         var pricing=owner.Settings.Pricing?previous?.Pricing:null;
         if(owner.Settings.Pricing && (pricing==null || dirty.Any(d=>d.WalletId=="prices")))
             pricing=FreezePrices(owner,links,commit,ct);
-        var manifest=new SyncManifest(SyncFormat.Schema,owner.Space,owner.Device,owner.Lineage,owner.Sequence+1,commit,
+        var manifest=new SyncManifest(schema,owner.Space,owner.Device,owner.Lineage,owner.Sequence+1,commit,
             owner.Head,Now,owner.Settings.Alias,files.Values.OrderBy(f=>f.Path,StringComparer.Ordinal).ToArray(),states,pricing);
         Manifest(manifest,owner.Space,ManifestPath(manifest),Now);
         _=Encode(manifest);

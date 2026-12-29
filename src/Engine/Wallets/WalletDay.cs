@@ -2,7 +2,8 @@ namespace Deck;
 
 internal sealed record WalletDay(decimal Estimate=0,long Requests=0,long Missing=0,decimal Spent=0,decimal Pending=0,
     decimal Credit=0,decimal Gift=0,decimal Correction=0,decimal Adjustment=0,Dictionary<string,decimal>? Paid=null,
-    decimal? Actual=null,decimal? Inferred=null,decimal Refund=0,decimal Unclassified=0,long Through=0,bool IncomeComplete=false);
+    decimal? Actual=null,decimal? Inferred=null,decimal Refund=0,decimal Unclassified=0,long Through=0,bool IncomeComplete=false,
+    decimal DefaultCredit=0);
 
 public sealed partial class Ledger
 {
@@ -32,6 +33,7 @@ public sealed partial class Ledger
         var correction=m.Kind=="本地消费校准"?-m.Amount*sign:0;
         var adjust=m.Kind=="校准"?m.Amount*sign:0;
         SaveDay(m.Period,m.Day,d with {Credit=d.Credit+m.Credit*sign,Gift=d.Gift+m.Gift*sign,
+            DefaultCredit=d.DefaultCredit+(m.DefaultPaid?m.Credit*sign:0),
             Paid=paid,Correction=d.Correction+correction,Adjustment=d.Adjustment-correction+adjust});
     }
 }

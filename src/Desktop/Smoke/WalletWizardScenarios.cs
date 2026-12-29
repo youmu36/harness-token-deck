@@ -3,7 +3,7 @@ namespace Deck;
 
 internal partial class Shell
 {
-    static volatile bool failBalance,denyBalance;
+    static volatile bool failBalance,denyBalance,verifyBalance;
     async Task WaitForUi(string test)
     {
         for(int n=0;n<110;n++)
@@ -49,6 +49,18 @@ internal partial class Shell
                 throw new Exception($"web receipt window, narrow={narrow}, review={data?.Issue}");
             ledger.DiscardReceipts(data.Id);
         }
+        narrowReceipts=false;
+        changeReceiptOwner=true;
+        try
+        {
+            var args=JsonSerializer.SerializeToElement(new {provider,candidateId=id,history=true,paidUnit="CNY"});
+            var rejected=await OpenReceipts(args);
+            var log=Path.Combine(home,"receipt-failure.txt");
+            if(rejected!=null || !File.Exists(log) || !File.ReadAllText(log).Contains("网页账户与钱包不符"))
+                throw new Exception("account change during receipt collection was not detected");
+            File.Delete(log);
+        }
+        finally{changeReceiptOwner=false;}
         await CheckMoreReceiptWindows(provider,id);
     }
 
@@ -106,6 +118,13 @@ internal partial class Shell
         if(binding==null || binding.Last?.Balance!=10 || ledger.Snapshot(provider).Wallet.PastSpent!=.000001m ||
             Directory.EnumerateFiles(home,"*.protected.pending").Any())throw new Exception("confirmation did not atomically activate login");
         await Check("!document.body.innerText.includes('校准余额') && !document.body.innerText.includes('登记到账')");
+        await Click("设置充值比例");
+        await Check("document.querySelector('[aria-label=每单位实付]').value==='1'");
+        await FillUi("dialog [aria-label=每单位实付]","6.812345");
+        await FillUi("dialog [aria-label=实付币种]","CNY","change");
+        await Click("保存比例");
+        await WaitForUi("!document.querySelector('dialog') && document.body.innerText.includes('6.8123')");
+        if(ledger.Snapshot(provider) is not {PaymentRate:6.812345m,PaymentCurrency:"CNY"})throw new Exception("payment rate precision");
         await Click("补记历史充值");
         await FillUi("dialog input[inputmode=decimal]","12.345678");
         await Click("预览补记");
@@ -136,6 +155,15 @@ internal partial class Shell
         await Click("立即重试");
         await WaitForUi("!document.querySelector('.balance-warning')");
         var period=ledger.Snapshot(provider).PeriodId;
+        verifyBalance=true;
+        await balances.Refresh(provider);
+        await balances.Refresh(provider);
+        await WaitForUi("document.querySelector('.balance-warning')?.innerText.includes('网页验证')");
+        if(ledger.Remote(provider) is not {NeedsLogin:false} || !File.Exists(KeyPath(binding.Id)))
+            throw new Exception("site challenge removed a valid binding");
+        verifyBalance=false;
+        await Click("立即重试");
+        await WaitForUi("!document.querySelector('.balance-warning')");
         denyBalance=true;
         await balances.Refresh(provider);
         await WaitForUi("document.querySelector('.balance-warning')?.innerText.includes('拒绝')");
@@ -150,7 +178,8 @@ internal partial class Shell
         await Click("确认重新登录");
         await WaitForUi("!document.querySelector('.balance-warning')&&!document.querySelector('dialog')");
         binding=ledger.Remote(provider)!;
-        if(binding==null || ledger.Snapshot(provider).PeriodId!=period)throw new Exception("same account was split after re-login");
+        if(binding==null || ledger.Snapshot(provider).PeriodId!=period || ledger.Snapshot(provider).PaymentRate!=6.812345m)
+            throw new Exception("same account lost period or payment setting after re-login");
         await Click("切回本地");
         await Click("预览切换");
         await Click("确认切回本地");
@@ -164,7 +193,7 @@ internal partial class Shell
         await Capture("wallet-frozen");
         await Click("返回当前期间");
         await LocalFundingScenarios(provider);
-        File.WriteAllText(Path.Combine(home,"smoke.txt"),"OK: blank opening, staged login, cancel, history precision, supplement, two failures, manual retry, expired grant and same-period re-login, downgrade, archived view, mixed funding, account-only login choices and optional binding");
+        File.WriteAllText(Path.Combine(home,"smoke.txt"),"OK: staged login, cookie and site-client profiles, account switch rejection, history precision, payment rate, supplement, balance retries, same-period re-login, downgrade, archived view, mixed funding and optional binding");
     }
 }
 #endif

@@ -21,7 +21,7 @@ static partial class SyncChecks
         void Add(decimal balance,decimal paid)
         {
             older.Observe(older.Remote("site")!,new(older.Now,balance,null,500000));
-            older.Annotate(older.PendingFunds("site",0).Single().Observation.Id,new("充值",Paid:paid,Unit:"CNY"));
+            older.Annotate(older.Observations("site").First(f=>f.Mark!=null).Observation.Id,new("充值",Paid:paid,Unit:"CNY"));
         }
         time.Step(600);
         Add(105,30);
@@ -34,10 +34,12 @@ static partial class SyncChecks
         var join=new SyncCoordinator(older,store);
         await source.RunAsync();
         await join.RunAsync(pullOnly:true);
-        reject(()=>older.PreviewLink("site","早期",link.WalletId),"older balance must first be checked against the shared opening time");
-        older.Observe(older.Remote("site")!,new(older.Now,115,null,500000));
+
         var preview=older.PreviewLink("site","早期",link.WalletId);
         older.ConfirmLink(preview.PreviewId,"join");
+        check(older.Snapshot("site") is {Balance:115,Wallet.PastCredit:115} &&
+            older.ExportWallet(older.SyncLinks().Single()).Balance==null,"pre-opening readings are private and cannot block a link");
+        older.Observe(older.Remote("site")!,new(older.Now,115,null,500000));
         var cutoff=owner.Period("site").Start;
         time.Step(60);
         Add(118,18);

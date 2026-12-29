@@ -68,7 +68,7 @@ async function login() {
         <input v-model.trim="site.user" pattern="[0-9]{1,20}" required inputmode="numeric" autocomplete="off"
           aria-label="用户 ID" placeholder="站点个人资料中的数字 ID" />
       </label>
-      <small v-if="method==='webLogin'">在站点网页完成验证后点「登录后连接」。如浏览器提示，可选择在本机保存账号和密码。</small>
+      <small v-if="method==='webLogin'">在站点完成验证后点「登录后连接」。站点允许时自动续期。如需记住密码，可使用浏览器的保存提示。人机验证仍需本人完成。</small>
       <small v-else>在独立窗口填写账户访问令牌。令牌过期后需要重新授权。</small>
       <small>授权仅保存在本机，供余额、充值核对和分组倍率查询共用。具体权限由站点决定。</small>
     </template>

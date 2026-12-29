@@ -68,11 +68,18 @@ public sealed partial class Ledger
                 {
                     var incoming=increase>0?increase.Value:state.Remote?candidate:decimal.Ceiling(candidate);
                     var receipt=e with {Id=Id(),Net=incoming,BalanceDelta=next.Balance-old.Balance,
-                        LocalEstimate=estimate,PaymentUnknown=state.Remote,Candidate=increase>0?null:candidate,Proof=increase>0?"账户累计增加 · 区间合计":null};
-                    if(state.Remote || Candidates(receipt).Length>0 || increase>0 && Math.Abs(candidate-incoming)>.000001m) Put("pending:"+receipt.Id,e.Provider);
+                        LocalEstimate=estimate,PaymentUnknown=state.Remote,Candidate=increase>0?null:candidate,Proof=increase>0?"账户累计增加 · 区间合计":null,
+                        Payment=state.Remote?new(state.Data.PaymentRate,state.Data.PaymentCurrency??state.Unit):null};
+                    ReportObservation(receipt,"远程到账",booked:state.Remote);
+                    if(state.Remote)
+                    {
+                        // Revision zero is replaceable until the user edits or covers the posting.
+                        Classify(receipt,WithPaymentDefault(state,new("充值",incoming),receipt.Payment));
+                        queued=SignalReceipt(state,current,receipt,incoming);
+                    }
+                    else if(Candidates(receipt).Length>0 || increase>0 && Math.Abs(candidate-incoming)>.000001m)
+                        Put("pending:"+receipt.Id,e.Provider);
                     else Classify(receipt,new("充值"));
-                    ReportObservation(receipt,"远程到账");
-                    if(state.Remote)queued=SignalReceipt(state,current,receipt,incoming);
                     period=period with { Receipts=period.Receipts+incoming,Rounding=period.Rounding+(increase>0?0:incoming-candidate) };
                 }
                 // No posting on every poll. Close once after the last branch and a stable reading.
@@ -92,7 +99,7 @@ public sealed partial class Ledger
                 }
             }
         }
-        Put("binding:"+current.Provider,current with {Last=next,State="已同步",Stale=false,Failures=0,LastFailure=null,NeedsLogin=false,Period=period,
+        Put("binding:"+current.Provider,current with {Last=next,State="已同步",Stale=false,Failures=0,LoginFailures=0,LastFailure=null,NeedsLogin=false,Period=period,
             DetailSince=!comparable?next.At:current.DetailSince??old!.At,
             DetailState=detailFailure??(details==null?current.DetailState:details.State+" · "+details.Items.Length+" 条候选")});
         if(state.Remote)
@@ -108,7 +115,9 @@ public sealed partial class Ledger
             Run("UPDATE wallet_period SET data=$0 WHERE id=$1",Pack(state.Data with
                 {Last=next,Open=period,CounterInterrupted=state.Data.CounterInterrupted || interrupted,
                     Site=new(current.Kind,current.Address)}),state.Id);
-            if(old?.Balance!=next.Balance || interrupted || old?.Used!=next.Used)SyncWalletChanged(current.Provider);
+            if(old?.Balance!=next.Balance || interrupted || old?.Used!=next.Used ||
+                syncSpace!=null && ActiveLink(state)?.Cutoff is long cutoff && old?.At<cutoff && next.At>=cutoff)
+                SyncWalletChanged(current.Provider);
             Run("UPDATE wallet_state SET readingRevision=readingRevision+1,status='connected' WHERE provider=$0",current.Provider);
         }
         return queued;
@@ -126,7 +135,7 @@ public sealed partial class Ledger
     }
     void IndexReport(Evidence e)=>Run("INSERT INTO remote_days VALUES($0,$1,$2)",e.Id,e.Provider,e.Day);
 
-    void ReportObservation(Evidence e,string kind)
+    void ReportObservation(Evidence e,string kind,bool booked=false)
     {
         var report=e with {Kind=kind};
         if(kind=="静默汇总")report=WithDeviceHint(report);
@@ -140,7 +149,7 @@ public sealed partial class Ledger
             {
                 Revise(e.Provider);
                 var d=DayOf(state.Id,e.Day);
-                if(kind=="远程到账")d=d with {IncomeComplete=false,Unclassified=d.Unclassified+(e.Net??0)};
+                if(kind=="远程到账")d=d with {IncomeComplete=false,Unclassified=d.Unclassified+(booked?0:e.Net??0)};
                 else if(e.Debit==null && e.Net<0 && Day(e.From,state.Offset)==e.Day)
                     d=d with {Inferred=(d.Inferred??0)-e.Net};
                 SaveDay(state.Id,e.Day,d with {Through=Math.Max(d.Through,e.At)});

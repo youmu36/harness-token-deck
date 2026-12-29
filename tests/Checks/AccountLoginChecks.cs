@@ -7,6 +7,7 @@ static class AccountLoginChecks
     const string Site="https://new.invalid";
     public static async Task Run(Action<bool,string> check)
     {
+        await RenewalChecks.Run(check);
         var server=new SiteHandler();
         using var http=new HttpClient(server);
         string saved="";

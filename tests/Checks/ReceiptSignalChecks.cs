@@ -39,7 +39,7 @@ static class ReceiptSignalChecks
             worker.Start();time.Step(6);
             var b=db.Remote("a")!;
             db.Observe(b,new(db.Now,masked.Money("balanceAfter"),counter?masked.Money("usedAfter"):null,500000));
-            var candidate=db.PendingFunds("a",0).Sum(f=>f.Observation.Net??0);
+            var candidate=db.Snapshot("a").Wallet.Credit;
             check(candidate==m.Money(counter?"candidate":"candidateWithoutCounter"),"R05 masked recharge needs comparable site counter "+counter);
             time.Step(30);await worker.Completion;
             check(runs==(counter?m.Number("detailRuns"):0) && db.WalletOf("a").Balance==0 &&
@@ -76,7 +76,7 @@ static class ReceiptSignalChecks
             check(starts.SequenceEqual(expected.GetProperty("runStartSeconds").EnumerateArray().Select(x=>x.GetInt64())) &&
                 (long)db.One("SELECT count(*) FROM receipt_signal")! ==expected.Number("attemptedSignals") &&
                 (long)db.One("SELECT count(*) FROM receipt_run WHERE state='review'")! ==expected.Number("pendingReviewRuns") &&
-                db.Snapshot("a").Wallet.Credit==5 && db.PendingFunds("a",0).Length==1 &&
+                db.Snapshot("a").Wallet.Credit==8 && db.PendingFunds("a",0).Length==0 &&
                 db.Remote("a")!.Failures==0,"R06 queued signals coalesce, arrivals during processing get their own due time");
             At(signals.Number("restartSecond"));
         }
@@ -87,7 +87,7 @@ static class ReceiptSignalChecks
             worker.Start();time.Step(60);
             db.Observe(db.Remote("a")!,new(db.Now,88,0,500000));time.Step(60);
             check(retries==expected.Number("automaticRetries") && db.RecentStatus("a")?.State=="review",
-                "R06 failed details stay pending across restart without automatic retries");
+                "R06 failed checks retain booked deposits across restart without automatic retries");
             db.ReviewRecent("a");time.Step(.1);await worker.Completion;
             check(retries==1 && db.Remote("a")!.Last!.Balance==88,"manual recheck after a failed round does not replace valid balance");
         }

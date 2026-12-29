@@ -60,8 +60,12 @@ static partial class SyncChecks
         var complete=conflicting with {Value=conflicting.Value with {Money=conflicting.Value.Money! with {IncomeComplete=true}}};
         check(DayMerge.Combine([topup,complete],[state]) is {Credit:20,CreditConflict:false,PartialDays:0},
             "full-day verified income supersedes a partial receipt, independently of charge coverage");
-        check(DayMerge.Combine([],[state,state with {Balance=70},state with {ObservedAt=50,Balance=60}])
-            is {Balance:60,ObservedAt:50,BalanceConflict:true},"conflicting simultaneous readings preserve the previous unambiguous observation");
+        var samples=new[]{state,state with {Balance=70,Alias="A"},state with {ObservedAt=50,Balance=60,Scale="1000"}};
+        check(DayMerge.Combine([],samples) is {Balance:70,ObservedAt:99,Conflicts:0} &&
+            DayMerge.Combine([],samples.Reverse().ToArray()).Balance==70,
+            "equal timestamp balance samples converge without falling back to a stale scale or amount");
+        check(DayMerge.Combine([],[state,state with {Scale="500000"}]) is {Balance:null,BalanceConflict:true},
+            "simultaneous incompatible denominations still require review");
 
         check(DayMerge.Combine([],[state with {Scale="500000"},state with {Scale="500000.0",ObservedAt=101,Balance=65}])
             is {Balance:65,BalanceConflict:false},"decimal precision does not change the balance denomination");

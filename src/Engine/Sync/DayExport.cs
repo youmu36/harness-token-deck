@@ -64,7 +64,8 @@ public sealed partial class Ledger
                     usage.IsEmpty,usage,Speeds:speeds));
             }
             if(link.Mode!="usage")AddMoneyDays(list,link,start,until,aligns,cancel);
-            return new(SyncFormat.Schema,owner.Space,owner.Device,owner.Lineage,walletId,month,list.ToArray());
+            var schema=list.Any(d=>d.Money?.DefaultCredit>0)?4:3;
+            return new(schema,owner.Space,owner.Device,owner.Lineage,walletId,month,list.ToArray());
         }
     }
 
@@ -119,7 +120,7 @@ public sealed partial class Ledger
             var entries=details?PostingsFor(state.Id,day,cancel):null;
             var money=new DayMoney(link.Unit,d.Credit,d.Gift,d.Spent,d.Pending,d.Adjustment,d.Correction,
                 d.Missing,d.Paid??[],actual?.Amount,d.Refund,d.Unclassified,actual?.Source??"本地消费",
-                full && actual?.Source=="实扣",d.Estimate,full && d.IncomeComplete,entries);
+                full && actual?.Source=="实扣",d.Estimate,full && d.IncomeComplete,entries,d.DefaultCredit);
             var deleted=entries is not {Length:>0} && d.Requests==0 && d.Credit==0 && d.Gift==0 && d.Adjustment==0 && d.Correction==0 &&
                 d.Spent==0 && d.Pending==0 && d.Refund==0 && d.Unclassified==0 && actual?.Amount==null;
             list.Add(new(link.WalletId,link.PeriodId,day,state.Remote?"remoteDay":"localDay",

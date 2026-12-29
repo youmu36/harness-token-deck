@@ -34,7 +34,7 @@ async function refreshBalance(){
     <small v-if="remote" :class="{warning:remote.stale}">{{remote.state}} {{remote.last?date(remote.last.at,true):''}}</small>
   </div>
   <div class="row wrap" v-if="remote||webSite">
-    <button v-if="remote&&!remote.needsLogin" :disabled="loading" @click="refreshBalance">{{loading?'同步中…':'刷新余额'}}</button>
+    <button v-if="remote" :disabled="loading" @click="refreshBalance">{{loading?'同步中…':remote.needsLogin?'重试原授权':'刷新余额'}}</button>
     <PriceImport v-if="remote?.kind==='New API'||remote?.kind==='sub2api 账户'" :fixed="provider"/>
     <button class="plain" :disabled="loginState.busy" @click="logout">移除本机授权</button>
   </div>

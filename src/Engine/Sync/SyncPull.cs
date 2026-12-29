@@ -85,6 +85,14 @@ internal sealed class SyncPull(Ledger ledger,ISyncStore store,string? restore)
     static void ValidateReplacement(SyncManifest old,SyncManifest next)
     {
         Require(next.Schema>=old.Schema,"发布设备的同步格式已回退，请升级该设备");
+        foreach(var wallet in next.Wallets)
+        {
+            var prior=old.Wallets.FirstOrDefault(w=>w.WalletId==wallet.WalletId);
+            if(prior==null)continue;
+            Require(prior.Mode==wallet.Mode && prior.PeriodId==wallet.PeriodId && prior.AccountRef==wallet.AccountRef &&
+                prior.Cutoff==wallet.Cutoff && prior.Offset==wallet.Offset && prior.Unit==wallet.Unit &&
+                (prior.Hint==null || wallet.Hint==null || prior.Hint==wallet.Hint),"已发布钱包的身份或期间发生变化");
+        }
         if(old.Pricing is {} before && next.Pricing?.Id==before.Id)
             Require(before.UploadedAt==next.Pricing.UploadedAt && before.Bytes.SequenceEqual(next.Pricing.Bytes),"计价快照索引发生变化");
         var paths=next.Files.ToDictionary(f=>f.Path);

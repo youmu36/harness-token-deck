@@ -30,9 +30,13 @@ public sealed partial class Ledger
     string FieldBase(string wallet)=>"sync:fields:"+syncSpace+":"+wallet;
     void InitializeFields(SyncLink link,CloudWallet? shared)
     {
-        var values=LocalFields(Period(link.Provider));
+        var state=Period(link.Provider);
+        var values=LocalFields(state);
         if(shared==null)
             foreach(var (field,value) in values)StoreShared(link.WalletId,new(Id(),field,value,[]));
+        else if(state.Remote && (shared.CreditPending || shared.SpendPending) &&
+            (state.Start<=shared.Cutoff || !IncompleteWallet(SyncOwner(),link.WalletId)))
+            FillMissingOpening(link,state,shared);
         Put(FieldBase(link.WalletId),values);
     }
     void CaptureFields(SyncLink link,string? force=null)
@@ -57,9 +61,9 @@ public sealed partial class Ledger
             var parents=all.SelectMany(v=>v.Parents).ToHashSet();
             var tips=all.Where(x=>!parents.Contains(x.Id)).Select(v=>v.Id).ToArray();
             var delta=value-old.GetValueOrDefault(name);
-            var target=link.Mode=="remote"?Math.Max(shared.Value?.Amount??0,value):
+            var target=link.Mode=="remote"?(shared.Value?.Amount??0)+Math.Max(0,delta):
                 name is "adjustment" or "correction"?(shared.Value?.Amount??0)+delta:value;
-            if(shared.Value?.Amount==target)continue;
+            if(shared.Value?.Amount==target && !(link.Mode=="remote" && force==name && target==0 && all.Length==1))continue;
             StoreShared(link.WalletId,new(Id(),name,target,tips,shared.Value?.Through,shared.Value?.Target+delta));
         }
         if(fields.Any(x=>old.GetValueOrDefault(x.Key)!=x.Value))Put(FieldBase(link.WalletId),fields);
@@ -68,13 +72,17 @@ public sealed partial class Ledger
     {
         var p=Period(link.Provider);
         var replica=p.Replica;
-        var reading=replica?null:p.Data.Last;
-        var baseline=p.Remote?Unpack<Baseline>(One("SELECT data FROM wallet_baseline WHERE period=$0",p.Id)):null;
+        var reading=!replica && p.Data.Last?.At>=(link.Cutoff??p.Start)?p.Data.Last:null;
+        var baseline=p.Remote && (link.CreditPendingAtLink==null || link.SpendPendingAtLink==null)
+            ?Unpack<Baseline>(One("SELECT data FROM wallet_baseline WHERE period=$0",p.Id)):null;
+        var values=SharedValues(link.WalletId);
+        bool Pending(string field,bool skipped)=>skipped && !values.Any(v=>v.Field==field && (v.Amount>0 || v.Parents.Length>0));
         decimal Covered(string axis)=>!p.Remote || replica?0:SharedCoverage(p,link,axis);
         return new(link.WalletId,link.PeriodId,link.Alias,link.Mode,link.Unit,link.Offset,link.AccountRef,link.Cutoff??p.Start,
             reading?.At??0,reading?.Balance,reading?.Scale is decimal scale?AmountText(scale):null,
-            baseline?.Credit.Choice=="skip" && !p.Data.CreditChecked,baseline?.Spend.Choice=="skip" && !p.Data.SpendChecked,
-            SharedValues(link.WalletId),Covered("credit"),Covered("spend"),
+            Pending("pastCredit",link.CreditPendingAtLink??(baseline?.Credit.Choice=="skip" && !p.Data.CreditChecked)),
+            Pending("pastSpent",link.SpendPendingAtLink??(baseline?.Spend.Choice=="skip" && !p.Data.SpendChecked)),
+            values,Covered("credit"),Covered("spend"),
             SyncOwner().Settings.MatchAccounts && p.Remote && !replica?CurrentHint(link.Provider):null);
     }
     public SyncConflict[] SyncConflicts()

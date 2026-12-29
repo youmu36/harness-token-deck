@@ -4,7 +4,8 @@ using System.Globalization;
 namespace Deck;
 
 internal record PeriodData(Wallet? Frozen=null,Reading? Last=null,RemotePeriod? Open=null,
-    bool CreditChecked=false,bool SpendChecked=false,bool CounterInterrupted=false,LoginOrigin? Site=null);
+    bool CreditChecked=false,bool SpendChecked=false,bool CounterInterrupted=false,LoginOrigin? Site=null,
+    decimal PaymentRate=1,string? PaymentCurrency=null);
 internal record WalletPeriod(string Id,string Provider,string Kind,long Start,long? End,string? Account,string Unit,
     int Offset,PeriodData Data,long Revision,long ReadingRevision,string Status,string? PaidUnit)
 {

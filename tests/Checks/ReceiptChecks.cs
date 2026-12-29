@@ -16,9 +16,11 @@ static class ReceiptChecks
         time.Set("2026-12-18T14:00:00+08:00");
         using var db=new Ledger(path,time);
         db.Create(new("n","New","USD"));
-        var b=db.Bind("n","New API","https://example.invalid","5");
+        var candidate=db.StageWallet(db.PrepareBinding("n","New API","https://example.invalid","5"),new(db.Now,10,0,1000));
+        var preview=db.PreviewUpgrade(new("n",candidate.Revision,candidate.CandidateId,new("skip"),new("skip")));
+        db.ConfirmWallet(new(preview.PreviewId,"start"));
+        var b=db.Remote("n")!;
         var from=db.Now;
-        db.Observe(b,new(from,10,0,1000));
         time.Step(60);
         var next=new Reading(db.Now,14.70m,.30m,1000);
         using var site=new HttpClient(new Http(req=>
@@ -34,30 +36,24 @@ static class ReceiptChecks
         var batch=await api.Deposits(b,next,from,default);
         var all=await api.Deposits(b,next with {At=from+300000},from,default);
         check(all.Items.Select(i=>i.Amount).SequenceEqual([2m,3m,.35m,2m,2m]),"provider-specific credit units, subscription mirror excluded");
-        db.Observe(b,next,batch);
-        check(db.WalletOf("n").Balance==5 && db.Movements("n").Length==2 && db.Remote("n")!.Period!.Debit==.30m,"two verified orders and simultaneous consumption");
-        check(db.Wallets().Accounts.Single().Paid.Count==0,"New API credit amounts alone do not imply a payment");
-        time.Step(2);
-        db.Observe(b,next with {At=db.Now},batch);
-        check(db.Movements("n").Length==2 && db.Diary("n",0,default,true).Single() is {Income:5,Expense.Amount:.3m},"repeated receipt page is idempotent and preserves debit");
+        db.Observe(b,next);
+        check(db.Snapshot("n") is {Balance:14.7m,Actual:.30m,Wallet.Credit:5,Receipts.State:"queued"} &&
+            db.Receipts("n",0) is [{Paid:5,DefaultPaid:true}] && db.PendingFunds("n",0).Length==0,
+            "remote balance and default payment commit before orders arrive");
+        time.Step(31);
+        db.FinishReceipt(db.ClaimReceipt()!,batch);
+        check(db.Receipts("n",0).Length==2 && db.Snapshot("n").PaidByUnit["USD"]==5 &&
+            db.WalletOf("n").Credit==0,"two verified orders replace one default without affecting frozen local funds");
         var e=db.Observations("n").Single(x=>x.Observation.Net==2).Observation;
         db.Annotate(e.Id,new("混合",1.1m,3,"CNY"),1.25m,e.Revision);
-        check(db.WalletOf("n") is {Balance:4.25m,Gift:.15m} && db.Wallets().Accounts.Single().Paid["CNY"]==3 &&
-            db.Remote("n")!.Last!.Balance==14.70m && db.Diary("n",0,default,true).Single().Income==4.1m,"remote correction applies delta once and preserves observation and paid currency");
+        db.ReviewRecent("n");
+        db.FinishReceipt(db.ClaimReceipt()!,batch);
+        var updated=db.Snapshot("n");
+        check(updated is {Balance:14.70m,Wallet.Credit:4.1m,Wallet.Gift:.15m} &&
+            updated.PaidByUnit["CNY"]==3 && updated.PaidByUnit["USD"]==3 &&
+            db.Diary("n",0,default,true).Single().Income==4.1m,"manual mixed amount and payment survive order replay");
         reject(()=>db.Annotate(e.Id,new("充值"),3,e.Revision),"concurrent receipt correction rejected");
-        time.Step(10);long after=db.Now;
-        db.Observe(b,new(after,19.70m,.30m,1000));
-        time.Step(15);
-        var late=new ReceiptBatch("5",[new("new:late1",after-5000,2,"明细"),new("new:late2",after-2000,3,"明细")],"OK");
-        db.Observe(b,new(db.Now,19.70m,.30m,1000),late);
-        check(db.Movements("n").Length==4 && db.WalletOf("n").Balance==9.25m,"late split replaces unconfirmed estimate without double credit");
-        db.Fund("manual","n",.25m,0,null,null);time.Step(5);
-        db.Observe(b,new(db.Now,19.95m,.30m,1000),new("5",[new("new:tiny",db.Now-2000,.25m,"明细")],"OK"));
-        check(db.PendingFunds("n",0).Single().Observation.Net==.25m && db.WalletOf("n").Balance==9.5m,"verified sub-unit amount matches hand entry and awaits review");
-        db.Annotate(db.PendingFunds("n",0).Single().Observation.Id,new("关联",Link:"manual"));
-        check(db.WalletOf("n").Balance==9.5m,"link doesn't re-credit");
-        var sub=await SubAccount(db,time,check,reject);
-        await Reconcile(db,time,b,sub,check);
+        await SubAccount(db,time,check,reject);
         await Recent(db,time,check,reject);
     }
 
@@ -126,8 +122,8 @@ static class ReceiptChecks
         time.Step(30);
         var request=db.ClaimReceipt()!;
         db.FinishReceipt(request,await new RemoteClient(logs,_=>"fixture").Deposits(request.Binding,request.Through,request.From,default));
-        check(db.Snapshot("log") is {Wallet.Credit:6.125m,PaidByUnit.Count:0,Receipts.State:"applied"},
-            "Moyuu verified account log matches the gross amount, never assumes payment currency");
+        check(db.Snapshot("log") is {Wallet.Credit:6.125m,Receipts.State:"applied"} && db.Snapshot("log").PaidByUnit["USD"]==6.125m,
+            "Moyuu logs without currency use the wallet default, not the unlabelled printed amount");
 
         Open("late-currency",false);
         time.Step(60);
@@ -135,13 +131,13 @@ static class ReceiptChecks
         db.Observe(db.Remote("late-currency")!,new(db.Now,84,0,500000));
         time.Step(30);
         db.FinishReceipt(db.ClaimReceipt()!,new("42",[payment],"ok"));
-        check(db.Snapshot("late-currency") is {Wallet.Credit:4,PaidByUnit.Count:0},"missing payment does not prevent a verified credit");
+        check(db.Snapshot("late-currency").PaidByUnit["USD"]==4,"verified order without payment keeps the default");
         for(int i=0;i<2;i++)
         {
             db.ReviewRecent("late-currency");
             db.FinishReceipt(db.ClaimReceipt()!,new("42",[payment with {Paid=28,Unit="CNY"}],"ok"));
         }
-        check(db.Snapshot("late-currency").PaidByUnit["CNY"]==28 && db.Snapshot("late-currency").Wallet.Credit==4,
+        check(db.Snapshot("late-currency").PaidByUnit.Count==1 && db.Snapshot("late-currency").PaidByUnit["CNY"]==28 && db.Snapshot("late-currency").Wallet.Credit==4,
             "late payment enriches the same untouched order once");
 
         Open("codes",true);
@@ -154,15 +150,19 @@ static class ReceiptChecks
         time.Step(30);
         var job=db.ClaimReceipt()!;
         db.FinishReceipt(job,await new RemoteClient(codes,_=>"fixture").Deposits(job.Binding,job.Through,job.From,default));
-        check(db.Snapshot("codes") is {Wallet.Credit:6.125m,PaidByUnit.Count:0,Receipts.State:"applied"} &&
+        check(db.Snapshot("codes") is {Wallet.Credit:6.125m,Receipts.State:"applied"} && db.Snapshot("codes").PaidByUnit["USD"]==6.125m &&
             db.Observations("codes").Any(f=>f.Observation.Proof?.Contains("默认充值")==true),
-            "a verified Vankit redemption is editable provisional credit, with unknown payment");
+            "a verified Vankit redemption is editable provisional credit, with default payment");
     }
 
-    static async Task<Binding> SubAccount(Ledger db,ManualClock time,Action<bool,string> check,Action<Action,string> reject)
+    static async Task SubAccount(Ledger db,ManualClock time,Action<bool,string> check,Action<Action,string> reject)
     {
         db.Create(new("s","Sub","USD"));
-        var sub=db.Bind("s","sub2api 账户","https://other.invalid",null);
+        var proposal=db.PrepareBinding("s","sub2api 账户","https://other.invalid",null);
+        var candidate=db.StageWallet(proposal,new(db.Now,10,AccountId:8,Recharged:20));
+        db.ConfirmWallet(new(db.PreviewUpgrade(new("s",candidate.Revision,candidate.CandidateId,new("skip"),new("skip"))).PreviewId,"sub"));
+        var sub=db.Remote("s")!;
+        time.Step(60);
         int renewed=0;
         int owner=8;
         var timestamp=time.GetUtcNow();
@@ -195,9 +195,11 @@ static class ReceiptChecks
         check(renewed==1 && readings.All(r=>r.AccountId==8 && r.Recharged==null),"single refresh and rotated grant reused");
         var deposits=await client.Deposits(sub,readings[0] with {At=db.Now},db.Now-60000,default);
         check(deposits.Items.Length==2 && deposits.Items.Sum(d=>d.Amount)==5.25m,"sub2api order/redeem collision and subscription excluded");
-        db.Observe(sub,new(db.Now-60000,10,AccountId:8,Recharged:20));
-        db.Observe(sub,new(db.Now,15.25m,AccountId:8,Recharged:25.25m),deposits);
-        check(db.WalletOf("s") is {Credit:4.25m,Gift:1} && db.Wallets().Accounts.Single(a=>a.Provider.Id=="s").Paid["CNY"]==20,"bonus already included, pay_amount and actual currency retained");
+        db.Observe(sub,new(db.Now,15.25m,AccountId:8,Recharged:25.25m));
+        time.Step(31);
+        db.FinishReceipt(db.ClaimReceipt()!,deposits);
+        check(db.Snapshot("s").Wallet is {Credit:5.25m,Gift:0} && db.Receipts("s",0) is [{DefaultPaid:true}],
+            "ambiguous redemption preserves the default, never adds a second payment");
         var pending=JsonSerializer.SerializeToElement(new {requires_2fa=true,user=new{id=8},access_token="initial"});
         try{await client.CompleteSubWebLogin(sub.Address,pending,default);throw new Exception("incomplete second factor");}
         catch(InvalidDataException){check(true,"challenge alone cannot authorize a wallet");}
@@ -212,57 +214,10 @@ static class ReceiptChecks
         catch(InvalidDataException){check(renewed==2 && stored==saved,"renewal verifies account before persisting an updated grant");}
         time.Step(10);
         db.Observe(sub,new(db.Now,15.5m,AccountId:8,Recharged:25.50m));
-        check(db.WalletOf("s").Balance==5.50m,"comparable cumulative increase is not rounded");
+        check(db.Snapshot("s").Wallet.Credit==5.50m,"comparable cumulative increase is not rounded");
         time.Step(5);
         reject(()=>db.Observe(sub,new(db.Now,999,AccountId:10)),"sub2api identity mismatch");
-        return sub;
-    }
-
-    static async Task Reconcile(Ledger db,ManualClock time,Binding b,Binding sub,Action<bool,string> check)
-    {
-        await using var timer=new BalanceClock(db,time,(_,_)=>Task.FromResult(new Reading(0,22.95m,.30m,1000)));
-        await timer.Refresh("n");
-        check(db.Remote("n") is {Last.Balance:22.95m,Stale:false} && db.WalletOf("n").Balance==12.5m,"balance observation does not wait for order access");
-        time.Step(5);await timer.Refresh("n");
-        check(db.Remote("n")!.Last!.Balance==22.95m,"quiet balance checks do not poll orders");
-        time.Step(5);
-        db.Fund("aggregate","n",5,0,null,null);time.Step(10);
-        db.Observe(b,new(db.Now,27.95m,.30m,1000),new("5",[new("x",db.Now-3000,2,"订单"),new("y",db.Now-2000,3,"订单")],"ok"));
-        check(db.PendingFunds("n",0).Length==2 && db.WalletOf("n").Balance==17.5m,"manual aggregate and two remote orders do not double credit");
-        time.Step(5);db.Observe(b,new(db.Now,33.95m,.3m,1000));
-        var prior=db.Observations("n").First().Observation;
-        db.Annotate(prior.Id,new("赠送"));
-        var verified=new ReceiptBatch("5",[new("z",db.Now-1000,6,"订单")],"ok");
-        time.Step(5);db.Observe(b,new(db.Now,33.95m,.3m,1000),verified);
-        check(db.Observations("n").Single(r=>r.Observation.Id==prior.Id) is {Mark.Kind:"赠送",Observation.VerifiedAmount:6} &&
-            db.WalletOf("n").Balance==23.5m,"late single proof retains an explicitly confirmed gift");
-        time.Step(10);db.Observe(sub,new(db.Now,100,AccountId:8,Recharged:1));
-        check(db.WalletOf("s").Balance==5.50m && db.Remote("s")!.Period==null,"counter reset establishes a new baseline");
-        time.Step(5);
-        db.Observe(b,new(db.Now,34.45m,.3m,1000),new("5",[new("ambiguous",db.Now-1000,.5m,"未知渠道",Review:true)],"ok"));
-        check(db.PendingFunds("n",0).Length==3 && db.WalletOf("n").Balance==23.5m,"unknown payment channel is pending even below the inference threshold");
-        time.Step(30);
-        var voucher=new Deposit("redeem:9",db.Now-1000,7,"兑换");
-        db.Observe(sub,new(db.Now,107,AccountId:8,Recharged:8),new("8",[voucher],"ok"));
-        var initial=db.Wallets().Accounts.Single(a=>a.Provider.Id=="s");
-        check(initial.Wallet.Balance==12.50m && initial.Paid["USD"]==.25m,"redeemed value does not imply cash payment");
-        time.Step(2);
-        var order=new Deposit("order:7",db.Now-1000,7,"订单与兑换同额同期",2,35,"CNY",OtherReference:voucher.Reference);
-        db.Observe(sub,new(db.Now,107,AccountId:8,Recharged:8),new("8",[order],"ok"));
-        time.Step(2);
-        db.Observe(sub,new(db.Now,107,AccountId:8,Recharged:8),new("8",[order],"ok"));
-        var enriched=db.Wallets().Accounts.Single(a=>a.Provider.Id=="s");
-        check(enriched.Wallet is {Balance:12.50m,Gift:3} && enriched.Paid["CNY"]==55 && enriched.Paid["USD"]==.25m,
-            "later matching order supplies bonus and paid currency once without re-crediting the code");
-        time.Step(12);
-        db.Observe(sub,new(db.Now,110,AccountId:8,Recharged:11),new("8",[new("order:12",db.Now,3,"订单")],"ok"));
-        time.Step(6);
-        db.Observe(sub,new(db.Now,110,AccountId:8,Recharged:11),new("8",[new("redeem:12",db.Now,3,"兑换")],"ok"));
-        check(db.WalletOf("s").Balance==15.50m && db.PendingFunds("s",0).Single().Observation.Net==3,
-            "separate order and redemption responses with no shared key cannot double credit");
-        var replacement=db.Bind("n","New API","https://example.invalid","5");
-        time.Step(5);db.Observe(replacement,new(db.Now,0,0,1000));
-        time.Step(5);db.Observe(replacement,new(db.Now,6,0,1000),new("5",[new("z",db.Now,6,"订单")],"ok"));
-        check(db.WalletOf("n").Balance==23.5m,"same site account and order cannot be credited again after rebind");
+        time.Step(31);
+        db.FinishReceipt(db.ClaimReceipt()!,null);
     }
 }

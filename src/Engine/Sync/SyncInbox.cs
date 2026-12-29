@@ -90,11 +90,19 @@ public sealed partial class Ledger
                     link.Mode==state.Mode && link.Offset==state.Offset && link.Cutoff==state.Cutoff &&
                     (state.Hint==null || CurrentHint(link.Provider) is not {} hint || hint==state.Hint),"钱包关联或账务偏移发生冲突");
                 var known=SharedValues(state.WalletId).ToDictionary(v=>v.Id);
+                var additions=new List<SharedValue>();
                 foreach(var value in state.Values)
                 {
                     if(known.TryGetValue(value.Id,out var existing))
-                        Require(Pack(existing)==Pack(value),"同一共享版本内容已改变");
-                    else StoreShared(state.WalletId,value);
+                        Require(existing.Field==value.Field && existing.Amount==value.Amount && existing.Through==value.Through &&
+                            existing.Target==value.Target && existing.Parents.SequenceEqual(value.Parents),"同一共享版本内容已改变");
+                    else {known.Add(value.Id,value);additions.Add(value);}
+                }
+                if(additions.Count>0)
+                {
+                    Require(known.Count<=4096,"合并后的历史版本过多，保留上一版");
+                    SharedMerge.Validate(state with {Values=known.Values.ToArray()});
+                    foreach(var value in additions)StoreShared(state.WalletId,value);
                 }
             }
             cancel.ThrowIfCancellationRequested();

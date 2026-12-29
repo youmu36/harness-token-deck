@@ -33,7 +33,9 @@ public sealed class BalanceClock(Ledger ledger,TimeProvider time,Func<Binding,Ca
             finally{System.Threading.Monitor.Exit(sync);}
         }
     }
-    static bool AwaitingLogin(Binding b)=>b.NeedsLogin && b.Failures>=2;
+    // Older builds could pause a valid binding after a timeout and a single login
+    // failure. Recheck those bindings once on upgrade.
+    static bool AwaitingLogin(Binding b)=>b.NeedsLogin && b.LoginFailures>=2;
 
     public void Start()
     {
@@ -70,11 +72,12 @@ public sealed class BalanceClock(Ledger ledger,TimeProvider time,Func<Binding,Ca
         timer.Change(next==long.MaxValue?Timeout.InfiniteTimeSpan:
             TimeSpan.FromMilliseconds(Math.Max(1,Math.Ceiling((next-Now)*1000d/time.TimestampFrequency))),Timeout.InfiniteTimeSpan);
     }
-    public Task Refresh(string provider)
+    public Task Refresh(string provider,bool manual=true)
     {
         lock(sync)
         {
-            if(stop.IsCancellationRequested || ledger.Remote(provider) is not Binding b || AwaitingLogin(b))return Task.CompletedTask;
+            if(stop.IsCancellationRequested || ledger.Remote(provider) is not Binding b || !manual && AwaitingLogin(b))
+                return Task.CompletedTask;
             var task=Schedule(b,true);
             Arm();
             return task;

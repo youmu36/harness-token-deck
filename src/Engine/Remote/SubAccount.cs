@@ -9,14 +9,12 @@ public sealed partial class RemoteClient
     // The envelope belongs to one HTTPS origin and is written only through the protected desktop store.
     sealed record Grant(string Origin,string Access,string? Refresh,long Expires,long User);
     const string Envelope="Deck.SubAccount.1\n";
-    readonly SemaphoreSlim renewal=new(1,1);
     static Grant GrantFrom(JsonElement data,string site,long user)
     {
         var access=Text(data,"access_token");
         Require(!string.IsNullOrWhiteSpace(access) && access.Length<=16384 && !access.Any(char.IsWhiteSpace),"站点没有返回有效账户授权");
         var refresh=Text(data,"refresh_token");
-        var lifetime=Money(data,"expires_in");
-        long until=lifetime is >0 and <=31536000?DateTimeOffset.UtcNow.ToUnixTimeSeconds()+(long)lifetime:0;
+        var until=GrantExpiry(data);
         Require(refresh==null || refresh.Length<=16384);
         return new(site,access!,refresh,until,user);
     }
@@ -27,11 +25,13 @@ public sealed partial class RemoteClient
         using var timeout=TimeoutFor(cancel);
         using var request=new HttpRequestMessage(HttpMethod.Post,site+"/api/v1/auth/refresh"){Content=JsonContent.Create(new {refresh_token=refresh})};
         using var response=await http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,timeout.Token);
-        Require(response.StatusCode is not (System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.Forbidden or
+        CheckVerification(response);
+        Require(response.StatusCode is not (System.Net.HttpStatusCode.BadRequest or
             System.Net.HttpStatusCode.Unauthorized),SubLoginRequired);
         response.EnsureSuccessStatusCode();
         await response.Content.LoadIntoBufferAsync(256*1024,timeout.Token);
         using var doc=JsonDocument.Parse(await response.Content.ReadAsStreamAsync(timeout.Token));
+        Require(!ExpiredResponse(doc.RootElement),SubLoginRequired);
         return SubData(doc.RootElement).Clone();
     }
 
@@ -55,28 +55,26 @@ public sealed partial class RemoteClient
         Require(profile.AccountId==grant.User,"登录与个人资料的账户身份不一致，未保存授权");
     }
 
-    async Task<string> Access(Binding account,string file,string raw,CancellationToken cancel)
+    static Grant DecodeSub(Binding account,string raw)
     {
-        if(account.Kind!="sub2api 账户" || !raw.StartsWith(Envelope,StringComparison.Ordinal))return raw.Trim();
-        await renewal.WaitAsync(cancel);
-        try
-        {
-            var grant=Ledger.Unpack<Grant>(credential(file)[Envelope.Length..]);
-            Require(account.Address==grant.Origin && Ledger.Site(account.Kind,account.Address)==grant.Origin,"账户授权与目标站点不一致");
-            Require(account.Last?.AccountId==null || account.Last.AccountId==grant.User,"账户身份已改变，请重新绑定");
-            if(grant.Expires>0 && DateTimeOffset.UtcNow.ToUnixTimeSeconds()+30>=grant.Expires)
-            {
-                Require(!string.IsNullOrEmpty(grant.Refresh) && saveGrant!=null,SubLoginRequired);
-                var data=await RefreshSub(grant.Origin,grant.Refresh!,cancel);
-                var updated=GrantFrom(data,grant.Origin,grant.User);
-                Require(!string.IsNullOrWhiteSpace(updated.Refresh) && updated.Expires>0,"站点未返回完整续期信息");
-                await VerifyOwner(updated,cancel);
-                cancel.ThrowIfCancellationRequested();
-                saveGrant!(account,Envelope+Ledger.Pack(updated));
-                grant=updated;
-            }
-            return grant.Access;
-        }
-        finally{renewal.Release();}
+        Require(account.Kind=="sub2api 账户" && raw.StartsWith(Envelope,StringComparison.Ordinal),SubLoginRequired);
+        var grant=Ledger.Unpack<Grant>(raw[Envelope.Length..]);
+        Require(account.Address==grant.Origin && Ledger.Site(account.Kind,account.Address)==grant.Origin,"账户授权与目标站点不一致");
+        Require(account.Last?.AccountId==null || account.Last.AccountId==grant.User,"账户身份已改变，请重新绑定");
+        return grant;
+    }
+
+    async Task<string> RenewSub(Binding account,string raw,CancellationToken cancel)
+    {
+        var grant=DecodeSub(account,raw);
+        Require(!string.IsNullOrEmpty(grant.Refresh),SubLoginRequired);
+        var data=await RefreshSub(grant.Origin,grant.Refresh!,cancel);
+        var updated=GrantFrom(data,grant.Origin,grant.User);
+        // Some servers rotate only the access token. An explicit empty refresh
+        // credential is not permission to reuse the previous one.
+        if(!data.TryGetProperty("refresh_token",out _))updated=updated with {Refresh=grant.Refresh};
+        Require(!string.IsNullOrWhiteSpace(updated.Refresh) && ValidExpiry(updated.Expires),RenewalUnavailable);
+        await VerifyOwner(updated,cancel);
+        return Envelope+Ledger.Pack(updated);
     }
 }

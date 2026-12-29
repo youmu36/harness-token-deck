@@ -30,7 +30,7 @@ static partial class SyncChecks
         a.ChangeSync(a.Identity!.Settings with {MatchAccounts=true});
         await first.RunAsync();
         time.Step(60);
-        b.Upgrade("site",80,20,credit:0,spend:0);
+        b.Upgrade("site",80,20);
         b.Create(new("other","另一账户","USD"));
         b.Upgrade("other",80,20,"777");
         await second.RunAsync(pullOnly:true);
@@ -52,7 +52,7 @@ static partial class SyncChecks
         await copy.RunAsync();
         time.Step(60);
         a.Observe(a.Remote("site")!,new(a.Now,85,25,500000));
-        var receipt=a.PendingFunds("site",0).Single().Observation;
+        var receipt=a.Observations("site").Single(f=>f.Mark!=null).Observation;
         a.Annotate(receipt.Id,new("充值",Paid:68,Unit:"CNY"));
         await first.RunAsync();await copy.RunAsync();
         check(c.DeviceView("site") is {Balance:85,Credit:10,Actual:5,TotalCredit:110,TotalSpent:25} &&
@@ -80,7 +80,8 @@ static partial class SyncChecks
         void TopUp(Ledger db,decimal target)
         {
             var period=db.Period("site");
-            var view=db.PreviewSupplement(new("site",period.Id,period.Revision,"credit",period.Start,target));
+            var view=db.PreviewSupplement(new("site",period.Id,period.Revision,"credit",db.Snapshot("site").Cutoff,target));
+            check(view.Before==100 && view.Delta==25,"each authorized writer sees the same shared supplement basis");
             db.ConfirmWallet(new(view.PreviewId,Ledger.Id()));
         }
         void Usage(Ledger db,string name,long input)

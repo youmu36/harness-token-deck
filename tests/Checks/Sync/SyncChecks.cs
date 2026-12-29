@@ -22,6 +22,7 @@ static partial class SyncChecks
         UpgradeBackups(root,check);
         await History(root,check,reject);
         await RemoteExchange(root,check,reject);
+        await ExistingRemoteWallets(root,check,reject);
         await OpeningBoundary(root,check,reject);
         await OneDriveRoundTrip.Isolated(root,check);
         await GraphChecks.Run(check);

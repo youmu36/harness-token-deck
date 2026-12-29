@@ -13,12 +13,26 @@ public sealed partial class Ledger
             var state=Period(provider);
             Require(!state.Replica,"该云钱包为只读副本");
             Require(state.Remote && state.Id==id && state.Revision==revision,StaleWallet);
-            Require(axis is "credit" or "spend" && target>=0 && through>=state.Start && through<=Now,"请检查核对项目、截止时间和目标金额");
-            var current=AxisTotal(state,axis,through);
+            var link=ActiveLink(state);
+            Require(axis is "credit" or "spend" && target>=0 && through>=(link?.Cutoff??state.Start) && through<=Now,"请检查核对项目、截止时间和目标金额");
+            var current=SupplementBase(state,axis,through,link);
             var result=target>current?"applied":target==current?"aligned":"rejected";
             var view=new WalletPreview(Id(),provider,"supplement",Now+300000,through,current,target,0,Axis:axis,Outcome:result);
-            return Remember(new(view,state,Remote(provider)?.Id??"",Supplement:input));
+            return Remember(new(view,state,Remote(provider)?.Id??"",Supplement:input,SharedPeriod:link?.PeriodId));
         }
+    }
+
+    decimal SupplementBase(WalletPeriod state,string axis,long through,SyncLink? link)
+    {
+        if(link==null)return AxisTotal(state,axis,through);
+        var credit=axis=="credit";
+        var result=SharedMerge.Resolve(link.WalletId,credit?"pastCredit":"pastSpent",SharedValues(link.WalletId));
+        Require(result.Conflict==null && result.Value!=null,"请先核对共同历史的并发更正");
+        if(through==link.Cutoff)return result.Value!.Amount;
+        var shared=SharedRemote(state)!.Total;
+        Require(through==shared.ObservedAt && !(credit?shared.CreditConflict:shared.SpendConflict),
+            "共同账目已变化或当期收支待复核，请刷新后选择最新观测或仅核对历史");
+        return (credit?shared.TotalCredit:shared.TotalSpent)!.Value;
     }
 
     decimal PastAmount(WalletPeriod state,string axis)
@@ -55,15 +69,17 @@ public sealed partial class Ledger
     {
         var v=draft.View;
         var axis=draft.Supplement!.Axis;
-        Require(state.Remote && v.Delta>=0 && AxisTotal(state,axis,v.Cutoff)==v.Before,
+        var link=ActiveLink(state);
+        Require(state.Remote && v.Delta>=0 && link?.PeriodId==draft.SharedPeriod &&
+            SupplementBase(state,axis,v.Cutoff,link)==v.Before,
             v.Delta<0?"历史金额只能补增":StaleWallet);
         if(v.Delta>0)
             Run("INSERT INTO wallet_supplement VALUES($0,$1,$2,$3,$4,$5,$5,$6,$7)",Id(),state.Id,axis,v.Cutoff,
                 AmountText(v.After),AmountText(v.Delta),Now,Pack(new {v.Before}));
         var data=axis=="credit"?state.Data with {CreditChecked=true}:state.Data with {SpendChecked=true};
-        if(v.Delta==0 && data==state.Data)return;
+        if(v.Delta==0 && data==state.Data && link==null)return;
         Run("UPDATE wallet_period SET data=$0 WHERE id=$1",Pack(data),state.Id);
         Revise(state.Provider);
-        if(ActiveLink(state) is {} link)CaptureFields(link);
+        if(link!=null)CaptureFields(link,axis=="credit"?"pastCredit":"pastSpent");
     }
 }

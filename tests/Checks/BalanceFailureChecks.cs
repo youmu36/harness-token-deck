@@ -6,6 +6,7 @@ static class BalanceFailureChecks
     {
         await Expired(root,check);
         await SessionExpired(root,check);
+        await MixedFailures(root,check);
         var clock=new ManualClock();
         clock.Set("2026-12-26T14:00:00+08:00");
         using var db=new Ledger(Scenario.Folder(root,"sync-failure"),clock);
@@ -47,6 +48,49 @@ static class BalanceFailureChecks
         db.Unbind("p");
         check(db.BalanceWarnings().Length==0 && db.BalanceValue("p").Amount==79,"revocation clears retry warning and retains observation");
         check(db.RecordBalanceFailure(old,new TimeoutException(),false)==null,"old callback cannot create a stale warning");
+    }
+
+    static async Task MixedFailures(string root,Action<bool,string> check)
+    {
+        var clock=new ManualClock();
+        clock.Set("2026-12-26T15:30:00+08:00");
+        using var db=new Ledger(Scenario.Folder(root,"mixed-failures"),clock);
+        db.Create(new("mix","间歇故障","USD"));
+        db.Upgrade("mix");
+        var original=db.Remote("mix")!;
+        int attempts=0;
+        var notices=new List<BalanceWarning>();
+        await using var timer=new BalanceClock(db,clock,(_,_)=>++attempts switch
+        {
+            1=>Task.FromException<Reading>(new TimeoutException()),
+            3=>Task.FromException<Reading>(new HttpRequestException("private",null,System.Net.HttpStatusCode.Forbidden)),
+            5=>Task.FromException<Reading>(new InvalidDataException(RemoteClient.VerificationRequired)),
+            7 or 10=>Task.FromResult(new Reading(0,79,1,500000)),
+            _=>Task.FromException<Reading>(new InvalidDataException(RemoteClient.NewLoginRequired))
+        });
+        timer.Warning+=notices.Add;
+        timer.Start();
+        async Task Advance(int seconds){clock.Step(seconds);await timer.Wait();}
+        await Advance(3);
+        await Advance(15);
+        check(attempts==2 && db.Remote("mix") is {Failures:2,LoginFailures:1,NeedsLogin:false} &&
+            notices is [{NeedsLogin:false,CanRetry:true}],"a failed network retry plus one auth failure never suspends the account");
+        await Advance(300);
+        check(db.Remote("mix") is {LoginFailures:0,NeedsLogin:false} && db.BalanceWarnings().Single().Reason.Contains("403"),
+            "forbidden is not proof of a revoked login");
+        await Advance(300);await Advance(300);
+        check(db.Remote("mix") is {LoginFailures:0,NeedsLogin:false} && db.BalanceWarnings().Single().Reason.Contains("网页验证"),
+            "site verification interrupts authentication failure streak without dropping the account");
+        await Advance(300);await Advance(300);
+        check(attempts==7 && db.Remote("mix") is {Failures:0,LoginFailures:0,Last.Balance:79} &&
+            db.Remote("mix")!.Id==original.Id && db.BalanceWarnings().Length==0,"next normal poll recovers without re-login");
+        await Advance(300);await Advance(300);await Advance(600);
+        await timer.Refresh("mix",manual:false);
+        check(attempts==9 && db.BalanceWarnings() is [{NeedsLogin:true,CanRetry:true}] &&
+            notices.Count==2,"two consecutive rejected authorizations pause automatic polling");
+        await timer.Refresh("mix");
+        check(attempts==10 && db.Remote("mix") is {NeedsLogin:false,LoginFailures:0} && db.BalanceWarnings().Length==0,
+            "manual retry resumes a paused binding using the original grant");
     }
 
     static async Task SessionExpired(string root,Action<bool,string> check)

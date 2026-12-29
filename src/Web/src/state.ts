@@ -5,6 +5,7 @@ export interface BalanceWarning {
   name: string
   reason: string
   needsLogin: boolean
+  canRetry: boolean
   lastSuccess: number | null
 }
 export const balanceWarnings = ref<BalanceWarning[]>([])

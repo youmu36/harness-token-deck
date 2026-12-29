@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace Deck;
 
-public sealed record BalanceWarning(string Provider,string Name,string Reason,bool NeedsLogin,long? LastSuccess);
+public sealed record BalanceWarning(string Provider,string Name,string Reason,bool NeedsLogin,long? LastSuccess,bool CanRetry=false);
 
 public sealed partial class Ledger
 {
@@ -12,7 +12,9 @@ public sealed partial class Ledger
     {
         TimeoutException or OperationCanceledException=>"余额查询超时",
         HttpRequestException {StatusCode:HttpStatusCode.TooManyRequests}=>"站点限制请求频率（HTTP 429）",
-        HttpRequestException {StatusCode:HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden}=>ExpiredReason,
+        HttpRequestException {StatusCode:HttpStatusCode.Unauthorized}=>ExpiredReason,
+        HttpRequestException {StatusCode:HttpStatusCode.Forbidden}=>RemoteClient.AccessDenied,
+        InvalidDataException {Message:RemoteClient.VerificationRequired or RemoteClient.PublicDenied or RemoteClient.RenewalUnavailable} site=>site.Message,
         HttpRequestException {StatusCode:{} code}=>$"站点返回 HTTP {(int)code}",
         HttpRequestException {HttpRequestError:HttpRequestError.NameResolutionError}=>"无法解析站点地址",
         HttpRequestException {HttpRequestError:HttpRequestError.SecureConnectionError}=>"无法建立安全连接",
@@ -32,7 +34,7 @@ public sealed partial class Ledger
     {
         lock(gate)
         {
-            var failed=Bindings().Where(b=>b.Failures>=2 && b.LastFailure!=null).Select(WarningFor);
+            var failed=Bindings().Where(b=>b.Failures>=2 && b.LastFailure!=null).Select(b=>WarningFor(b) with {CanRetry=true});
             var expired=Rows("""
                 SELECT p.data,json_extract(w.data,'$.last.at') FROM wallet_state s
                 JOIN providers p ON p.id=s.provider JOIN wallet_period w ON w.id=s.activePeriod WHERE s.status='expired'
@@ -50,12 +52,15 @@ public sealed partial class Ledger
         {
             if(Remote(b.Provider) is not {} current || current.Id!=b.Id || current.Last!=b.Last)return;
             var reason=SafeReason(error);
-            var needsLogin=error is FileNotFoundException or System.Security.Cryptography.CryptographicException or
+            var authorizationFailure=error is FileNotFoundException or System.Security.Cryptography.CryptographicException or
                 InvalidDataException {Message:RemoteClient.NewLoginRequired or RemoteClient.SubLoginRequired or "账户身份已改变，请重新绑定" or "账户身份不符，请重新登录"};
-            var next=current with {Failures=Math.Min(3,current.Failures+1),LastFailure=reason,NeedsLogin=needsLogin,
+            var loginFailures=authorizationFailure?Math.Min(2,current.LoginFailures+1):0;
+            if(loginFailures==1)reason="账户授权暂未通过，已保留登录信息，将再次核对";
+            var next=current with {Failures=Math.Min(3,current.Failures+1),LastFailure=reason,
+                LoginFailures=loginFailures,NeedsLogin=loginFailures>=2,
                 State=retry?reason+" · 15 秒后重试":reason,Stale=!retry || current.Stale || current.Failures>=1};
             Put("binding:"+b.Provider,next);
-            if(next.Failures==2)warning=WarningFor(next);
+            if(next.Failures==2 || next.NeedsLogin && !current.NeedsLogin)warning=WarningFor(next) with {CanRetry=true};
         });
         return warning;
     }

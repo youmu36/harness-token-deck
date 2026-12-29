@@ -69,6 +69,7 @@ public sealed class ReceiptCoordinator(Ledger ledger,TimeProvider time,
                     HttpRequestException {StatusCode:{} status}=>$"明细站点返回 HTTP {(int)status}，请检查权限",
                     HttpRequestException=>"明细连接失败，请检查网络并手动重查",
                     InvalidDataException {Message:RemoteClient.NewLoginRequired or RemoteClient.SubLoginRequired}=>"明细授权失效，请重新登录",
+                    InvalidDataException {Message:RemoteClient.VerificationRequired or RemoteClient.RenewalUnavailable} site=>site.Message,
                     InvalidDataException e when e.Message is "订单金额格式异常" or "订单缺少到账额度" or
                         "订单分页不完整" or "订单账户不符" or "订单凭据重复" or "未取得订单，兑换需核对" or
                         "区间内存在退款或未完成订单" or "核对账户不符"=>e.Message+"，请复核",

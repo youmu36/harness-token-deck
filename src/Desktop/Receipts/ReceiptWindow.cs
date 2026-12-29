@@ -35,6 +35,7 @@ internal partial class Shell
         using var stop=CancellationTokenSource.CreateLinkedTokenSource(ending.Token);
         using var close=ending.Token.Register(()=>Dispatcher.InvokeAsync(()=>{if(dialog.IsVisible)dialog.Close();}));
         CancellationTokenSource? reading=null;
+        ReceiptPageOwner? owner=null;
         ReceiptRange? orders=null,activity=null,result=null;
         Task? work=null;
         void Guide()
@@ -58,6 +59,8 @@ internal partial class Shell
                 await browser.EnsureCoreWebView2Async(env,options).WaitAsync(stop.Token);
                 var web=browser.CoreWebView2!;
                 ConfigureWeb(web,site);
+                owner=new(web,site,scope);
+                owner.Start();
 #if DEBUG
                 if(Option("--smoke"))MockReceiptPage(web,site);
 #endif
@@ -86,8 +89,10 @@ internal partial class Shell
             {
                 status.Text="正在核对账户和记录范围…";
                 var web=browser.CoreWebView2!;
-                var range=intervals==null?await CollectPages(web,site,scope,kind,text=>status.Text=text,ct.Token):
-                    await ReadMonths(web,site,scope,intervals,confirmed,text=>status.Text=text,ct.Token);
+                owner!.Begin();
+                browser.IsEnabled=false;
+                var range=intervals==null?await CollectPages(web,site,scope,owner,kind,text=>status.Text=text,ct.Token):
+                    await ReadMonths(web,site,scope,owner,intervals,confirmed,text=>status.Text=text,ct.Token);
                 ct.Token.ThrowIfCancellationRequested();
                 if(isNew)result=range;
                 else
@@ -124,6 +129,7 @@ internal partial class Shell
                 if(!stop.IsCancellationRequested)
                 {
                     abort.Visibility=Visibility.Collapsed;
+                    browser.IsEnabled=true;
                     read.IsEnabled=retry.IsEnabled=true;
                 }
             }
@@ -144,6 +150,7 @@ internal partial class Shell
         finally
         {
             stop.Cancel();
+            owner?.Dispose();
             browser.Dispose();
             dialog.Content=null;
             ScheduleWebCleanup();

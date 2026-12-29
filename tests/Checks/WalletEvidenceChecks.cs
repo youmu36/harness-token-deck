@@ -24,9 +24,10 @@ static class WalletEvidenceChecks
         db.Create(new("b","核销","USD"));
         db.Upgrade("b",80,null);
         Read("b",82,null);
-        var deposit=db.PendingFunds("b",0).Single().Observation;
+        var deposit=db.Observations("b").Single(f=>f.Mark!=null).Observation;
         db.Annotate(deposit.Id,new("退款"));
-        check(db.Diary("b",0,default,true).Single().Refund==2 && db.Snapshot("b").Wallet.TotalCredit==0,
+        check(db.Diary("b",0,default,true).Single().Refund==2 && db.Snapshot("b") is {Wallet.TotalCredit:0,PaidByUnit.Count:0} &&
+            db.One("SELECT 1 FROM wallet_entry WHERE kind='movement' AND id=$0","remote:"+deposit.Id)==null,
             "a remote refund is shown once and is never a recharge");
         db.Create(new("c","区间","USD"));
         db.Upgrade("c",80,0);

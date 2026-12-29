@@ -4,7 +4,7 @@ namespace Deck;
 
 internal partial class Shell
 {
-    static bool narrowReceipts,segmentedReceipts,subReceipts;
+    static bool narrowReceipts,segmentedReceipts,subReceipts,changeReceiptOwner;
     static int receiptWindows;
     static void MockReceiptPage(CoreWebView2 web,string site)
     {
@@ -29,6 +29,31 @@ internal partial class Shell
             if(path=="/wallet")html=BillingCards;
             if(segmentedReceipts && !profile)html=SegmentedList;
             if(subReceipts)html=SubPage(path);
+            else if(segmentedReceipts)
+            {
+                if(path=="/index.js")html="""
+                    export const api={defaults:{baseURL:'/api'},async get(path){
+                      return (await fetch('/api'+path+'&client=yes')).json()
+                    }}
+                    """;
+                else if(profile)html=new Uri(e.Request.Uri).Query.EndsWith("&client=yes",StringComparison.Ordinal)?
+                    """{"success":true,"data":{"id":"22"}}""":"""{"success":false}""";
+                else html+="<script type=module src='/index.js'></script>";
+            }
+            else if((narrowReceipts || changeReceiptOwner) && path!="/wallet")
+            {
+                // This installation authenticates through its own client. A cookie probe
+                // alone cannot verify it. The second scenario switches owner mid-list.
+                if(profile)html=new Uri(e.Request.Uri).Query switch
+                {
+                    "?page=1"=>"""{"success":true,"data":{"user":{"id":"22"}}}""",
+                    "?page=2"=>"""{"success":true,"data":{"id":23}}""",
+                    _=>"""{"success":false}"""
+                };
+                else html+="<script>fetch('/api/user/self?page=1').then(r=>r.json());"+
+                    (changeReceiptOwner?"document.querySelector('form button').onclick=()=>fetch('/api/user/self?page=2').then(r=>r.json());":"")+
+                    "</script>";
+            }
             e.Response=web.Environment.CreateWebResourceResponse(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(html)),
                 200,"OK","Content-Type: "+(profile?"application/json":path=="/index.js"?"text/javascript":"text/html")+"; charset=utf-8\r\nCache-Control: no-store");
         };
@@ -41,14 +66,21 @@ internal partial class Shell
         if(narrowReceipts)dialog.Width=640;
         dialog.Loaded+=async (_,_)=>{
             for(int n=0;n<120 && !read.IsEnabled && dialog.IsVisible;n++)await Task.Delay(50);
+            if(narrowReceipts || changeReceiptOwner)await Task.Delay(200);
             if(dialog.IsVisible)read.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            if(changeReceiptOwner)
+            {
+                for(int n=0;n<150 && !read.IsEnabled && dialog.IsVisible;n++)await Task.Delay(50);
+                if(dialog.IsVisible)dialog.Close();
+                return;
+            }
             if(subReceipts)
             {
                 for(int n=0;n<120 && !read.IsEnabled && dialog.IsVisible;n++)await Task.Delay(50);
                 await Task.Delay(250);
                 if(dialog.IsVisible)read.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
             }
-            for(int n=0;n<200 && dialog.IsVisible;n++)await Task.Delay(50);
+            for(int n=0;n<350 && dialog.IsVisible;n++)await Task.Delay(50);
             if(dialog.IsVisible)dialog.Close();
         };
         dialog.Closed+=(_,_)=>receiptWindows--;

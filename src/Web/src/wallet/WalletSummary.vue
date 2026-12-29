@@ -5,7 +5,8 @@ import WalletActions from './WalletActions.vue'
 import Icon from '../Icon.vue'
 const ReceiptImport=defineAsyncComponent(()=>import('./ReceiptImport.vue'))
 const SharedBalance=defineAsyncComponent(()=>import('../sync/SharedBalance.vue'))
-const reading=ref(false),adjusting=ref(false)
+const PaymentRate=defineAsyncComponent(()=>import('./PaymentRate.vue'))
+const reading=ref(false),adjusting=ref(false),settingRate=ref(false)
 const props=defineProps<{account:Wallet;frozen:boolean}>()
 const emit=defineEmits<{current:[];adjust:[];correct:[field?:string];fund:[]}>()
 const info=computed(()=>props.account.snapshot)
@@ -54,11 +55,11 @@ const rows=computed(()=>{
  <div class="metrics">
   <div v-for="[k,v] in rows" :key="k">
    <button class="link history-edit" v-if="editable&&k.startsWith('历史')" @click="emit('correct',k)" :aria-label="'调整'+k">调整</button>
-   <small>{{k}}</small><b>{{(k.includes('充值')?info.creditConflict:info.spendConflict)?'待复核':money(v,currency)}}</b>
+   <small>{{k}}</small><b>{{!k.startsWith('历史')&&(k.includes('充值')?info.creditConflict:info.spendConflict)?'待复核':money(v,currency)}}</b>
    <small class="warning" v-if="(k==='历史充值'&&info.creditPending)||(k==='历史消费'&&info.spendPending)">自开账日起统计，历史待补</small>
    <small v-if="k==='历史充值'">累计赠送　{{money(account.wallet.gift,currency)}}</small>
    <small class="pending-money" v-if="k==='累计消费'&&local">待处理 {{money(account.pendingSpend,currency)}}</small>
-   <small class="pending-money" v-if="k==='累计充值'">待核对 {{money(account.pendingReceipt,currency)}}</small>
+   <small class="pending-money" v-if="k==='累计充值'&&(local||account.available.pending)">待核对 {{money(account.pendingReceipt,currency)}}</small>
   </div>
  </div>
  <small v-if="local&&Object.keys(info.paidByUnit).length">当前期间跨设备实付　{{amounts(info.paidByUnit)}}</small>
@@ -68,6 +69,11 @@ const rows=computed(()=>{
   <span>{{info.basis==='仅余额'?'仅余额 · 实扣':info.basis}} <b>{{money(info.actual,currency)}}</b></span>
   <span>同范围差额 <b>{{money(info.difference,currency)}}</b></span>
   <span>实付 <b>{{amounts(info.paidByUnit)}}</b></span>
+  <template v-if="!frozen&&info.status!=='replica'&&account.provider.state==='active'">
+    <button class="link" @click="settingRate=true">设置充值比例</button>
+    <PaymentRate v-if="settingRate" :account="account" @close="settingRate=false"/>
+    <small>新到账先记充值。缺少付款凭据时，每 1 {{currency}} 本金按 {{money(info.paymentRate,info.paymentCurrency)}} 实付计入，可在资金流水更正。</small>
+  </template>
   <small>站点余额独立更新，估算不扣款。<template v-if="info.partialDays">{{info.partialDays}} 天证据不完整。</template><template v-if="info.difference==null">缺少同范围证据，暂不计算差额。</template></small>
   <div class="row wrap" v-if="!frozen&&account.available.remote&&!account.available.remote.needsLogin&&['New API','sub2api 账户'].includes(account.available.remote.kind)">
     <button class="link" :disabled="info.receipts?.state==='running'" @click="save('reviewRecent',{provider:account.provider.id},'已提交到账核对')">核对近期到账</button>

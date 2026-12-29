@@ -6,9 +6,29 @@ namespace Deck;
 
 public sealed partial class Ledger
 {
+    public void SetPaymentRate(string provider,string period,long revision,decimal rate,string currency)=>Write(()=>
+    {
+        ActiveProvider(provider);
+        var state=Period(provider);
+        Require(state.Remote && !state.Replica && state.Id==period && state.Revision==revision,StaleWallet);
+        Require(rate is >0 and <=1000000,"每单位实付须大于零且不超过 1000000");
+        var data=state.Data with {PaymentRate=rate,PaymentCurrency=Currency(currency)};
+        if(data==state.Data)return;
+        Run("UPDATE wallet_period SET data=$0 WHERE id=$1",Pack(data),state.Id);
+        Run("UPDATE wallet_state SET revision=revision+1 WHERE provider=$0",provider);
+    });
+
+    static Marker WithPaymentDefault(WalletPeriod state,Marker mark,PaymentDefault? original)
+    {
+        if(mark.Credit<=0 || mark.Paid!=null)return mark;
+        try{return mark with {Paid=mark.Credit*(original?.Rate??state.Data.PaymentRate),
+            Unit=original?.Currency??state.Data.PaymentCurrency??state.Unit};}
+        catch(OverflowException){return mark;} // An unrepresentable estimate must not discard the site reading.
+    }
+
     public void Annotate(string id, Marker mark,decimal? total=null,long? expected=null)=>Write(()=>ClassifyCurrent(id,mark,total,expected));
 
-    void ClassifyCurrent(string id,Marker mark,decimal? total,long? expected)
+    void ClassifyCurrent(string id,Marker mark,decimal? total,long? expected,bool automatic=false)
     {
         var receipt=Receipt(id);
         Require(CurrentEntry("report",id,receipt.Provider),"该期间已封存");
@@ -32,7 +52,7 @@ public sealed partial class Ledger
             AdjustOpenReceipt(receipt,delta);
             receipt=receipt with {Original=receipt.Original??receipt.Net,Net=amount};
         }
-        receipt=receipt with {Revision=receipt.Revision+1};
+        receipt=receipt with {Revision=receipt.Revision+1,PaymentUnknown=receipt.PaymentUnknown && (automatic || mark.Paid==null)};
         Run("UPDATE remote_reports SET data=$0 WHERE id=$1",Pack(receipt),id);
         Classify(receipt,mark);
         Run("DELETE FROM config WHERE k=$0","small:"+id);
@@ -90,7 +110,8 @@ public sealed partial class Ledger
         var key="remote:"+id;
         var prior=One("SELECT data FROM movements WHERE id=$0",key) is string json?Unpack<Movement>(json):null;
         if(prior!=null)RemoveReceipt(prior);
-        if(mark.Kind is "关联" or "退款" or "其他") Run("DELETE FROM movements WHERE id=$0",key);
+        if(mark.Kind is "关联" or "退款" or "其他")
+            Run("DELETE FROM movements WHERE id=$0; DELETE FROM wallet_entry WHERE kind='movement' AND id=$0",key);
         Run("DELETE FROM config WHERE k=$0 OR v=$1 AND k LIKE 'link:%'","pending:"+id,Pack(id));
         if(mark.Kind=="关联")
         {
@@ -102,7 +123,7 @@ public sealed partial class Ledger
         }
         else
         {
-            // The face value of an order or a redeemed code is not proof of a cash payment.
+            // Manual edits may explicitly clear a payment, even when a default existed.
             var remote=Period(p.Id).Remote;
             var unit=credit==0 || (remote || e.PaymentUnknown) && mark.Paid==null?null:mark.Paid==null?p.Currency:Currency(mark.Unit??p.Currency);
             mark=mark with {Credit=credit,Paid=credit>0?mark.Paid:null,Unit=unit,Link=null};
@@ -119,7 +140,8 @@ public sealed partial class Ledger
                     var w=WalletOf(p.Id);
                     SaveWallet(p.Id,w with {Credit=w.Credit+credit,Gift=w.Gift+amount-credit,Adjust=w.Adjust-(synced?0:amount)});
                 }
-                Move(new(key,p.Id,e.Day,"远程"+mark.Kind,amount,credit,mark.Paid,mark.Unit,mark.Note,e.At,Synced:synced));
+                Move(new(key,p.Id,e.Day,"远程"+mark.Kind,amount,credit,mark.Paid,mark.Unit,mark.Note,e.At,Synced:synced,
+                    DefaultPaid:remote && e.PaymentUnknown && mark.Paid!=null));
             }
         }
         Put("mark:"+id,mark);

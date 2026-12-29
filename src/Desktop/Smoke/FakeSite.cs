@@ -68,7 +68,13 @@ internal partial class Shell
     {
         protected override Task<System.Net.Http.HttpResponseMessage> SendAsync(System.Net.Http.HttpRequestMessage request,CancellationToken token)
         {
-            if(request.RequestUri!.Host=="new.invalid" && denyBalance && request.RequestUri.AbsolutePath=="/api/user/self")
+            if(request.RequestUri!.Host=="new.invalid" && verifyBalance && request.RequestUri.AbsolutePath=="/api/user/self")
+            {
+                var challenge=new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.Forbidden);
+                challenge.Headers.Add("cf-mitigated","challenge");
+                return Task.FromResult(challenge);
+            }
+            if(request.RequestUri.Host=="new.invalid" && denyBalance && request.RequestUri.AbsolutePath=="/api/user/self")
                 return Task.FromResult(new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.Unauthorized));
             if(request.RequestUri!.Host=="new.invalid" && failBalance)
                 return Task.FromResult(new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.BadGateway));

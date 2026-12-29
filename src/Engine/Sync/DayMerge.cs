@@ -59,7 +59,7 @@ public static class DayMerge
         if(wallet!=null)
         {
             Require(states.All(w=>w.WalletId==wallet.WalletId && w.PeriodId==wallet.PeriodId && w.AccountRef==wallet.AccountRef &&
-                w.Mode==wallet.Mode && w.Unit==unit && w.Offset==wallet.Offset),"钱包期间、账户或币种不同");
+                w.Mode==wallet.Mode && w.Unit==unit && w.Offset==wallet.Offset && w.Cutoff==wallet.Cutoff),"钱包期间、账户或币种不同");
             Require(days.All(x=>x.Value.WalletId==wallet.WalletId && x.Value.Offset==wallet.Offset &&
                 (x.Value.Stream=="usage" || x.Value.PeriodId==wallet.PeriodId && x.Value.Money?.Unit==unit)),"共享范围不一致");
         }
@@ -127,8 +127,10 @@ public static class DayMerge
             var coveredSpend=whole?states.Max(x=>x.CoveredSpend):0;
             if(coveredCredit>credit){conflicts++;incomeConflict=true;}
             if(coveredSpend>(actual??0)){conflicts++;spendConflict=true;}
-            if(!incomeConflict)allCredit=Field("pastCredit")+credit-coveredCredit;
-            if(!spendConflict)allSpent=Field("pastSpent")+(local?spent-pending:actual??0)-coveredSpend;
+            var pastCredit=Field("pastCredit");
+            var pastSpent=Field("pastSpent");
+            if(!incomeConflict)allCredit=pastCredit+credit-coveredCredit;
+            if(!spendConflict)allSpent=pastSpent+(local?spent-pending:actual??0)-coveredSpend;
             if(totals.LiveCost.TryGetValue(wallet.Unit,out var cost))estimate=cost;
         }
         if(wallet?.Mode=="remote")

@@ -48,6 +48,7 @@ internal partial class Shell
             case "receiptDecide":return ledger.ReviewReceipts(Str("id"),Read<long>("revision"),Read<ReceiptDecision[]>("decisions"),Read<int>("page"));
             case "receiptDiscard":ledger.DiscardReceipts(Str("id"));break;
             case "reviewRecent":ledger.ReviewRecent(Str("provider"));break;
+            case "paymentRate":ledger.SetPaymentRate(Str("provider"),Str("period"),Read<long>("revision"),Read<decimal>("rate"),Str("currency"));break;
             case "previewUpgrade":return ledger.PreviewUpgrade(Read<UpgradeInput>());
             case "previewDowngrade":return ledger.PreviewDowngrade(Str("providerId"),Read<long>("expectedRevision"),Read<decimal?>("opening"));
             case "confirmCoverage":ledger.ConfirmCoverage(Str("providerId"),Str("supplementId"),Str("evidenceId"),Read<decimal>("amount"),Read<long>("expectedRevision"));break;

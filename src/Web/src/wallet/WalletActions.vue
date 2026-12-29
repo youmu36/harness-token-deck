@@ -22,8 +22,8 @@ async function refresh(){
  <template v-if="account.provider.state==='active'">
   <button v-if="info.mode==='local'" @click="wizard=true">绑定远程账户</button>
   <template v-else>
-    <button v-if="remote&&!remote.needsLogin" class="primary" :disabled="busy" @click="refresh">{{busy?'同步中…':'刷新余额'}}</button>
-    <button v-else class="primary" @click="wizard=true">{{info.status==='replica'?'绑定本机账户':'重新登录'}}</button>
+    <button v-if="remote" :class="{primary:!remote.needsLogin}" :disabled="busy" @click="refresh">{{busy?'同步中…':remote.needsLogin?'重试原授权':'刷新余额'}}</button>
+    <button v-if="!remote||remote.needsLogin" class="primary" @click="wizard=true">{{info.status==='replica'?'绑定本机账户':'重新登录'}}</button>
     <button v-if="info.status!=='replica'" @click="action='credit'">补记历史充值</button>
     <button v-if="info.status!=='replica'" @click="action='spend'">补记历史消费</button>
     <button class="plain" @click="action='downgrade'">切回本地</button>

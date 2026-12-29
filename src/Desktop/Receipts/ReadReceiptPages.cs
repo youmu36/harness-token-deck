@@ -12,40 +12,7 @@ internal partial class Shell
         using var reader=new StreamReader(stream);
         return reader.ReadToEnd();
     }
-    static async Task VerifyPageOwner(CoreWebView2 web,string site,ReceiptContext scope,CancellationToken cancel)
-    {
-        Require(SubKeys.SameOrigin(site,web.Source),"记录页已离开授权站点");
-        if(scope.Binding.Kind=="sub2api 账户")
-        {
-            var profile=await SiteGet(web,site,"/auth/me",cancel);
-            Require(profile.GetProperty("data").GetProperty("id").GetRawText()==scope.Owner,"网页账户与钱包不符");
-            return;
-        }
-        var id=JsonSerializer.Serialize(scope.Owner);
-        var origin=JsonSerializer.Serialize(site);
-        var key="receiptCheck"+Guid.NewGuid().ToString("N");
-        // Keep the browser's own cookies in the private profile. Only the owner comparison crosses back.
-        var script=$$"""
-            (()=>{
-              if(location.origin!=={{origin}})return false;
-              fetch('/api/user/self',{credentials:'same-origin',redirect:'error',cache:'no-store',headers:{'New-Api-User':{{id}} } })
-              .then(r=>r.ok?r.json():null).then(j=>window.{{key}}=!!j?.success&&String(j.data?.id)==={{id}})
-              .catch(()=>window.{{key}}=false);
-              return true;
-            })()
-            """;
-        Require(await web.ExecuteScriptAsync(script).WaitAsync(cancel)=="true","请核对登录站点");
-        for(int i=0;i<40;i++)
-        {
-            await Task.Delay(150,cancel);
-            var result=await web.ExecuteScriptAsync("window."+key).WaitAsync(cancel);
-            if(result=="true" && SubKeys.SameOrigin(site,web.Source))return;
-            if(result=="false")break;
-        }
-        throw new InvalidDataException("当前网页无法核对同一账户，请登录绑定的账户后重试");
-    }
-
-    static async Task<ReceiptRange> CollectPages(CoreWebView2 web,string site,ReceiptContext scope,string kind,
+    static async Task<ReceiptRange> CollectPages(CoreWebView2 web,string site,ReceiptContext scope,ReceiptPageOwner owner,string kind,
         Action<string> progress,CancellationToken cancel,ReceiptInterval? interval=null)
     {
         var source=ReadPageSource();
@@ -57,7 +24,7 @@ internal partial class Shell
         }
         var pages=new PageCoverage(kind);
         var location=web.Source;
-        await VerifyPageOwner(web,site,scope,cancel);
+        await owner.Verify(cancel);
         if(kind=="log" && await Action("filter")=="true")await Task.Delay(160,cancel);
         if(kind=="log" && await Action("type")=="true")
         {
@@ -103,7 +70,7 @@ internal partial class Shell
             target++;
         }
         Require(new Uri(web.Source).AbsolutePath==new Uri(location).AbsolutePath,"采集期间记录页已改变，请重新核对");
-        await VerifyPageOwner(web,site,scope,cancel);
+        await owner.Verify(cancel);
         var range=pages.Finish();
         Require(range.Pages>0,range.Issue??"未识别记录，请手动设置筛选并重试");
         if(kind=="wallet")return range with {Complete=false,Issue=range.Issue??

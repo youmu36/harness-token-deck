@@ -114,6 +114,8 @@ internal static class SyncValidation
             Require(state!=null && d.PeriodId==state.PeriodId && d.Stream==state.Mode+"Day" &&
                 d.Rows.IsEmpty && d.Deleted==(d.Money==null),"未知资金流");
             if(d.Money is {} cash)Require(cash.Unit==state!.Unit && cash.Credit>=0 && cash.Gift>=0 && cash.Pending>=0 &&
+                (cash.DefaultCredit==0 || p.Schema>=4 && d.Stream=="remoteDay" && cash.DefaultCredit>0 &&
+                    cash.DefaultCredit<=cash.Credit && !cash.IncomeComplete) &&
                 cash.Spent>=0 && cash.Pending<=cash.Spent && cash.Missing>=0 && cash.Refund>=0 && cash.Unclassified>=0 && cash.Estimate>=0 && cash.Actual is not <0 &&
                 (d.Stream=="remoteDay"?cash.Spent==0 && cash.Pending==0 && cash.Correction==0 && cash.Adjustment==0:
                     cash.Actual==null && cash.Unclassified==0) &&

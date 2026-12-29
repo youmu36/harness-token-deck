@@ -17,7 +17,7 @@ public sealed partial class Ledger
             var end=start+86400000L-1;
             if(first>start || last<end || state.Start>=start || group.Any(r=>r.Kind is not ("credit" or "mixed" or "gift")))continue;
             var day=DayOf(state.Id,group.Key);
-            if(day.IncomeComplete || day.Unclassified!=0 || group.Sum(r=>r.Gift)!=day.Gift ||
+            if(day.IncomeComplete || day.Unclassified!=0 || day.DefaultCredit!=0 || group.Sum(r=>r.Gift)!=day.Gift ||
                 group.Sum(r=>r.Amount!.Value-r.Gift)!=day.Credit)continue;
             var paid=new Dictionary<string,decimal>();
             foreach(var row in group.Where(r=>r.Kind!="gift"))

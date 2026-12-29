@@ -21,7 +21,7 @@ async function retry(id:string){
     <div><strong>{{w.name}} · 余额同步失败</strong>
       <div>{{w.reason}}。<template v-if="!w.needsLogin">请检查网络连接，或手动重试同步。</template><template v-if="w.lastSuccess">仍显示 {{date(w.lastSuccess,true)}} 的余额。</template></div>
     </div>
-    <button v-if="!w.needsLogin" :disabled="!!waiting" @click="retry(w.provider)">{{waiting===w.provider?'正在同步…':'立即重试'}}</button>
+    <button v-if="!w.needsLogin||w.canRetry" :disabled="!!waiting" @click="retry(w.provider)">{{waiting===w.provider?'正在同步…':'立即重试'}}</button>
     <button @click="open(w)">{{w.needsLogin?'重新登录':'查看钱包'}}</button>
     <button class="plain" aria-label="关闭同步提醒" @click="dismissWarning(w)"><Icon name="close"/></button>
   </div>

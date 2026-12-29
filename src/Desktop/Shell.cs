@@ -83,7 +83,7 @@ internal partial class Shell : Window
             else Post(new {factor=new {provider,group}});
         });
         factors.Start();
-        ledger.AccountStarted+=provider=>_=balances.Refresh(provider);
+        ledger.AccountStarted+=provider=>_=balances.Refresh(provider,manual:false);
         ledger.SessionStarted+=(provider,group)=>_=factors.Check(provider,group);
         balances.Start();
         ledger.AuthorizationExpired+=account=>

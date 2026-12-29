@@ -67,7 +67,8 @@ public sealed class FactorClock(Ledger ledger,TimeProvider time,Func<Binding,Fac
         {
             if(stop.IsCancellationRequested) return Task.CompletedTask;
             var link=ledger.Links().SingleOrDefault(l=>l.Provider==provider&&l.Group==group);
-            if(link?.TokenId==null || !manual && !link.Enabled || ledger.FactorAccount(link) is not Binding account) return Task.CompletedTask;
+            if(link?.TokenId==null || !manual && !link.Enabled || ledger.FactorAccount(link) is not Binding account ||
+                !manual && account.NeedsLogin) return Task.CompletedTask;
             var key=Ledger.FactorKey(provider,link.Revision??group);
             if(pending.TryGetValue(key,out var old) && !old.Task.IsCompleted)return old.Task;
             if(periodic && deadlines.GetValueOrDefault(key)>time.GetTimestamp())return Task.CompletedTask;
@@ -77,7 +78,7 @@ public sealed class FactorClock(Ledger ledger,TimeProvider time,Func<Binding,Fac
                 SiteRatio? reading=null;
                 string? error=null;
                 try { reading=await fetch(account,link,request.Token); }
-                catch(Exception ex) { if(RemoteClient.Unauthorized(ex))ledger.RevokeIfCurrent(account); error=RemoteClient.Failure(ex); }
+                catch(Exception ex) { error=RemoteClient.Failure(ex); }
                 if(request.IsCancellationRequested) return;
                 ledger.Apply(link,reading,error);
                 Changed?.Invoke(provider,link.GroupId);

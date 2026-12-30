@@ -35,6 +35,11 @@ public sealed partial class RemoteClient(HttpClient http,Func<string,string> cre
     {
         using var response=await http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,cancel);
         CheckVerification(response);
+        if(response.StatusCode==System.Net.HttpStatusCode.TooManyRequests)
+        {
+            var retry=response.Headers.RetryAfter;
+            throw new RateLimitException(retry?.Delta??(retry?.Date-DateTimeOffset.UtcNow));
+        }
         response.EnsureSuccessStatusCode();
         await response.Content.LoadIntoBufferAsync(limit,cancel);
         using var doc=JsonDocument.Parse(await response.Content.ReadAsStreamAsync(cancel));

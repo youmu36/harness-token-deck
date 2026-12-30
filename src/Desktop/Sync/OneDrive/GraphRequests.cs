@@ -22,13 +22,14 @@ internal sealed class GraphRequests(HttpClient http,Func<bool,CancellationToken,
         return uri;
     }
 
-    internal async Task<HttpResponseMessage> Send(HttpMethod verb,string path,object? body,CancellationToken ct)
+    internal async Task<HttpResponseMessage> Send(HttpMethod verb,string path,object? body,CancellationToken ct,string? version=null)
     {
         var url=Endpoint(path);
         bool renewed=false,forceRefresh=false;
         for(int attempt=0;;attempt++)
         {
             using var request=new HttpRequestMessage(verb,url);
+            if(version!=null)request.Headers.IfMatch.Add(EntityTagHeaderValue.Parse(version));
             request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",await token(forceRefresh,ct));
             forceRefresh=false;
             if(body!=null)request.Content=JsonContent.Create(body);

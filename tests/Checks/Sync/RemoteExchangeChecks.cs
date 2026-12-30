@@ -63,8 +63,8 @@ static partial class SyncChecks
             !snapshot.CreditPending && !snapshot.SpendPending,"a read-only wallet shows the same paid units and partial charge as its device view");
         check(c.DiaryMonth("site","2026-12",true).Single() is {Income:10,Expense.Amount:5} &&
             c.Wallets().Accounts.Single().ThisMonth.Amount==5,"remote replica wallet and diary show the selected account-day once");
-        var uploaded=c.LastHead(c.Identity!,c.Identity!.Device,c.Identity.Lineage)!.Wallets.Single();
-        check(uploaded.Balance==null && uploaded.ObservedAt==0 && uploaded.Hint==null,"replica never re-exports a downloaded balance or identity");
+        check(c.LastHead(c.Identity!,c.Identity!.Device,c.Identity.Lineage)==null && !c.HasSyncPending,
+            "replica never re-exports a downloaded balance or identity or queues an empty manifest");
         await second.RunAsync();
         var shared=b.Snapshot("site");
         Console.WriteLine($"Authorized B balance {shared.Balance}, credit {shared.Wallet.TotalCredit}, charged {shared.Actual}, merged {b.DeviceView("site").Balance}");
@@ -108,6 +108,10 @@ static partial class SyncChecks
         check(a.Snapshot("site") is {Estimate:12,Balance:75,Wallet.TotalCredit:135},"source exclusion affects estimates only");
         a.ExcludeUsage(device.Device,device.Lineage,"Codex","2026-12-26","2026-12-26",false);
         check(a.Snapshot("site").Estimate==20,"restoring the source invalidates the wallet cache");
+        var priorLink=c.SyncLinks().Single();
+        c.DisableSync("site",priorLink.WalletId);
+        check(c.Snapshot("site") is {Balance:75,Wallet.TotalCredit:135} &&
+            c.CloudOptions("").Any(option=>option.WalletId==priorLink.WalletId),"stopped replica keeps last complete snapshot and can be restored again");
         b.ChangeState("site",null,"archived");
         check(b.SyncLinks().Length==0,"archiving suspends the cloud scope in the same transaction");
     }

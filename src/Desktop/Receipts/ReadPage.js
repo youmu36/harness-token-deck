@@ -6,7 +6,7 @@
   const label = x => (x?.getAttribute('aria-label') || x?.title || text(x)).trim()
   const pick = (root, selector, pattern) => list(root,selector).find(x => pattern.test(label(x)))
   const buttons = 'button,[role=button],.semi-page-item,a[aria-label]'
-  const time = /\b\d{4}[-/]\d{1,2}[-/]\d{1,2}\s+\d{2}:\d{2}:\d{2}\b/
+  const time = /\b\d{4}[-/]\d{1,2}[-/]\d{1,2}[ T]\d{2}:\d{2}(?::\d{2})?\b/
   const parentWith = (x, test) => {
     for (let node=x; node && node!==document.body; node=node.parentElement)
       if (test(node)) return node
@@ -147,13 +147,18 @@
   if(slice && Number(slice[2])-Number(slice[1])+1!==rows.length)return null
   const parts=info.match(/第?\s*(\d+)\s*页?\s*(?:\/|共)\s*(\d+)\s*页/)
   const pageCount=parts?Number(parts[2]):null
-  const page=slice?Math.floor((Number(slice[1])-1)/10)+1:Number(text(list(root,'[aria-current=page],.semi-page-item-active,.pagination .active')[0]) ||
-    parts?.[1] || info.match(/第\s*(\d+)\s*页/)?.[1] || (disabled(previous)?1:0))
+  const explicit=Number(text(list(root,'[aria-current=page],.semi-page-item-active,.pagination .active')[0]) ||
+    parts?.[1] || info.match(/第\s*(\d+)\s*页/)?.[1] || 0)
+  const pageSize=Number(info.match(/(?:每页|page size)\s*[:：]?\s*(\d+)/i)?.[1] ||
+    info.match(/(\d+)\s*条\s*\/\s*页/)?.[1] || 0)
+  const start=slice?Number(slice[1])-1:0
+  const page=explicit || (slice && start>0 && pageSize && start%pageSize===0?start/pageSize+1:
+    disabled(previous) && start===0?1:0)
   const selected=filter && list(filter,'select').map(el=>el.selectedOptions[0]?.textContent.trim())
   const matches=kind!=='log' || !!filter && (selected.includes('充值') || text(combo)==='充值' || /日志类型\s*[:：]?\s*充值/.test(text(filter)))
   const restricted=filter && list(filter,'input:not([type=password])').some(i=>!dates.includes(i) && i.value.trim())
   const unrestricted=kind!=='wallet' && (kind==='log' ? matches && !restricted && !dates.some(d=>d.value) && /全部时间|不限时间|全部日期/.test(text(filter)) :
     !list(root,'[type=search]').some(el=>el.value.trim()) &&
     !list(root,'select').some(el=>el.value && !/全部|所有/.test(text(el.selectedOptions[0]))))
-  return {page,total,pageCount,more:!disabled(next),matches:matches && selectedRange && !restricted && (kind==='log'||kind==='wallet'||unrestricted),unrestricted,rows}
+  return {page,start:slice?start:null,total,pageCount,more:!disabled(next),matches:matches && selectedRange && !restricted && (kind==='log'||kind==='wallet'||unrestricted),unrestricted,rows}
 }

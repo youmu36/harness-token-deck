@@ -13,7 +13,7 @@ public sealed record PageLine(string Time,string Type,string Details,string? Ref
 
 public static partial class PageEvidence
 {
-    [GeneratedRegex(@"^使用在线充值成功\s*[,，]\s*充值金额\s*[:：]\s*[$＄]([0-9]{1,16}(?:\.[0-9]{1,12})?)\s*额度\s*[,，]\s*支付金额\s*[:：]\s*([0-9]{1,16}(?:\.[0-9]{1,12})?)$",RegexOptions.CultureInvariant,100)]
+    [GeneratedRegex(@"^(?:使用在线充值成功|Online top-up successful)\s*[,，]\s*(?:充值金额|Top-up amount)\s*[:：]\s*[$＄]([0-9]{1,16}(?:\.[0-9]{1,12})?)\s*(?:额度|credits)\s*[,，]\s*(?:支付金额|Paid)\s*[:：]\s*([0-9]{1,16}(?:\.[0-9]{1,12})?)$",RegexOptions.CultureInvariant,100)]
     private static partial Regex Topup();
     [GeneratedRegex(@"^\+?\s*([¥￥$＄]?)\s*([0-9]{1,16}(?:\.[0-9]{1,12})?)$",RegexOptions.CultureInvariant,100)]
     private static partial Regex Value();
@@ -21,7 +21,7 @@ public static partial class PageEvidence
     public static ReceiptRow Log(long at,string type,string details,string? unit)
     {
         if(type is "退款" or "充值退款")return new("log",null,at,null,null,null,"refund",true,Issue:"退款需单独核对");
-        if(type!="充值" || details.Length>400)return new("log",null,at,null,null,null,"unknown",true,Issue:"充值类型或格式不符");
+        if(type is not ("充值" or "Top-up" or "Recharge") || details.Length>400)return new("log",null,at,null,null,null,"unknown",true,Issue:"充值类型或格式不符");
         var match=Topup().Match(details.Trim());
         if(!match.Success)return new("log",null,at,null,null,null,"unknown",true,Issue:"详情未同时列明到账和实付");
         var amount=Number(match.Groups[1].Value);
@@ -32,7 +32,7 @@ public static partial class PageEvidence
     public static ReceiptRow Parse(PageLine line,string kind,int offset,string? unit)
     {
         Require(offset is >=-720 and <=840 && line.Time.Length<=30 && line.Details.Length<=500,"网页记录格式异常");
-        Require(DateTime.TryParseExact(line.Time.Trim(),["yyyy-M-d HH:mm:ss","yyyy/M/d HH:mm:ss"],
+        Require(DateTime.TryParseExact(line.Time.Trim().Replace('T',' '),["yyyy-M-d HH:mm:ss","yyyy/M/d HH:mm:ss","yyyy-M-d HH:mm","yyyy/M/d HH:mm"],
             CultureInfo.InvariantCulture,DateTimeStyles.None,out var date),"无法核对记录时间");
         var at=new DateTimeOffset(date,TimeSpan.FromMinutes(offset)).ToUnixTimeMilliseconds();
         if(kind=="log")return Log(at,line.Type,line.Details,unit);

@@ -23,6 +23,8 @@ public sealed partial class Ledger
     void ConfirmPublication(SyncManifest manifest,string json)
     {
         SaveHead(manifest,json);
+        foreach(var link in SyncLinks().Where(l=>manifest.Wallets.Any(w=>w.WalletId==l.WalletId)))
+            Put(PublisherKey(link.WalletId),link.LocalPeriod);
         Run("""
             UPDATE sync_identity SET sequence=$0,head=$1,lastSuccess=$2 WHERE space=$3;
             UPDATE sync_sent_day SET commitId=NULL WHERE space=$3 AND commitId=$1;
@@ -34,7 +36,10 @@ public sealed partial class Ledger
     void RememberWithdrawnCommit()
     {
         if(One("SELECT commitId FROM sync_outbox WHERE space=$0",syncSpace) is string id)
+        {
+            RememberParts(id);
             Put("sync:withdrawn:"+syncSpace,id);
+        }
     }
     internal string? WithdrawnCommit(SyncIdentity owner)
     {
@@ -58,6 +63,7 @@ public sealed partial class Ledger
                 ConfirmPublication(found,header!);
             }
             else Run("DELETE FROM sync_sent_day WHERE space=$0 AND commitId=$1",owner.Space,commit);
+            FinishParts(owner,commit,found!=null);
             Run("DELETE FROM config WHERE k=$0","sync:withdrawn:"+owner.Space);
         });
         return owner with {Head=found?.CommitId??owner.Head,Sequence=found?.Sequence??owner.Sequence};

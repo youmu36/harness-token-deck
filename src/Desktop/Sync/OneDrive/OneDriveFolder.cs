@@ -9,7 +9,7 @@ using static Deck.Rules;
 namespace Deck;
 
 // Optional transport for an already configured OneDrive client. The ledger itself must never reside here.
-internal sealed class OneDriveFolder : ISyncStore
+internal sealed class OneDriveFolder : ISyncStore,IPartCleanup
 {
     sealed record Marker(int Schema,string Space,string Environment);
     readonly string root;
@@ -68,7 +68,7 @@ internal sealed class OneDriveFolder : ISyncStore
 
     public Task<SyncPage> ListAsync(string folder,string? cursor,CancellationToken cancel)
     {
-        Require(folder=="commits" && cursor==null);
+        Require((folder=="commits" || folder=="wallets-v5") && cursor==null);
         var path=Resolve(folder);
         if(!Directory.Exists(path))return Task.FromResult(new SyncPage([],null));
         var items=new List<SyncObject>();
@@ -90,6 +90,20 @@ internal sealed class OneDriveFolder : ISyncStore
         await stream.ReadExactlyAsync(data,cancel);
         return data;
     }
+    public async Task DeleteOrphanAsync(OrphanPart part,CancellationToken ct)
+    {
+        Require(part.Path.StartsWith("parts/",StringComparison.Ordinal) && Space.Length>0);
+        await CheckMarker(Space,ct);
+        var name=Resolve(part.Path);
+        await using var input=new FileStream(name,FileMode.Open,FileAccess.Read,FileShare.Delete,8192,true);
+        Require(input.Length is >0 and <=SyncFormat.MaxPart);
+        var hash=await System.Security.Cryptography.SHA256.HashDataAsync(input,ct);
+        Require(Convert.ToHexString(hash)==part.Digest && Resolve(part.Path)==name,"文件版本已变化");
+        await CheckMarker(Space,ct);
+        ct.ThrowIfCancellationRequested();
+        File.Delete(name);
+    }
+
     public async Task CreateAsync(string path,byte[] content,CancellationToken cancel)
     {
         var target=Resolve(path);

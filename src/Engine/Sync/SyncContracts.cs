@@ -12,16 +12,16 @@ public sealed record SyncIdentity(string Space,string Device,string Lineage,long
     long Scope,SyncSettings Settings,long LastSuccess);
 public sealed record SyncLink(string Provider,string WalletId,string PeriodId,string LocalPeriod,string Alias,
     string Mode,string Unit,int Offset,string? AccountRef=null,long? Cutoff=null,bool Backup=false,
-    bool? CreditPendingAtLink=null,bool? SpendPendingAtLink=null);
+    bool? CreditPendingAtLink=null,bool? SpendPendingAtLink=null,bool Modern=false,bool ShareReading=false);
 public sealed record SyncLinkPreview(string PreviewId,long ExpiresAt,SyncLink Link,long WalletRevision,
     decimal Opening,decimal PastCredit,decimal PastSpent,int Days,bool Existing,string? First,string? Last,bool Replica,bool Matched=false,
-    string? NewProvider=null,bool Replacing=false,bool CreditPending=false,bool SpendPending=false);
+    string? NewProvider=null,bool Replacing=false,bool CreditPending=false,bool SpendPending=false,BookAmounts? Local=null,BookTotals? Supplier=null);
 public sealed record SyncPreferences(SyncIdentity? Identity,SyncLink[] Links,int Pending,SyncDevice[] Devices,bool Connected);
 public sealed record SyncDevice(string Device,string Lineage,string Alias,long UploadedAt,bool Retired=false,string? Through=null);
 public sealed record SyncExclusion(string Device,string Lineage,string Source,string First,string Last);
 public sealed record SharedValue(string Id,string Field,decimal Amount,string[] Parents,string? Through=null,decimal? Target=null);
 public sealed record AccountHint(string Site,string Kind,string User);
-public sealed record WalletOption(string WalletId,string Alias,string Mode,string Unit,int Offset,bool Matched);
+public sealed record WalletOption(string WalletId,string Alias,string Mode,string Unit,int Offset,bool Matched,bool Modern=false,BookTotals? Totals=null);
 public sealed record CloudWallet(string WalletId,string PeriodId,string Alias,string Mode,string Unit,int Offset,
     string? AccountRef,long Cutoff,long ObservedAt,decimal? Balance,string? Scale,bool CreditPending,bool SpendPending,
     SharedValue[] Values,decimal CoveredCredit=0,decimal CoveredSpend=0,AccountHint? Hint=null);

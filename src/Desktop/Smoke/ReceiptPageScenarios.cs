@@ -11,7 +11,7 @@ internal partial class Shell
         let page=0
         function show(delta){
           page+=delta
-          let first=page*10+1,last=Math.min(first+9,23)
+          let first=page*8+1,last=Math.min(first+7,23)
           cards.innerHTML=''
           for(let i=first;i<=last;i++)
             cards.innerHTML+='<article>订单号 W'+i+'<br>2020/1/2 12:00:00<br>'+
@@ -83,7 +83,7 @@ internal partial class Shell
             var cards=await OpenReceipts(JsonSerializer.SerializeToElement(new {provider,candidateId=id,history=true,
                 address="https://new.invalid/wallet",paidUnit="CNY"}));
             if(cards is not {Complete:false,Count:22,Pages:3,Credit:222.7148m} || cards.Paid["CNY"]!=1496)
-                throw new Exception("billing history, 10/10/3 cards and one pending order "+cards?.Issue);
+                throw new Exception("billing history, 8/8/7 cards and one pending order "+cards?.Issue);
             ledger.DiscardReceipts(cards.Id);
             segmentedReceipts=true;
             var first=Rules.Local(ledger.Now,480).AddMonths(-1).ToString("yyyy-MM-01");

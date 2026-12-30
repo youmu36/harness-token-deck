@@ -13,7 +13,7 @@ public sealed partial class Ledger
         lock(gate)
         {
             RequireScope(owner);
-            var allowed=SyncLinks().Select(x=>x.WalletId).ToHashSet();
+            var allowed=SyncLinks().Where(l=>!l.Modern).Select(x=>x.WalletId).ToHashSet();
             // Reading another device's published usage never authorizes publishing our own.
             if(restore!=null)allowed.Add(restore);
             allowed.Add("usage");
@@ -60,7 +60,11 @@ public sealed partial class Ledger
         });
     }
 
-    internal void ApplyPeer(SyncIdentity owner,SyncManifest m,PartRef[] changes,CancellationToken cancel,string? prices=null,string? restore=null)
+    internal bool PriceIncomplete(SyncManifest m)
+    {
+        lock(gate)return One("SELECT 1 FROM config WHERE k=$0","missing:"+PricingKey(m))!=null;
+    }
+    internal void ApplyPeer(SyncIdentity owner,SyncManifest m,PartRef[] changes,CancellationToken cancel,string? prices=null,string? restore=null,bool missingPrice=false)
     {
         Require(owner.Device!=m.Device,"不能导入本机提交");
         var header=Pack(m);
@@ -71,7 +75,7 @@ public sealed partial class Ledger
             var old=LastHead(owner,m.Device,m.Lineage);
             if(old!=null && old.Sequence>m.Sequence)return;
             Require(old==null || old.Sequence!=m.Sequence || old.CommitId==m.CommitId,"同世代存在并发发布，请复核设备");
-            var links=SyncLinks().ToDictionary(l=>l.WalletId);
+            var links=SyncLinks().Where(l=>!l.Modern).ToDictionary(l=>l.WalletId);
             var prefix=new object?[]{m.Space,m.Device,m.Lineage};
             var staged=Rows("SELECT DISTINCT path FROM sync_inbox WHERE space=$0 AND device=$1 AND lineage=$2",prefix)
                 .Select(r=>(string)r[0]!).ToHashSet();
@@ -137,6 +141,8 @@ public sealed partial class Ledger
                 cancel.ThrowIfCancellationRequested();
                 Run("INSERT OR REPLACE INTO sync_cache VALUES($0,$1,$2,$3,$4,$5)",[..prefix,file.WalletId,file.Slot,file.Path]);
             }
+            if(missingPrice)Put("missing:"+PricingKey(m),true);
+            else Run("DELETE FROM config WHERE k=$0","missing:"+PricingKey(m));
             if(prices!=null)Run("INSERT OR REPLACE INTO config VALUES($0,$1)",PricingKey(m),prices);
             if(m.Pricing==null)Run("DELETE FROM config WHERE k=$0",PricingKey(m));
             if(old?.CommitId!=m.CommitId || changes.Length>0){remoteViews.Clear();reportDays.Clear();}

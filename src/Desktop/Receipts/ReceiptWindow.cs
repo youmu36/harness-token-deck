@@ -19,10 +19,10 @@ internal partial class Shell
         var intervals=first!=null && scope.Binding.Kind=="New API"?ReceiptInterval.Months(first,scope.Through,scope.Offset):null;
         var confirmed=!scope.History || intervals!=null && args.TryGetProperty("whole",out var all) && all.GetBoolean();
         collectingReceipts=true;
-        try{return await ReadReceiptWindow(site,url,scope,intervals,confirmed);}
+        try{return await ReadReceiptWindow(site,url,scope,intervals,confirmed,args.TryGetProperty("privateWindow",out var priv) && priv.GetBoolean());}
         finally{collectingReceipts=false;}
     }
-    async Task<ReceiptReview?> ReadReceiptWindow(string site,string url,ReceiptContext scope,ReceiptInterval[]? intervals,bool confirmed)
+    async Task<ReceiptReview?> ReadReceiptWindow(string site,string url,ReceiptContext scope,ReceiptInterval[]? intervals,bool confirmed,bool privateWindow)
     {
         var isNew=scope.Binding.Kind=="New API";
         var (dialog,browser,read,retry,abort,status)=LoginControls(site);
@@ -42,7 +42,7 @@ internal partial class Shell
         {
             status.Text=kind switch
             {
-                "wallet"=>"请打开订单历史，清空搜索条件，使用每页 10 条。近期订单仅供核对。",
+                "wallet"=>"请打开订单历史，清空搜索条件，核实分页范围。近期订单仅供核对。",
                 "log"=>"登录后进入使用日志，选择充值和日期并搜索。仅全部时间可作为全期依据。",
                 "order"=>"在「我的订单」中核对全部余额订单，收集后将转到最近活动。",
                 _=>"进入「兑换」的最近活动，核对到账。不会读取兑换码或嵌入的商城。"
@@ -53,9 +53,13 @@ internal partial class Shell
             try
             {
                 var env=await environment.Value.WaitAsync(stop.Token);
-                var options=env.CreateCoreWebView2ControllerOptions();
-                options.IsInPrivateModeEnabled=true;
-                options.ProfileName="review-"+Guid.NewGuid().ToString("N");
+                var shared=!privateWindow && scope.CandidateId==null && scope.Binding.Address==site?scope.Binding.LoginProfile:null;
+                var options=shared==null?env.CreateCoreWebView2ControllerOptions():WebOptions(env,shared,true);
+                if(shared==null)
+                {
+                    options.IsInPrivateModeEnabled=true;
+                    options.ProfileName="review-"+Guid.NewGuid().ToString("N");
+                }
                 await browser.EnsureCoreWebView2Async(env,options).WaitAsync(stop.Token);
                 var web=browser.CoreWebView2!;
                 ConfigureWeb(web,site);

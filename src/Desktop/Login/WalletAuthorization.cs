@@ -111,7 +111,13 @@ internal partial class Shell
         lock(authorizationGate)
         {
             ledger.DiscardWalletPreview(id);
-            if(grants.Remove(id,out var pending) && pending.Proposal.Binding.KeyGroup==null)ReleaseGrant(pending.Proposal.Binding.Id);
+            if(grants.Remove(id,out var pending) && pending.Proposal.Binding.KeyGroup==null)
+            {
+                var binding=pending.Proposal.Binding;
+                if(binding.LoginProfile is {} profile && ledger.Remote(binding.Provider)?.LoginProfile!=profile)
+                    Dispatcher.InvokeAsync(()=>{_=QueueProfileCleanup(profile,login:true);});
+                ReleaseGrant(binding.Id);
+            }
             ScheduleGrantCleanup();
         }
     }
@@ -130,6 +136,8 @@ internal partial class Shell
             var legacy=owner==null?null:ledger.WebAccount(owner.Value.Provider);
             var result=ledger.ConfirmWallet(input);
             if(legacy!=null && ledger.WebAccount(legacy.Provider)==null)Dispatcher.InvokeAsync(()=>{_=QueueProfileCleanup(legacy.Id);});
+            if(before?.LoginProfile is {} oldProfile && ledger.Remote(before.Provider)?.LoginProfile!=oldProfile)
+                Dispatcher.InvokeAsync(()=>{_=QueueProfileCleanup(oldProfile,login:true);});
             if(before!=null && ledger.Remote(before.Provider)==null)Dispatcher.InvokeAsync(()=>ClearLoginProfile(before.Provider));
             if(owner?.Candidate is {} id)DiscardWallet(id);
             if(before is {KeyGroup:null} && ledger.Remote(before.Provider)?.Id!=before.Id)ReleaseGrant(before.Id);

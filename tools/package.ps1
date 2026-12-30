@@ -2,6 +2,7 @@
 param([Parameter(Mandatory)][string]$Payload,[Parameter(Mandatory)][string]$Lab,[Parameter(Mandatory)][string]$Name,[Parameter(Mandatory)][string]$Version)
 $ErrorActionPreference='Stop'
 $compiler=@($env:HTD_MAKENSIS,(Get-Command makensis.exe -ErrorAction SilentlyContinue).Source,
+    (Join-Path $PWD ".verify/compiler/makensis.exe"),
     "$env:LOCALAPPDATA\tauri\NSIS\makensis.exe","${env:ProgramFiles(x86)}\NSIS\makensis.exe","$env:ProgramFiles\NSIS\makensis.exe") |
     Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1
 if (!$compiler) { throw '需要 NSIS 3，或设置 HTD_MAKENSIS 指向 makensis.exe' }

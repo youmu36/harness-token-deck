@@ -23,6 +23,21 @@ internal static class SyncValidation
         return (parts[0],parts[1],sequence,parts[3]);
     }
 
+    internal static void WalletIdentity(CloudWallet wallet,long now)
+    {
+        Require(ValidId(wallet.WalletId) && ValidId(wallet.PeriodId) && ValidAlias(wallet.Alias) &&
+            wallet.Mode is "remote" or "local" && wallet.Unit is "CNY" or "USD" &&
+            wallet.Offset is >=-720 and <=840 && wallet.Offset%15==0 && wallet.ObservedAt>=0 && wallet.ObservedAt<=now+300000 &&
+            (wallet.Mode=="remote"?ValidId(wallet.AccountRef) && wallet.Cutoff>=0 && wallet.Cutoff<=now+300000:
+                wallet.AccountRef==null && wallet.Balance==null && wallet.Scale==null) &&
+            (wallet.Balance==null?wallet.ObservedAt==0:wallet.ObservedAt>=wallet.Cutoff) &&
+            (wallet.Scale==null || decimal.TryParse(wallet.Scale,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var scale) && scale>0),"钱包标识、模式或读数异常");
+        if(wallet.Hint is {} hint)
+            Require(wallet.Mode=="remote" && hint.Kind is "New API" or "sub2api 账户" &&
+                hint.User is {Length:>0 and <=20} && hint.User.All(char.IsAsciiDigit) && hint.User.Any(c=>c!='0') &&
+                hint.Site is {Length:>0 and <=512} && Ledger.Site(hint.Kind,hint.Site)==hint.Site,"站点配对标识异常");
+    }
+
     internal static void Manifest(SyncManifest m,string space,string path,long now)
     {
         Require(m.Schema is >=1 and <=SyncFormat.Schema && (m.Schema>=2 || m.Pricing==null),"同步格式不支持，请升级客户端");
@@ -36,17 +51,7 @@ internal static class SyncValidation
             m.Files.GroupBy(f=>(f.WalletId,f.Month)).All(g=>g.Count()==1 || g.All(f=>f.Segment!=null)),"同步索引重复或过大");
         foreach(var wallet in m.Wallets)
         {
-            Require(ValidId(wallet.WalletId) && ValidId(wallet.PeriodId) && ValidAlias(wallet.Alias) &&
-                wallet.Mode is "remote" or "local" && wallet.Unit is "CNY" or "USD" &&
-                wallet.Offset is >=-720 and <=840 && wallet.Offset%15==0 && wallet.ObservedAt>=0 && wallet.ObservedAt<=now+300000 &&
-                (wallet.Mode=="remote"?ValidId(wallet.AccountRef) && wallet.Cutoff>=0 && wallet.Cutoff<=now+300000:
-                    wallet.AccountRef==null && wallet.Balance==null && wallet.Scale==null) &&
-                (wallet.Balance==null?wallet.ObservedAt==0:wallet.ObservedAt>=wallet.Cutoff) &&
-                (wallet.Scale==null || decimal.TryParse(wallet.Scale,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var scale) && scale>0),"钱包标识、模式或读数异常");
-            if(wallet.Hint is {} hint)
-                Require(wallet.Mode=="remote" && hint.Kind is "New API" or "sub2api 账户" &&
-                    hint.User is {Length:>0 and <=20} && hint.User.All(char.IsAsciiDigit) && hint.User.Any(c=>c!='0') &&
-                    hint.Site is {Length:>0 and <=512} && Ledger.Site(hint.Kind,hint.Site)==hint.Site,"站点配对标识异常");
+            WalletIdentity(wallet,now);
             Require(wallet.CoveredCredit>=0 && wallet.CoveredSpend>=0 && wallet.Values is {Length:>0 and <=4096} &&
                 wallet.Values.All(x=>x!=null) && wallet.Values.DistinctBy(x=>x.Id).Count()==wallet.Values.Length,"共享金额版本异常");
             foreach(var field in wallet.Values)

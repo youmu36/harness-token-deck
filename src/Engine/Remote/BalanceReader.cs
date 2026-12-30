@@ -8,6 +8,18 @@ namespace Deck;
 
 public sealed partial class RemoteClient
 {
+    readonly System.Collections.Concurrent.ConcurrentDictionary<string,(decimal Scale,long Until)> units=[];
+    async Task<decimal> UnitScale(Binding account,CancellationToken ct)
+    {
+        if(units.TryGetValue(account.Address,out var cached) && cached.Until>Environment.TickCount64)return cached.Scale;
+        var status=await Read(account,"/api/status",false,ct);
+        Require(status.GetProperty("success").GetBoolean());
+        var scale=status.GetProperty("data").GetProperty("quota_per_unit").GetDecimal();
+        Require(scale>0);
+        units[account.Address]=(scale,Environment.TickCount64+120000);
+        return scale;
+    }
+
     public Task<Reading> QueryCandidate(Binding account,string authorization,CancellationToken cancel)
     {
         Require(!string.IsNullOrWhiteSpace(authorization),"请提供账户授权");
@@ -21,10 +33,7 @@ public sealed partial class RemoteClient
         var ct=timeout.Token;
         if(account.Kind=="New API")
         {
-            var status=await Read(account,"/api/status",false,ct);
-            Require(status.GetProperty("success").GetBoolean());
-            var scale=status.GetProperty("data").GetProperty("quota_per_unit").GetDecimal();
-            Require(scale>0);
+            var scale=await UnitScale(account,ct);
             var data=await Read(account,"/api/user/self",true,ct);
             var user=Data(data);
             Require(user.GetProperty("id").GetRawText()==account.User,"账户身份不符，请重新登录");
@@ -39,6 +48,7 @@ public sealed partial class RemoteClient
             var profile=SubData(await Read(account,"/api/v1/auth/me",true,ct));
             Require(account.Currency=="USD");
             long? id=profile.TryGetProperty("id",out var who) && who.TryGetInt64(out var n) && n>0?n:null;
+            Require(account.Last?.AccountId==null || account.Last.AccountId==id,"账户身份已改变，请重新绑定");
             if(Text(profile,"status") is string state)Require(state=="active","账户已停用");
             return new(0,profile.GetProperty("balance").GetDecimal(),AccountId:id);
         }

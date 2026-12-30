@@ -37,7 +37,7 @@ internal partial class Shell
             _=>new("failed",message)
         };
     }
-    async Task<LoginResult> StartLogin(string provider,string host,string kind,int request)
+    async Task<LoginResult> StartLogin(string provider,string host,string kind,int request,string? profileMode=null)
     {
         if(loggingIn)
         {
@@ -50,7 +50,7 @@ internal partial class Shell
         {
             await Task.Yield();
             Rules.Require(kind is "New API" or "sub2api 账户","此站点不支持网页登录");
-            return await WebLogin(provider,host,kind,Progress);
+            return await WebLogin(provider,host,kind,Progress,profileMode);
         }
         catch(Exception ex){return LoginFailure(ex);}
         finally{loggingIn=false;loginWindow=null;}

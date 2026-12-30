@@ -87,7 +87,7 @@ public sealed partial class Ledger
     }
     public SyncConflict[] SyncConflicts()
     {
-        lock(gate)return SyncLinks().SelectMany(link=>
+        lock(gate)return SyncLinks().Where(l=>!l.Modern).SelectMany(link=>
         {
             var nodes=SharedValues(link.WalletId);
             return SharedFields.Select(f=>SharedMerge.Resolve(link.WalletId,f,nodes).Conflict).OfType<SyncConflict>();

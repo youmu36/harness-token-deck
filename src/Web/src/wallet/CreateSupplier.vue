@@ -25,17 +25,12 @@ async function create() {
         </select></label>
       </div>
       <details>
-        <summary>已有余额和历史金额（选填）</summary>
-        <div class="fields">
-          <label>历史充值<input v-model.trim="opening.credit" inputmode="decimal" pattern="[0-9]*\.?[0-9]+" maxlength="36" placeholder="默认 0" /></label>
-          <label>历史消费<input v-model.trim="opening.spent" inputmode="decimal" pattern="[0-9]*\.?[0-9]+" maxlength="36" placeholder="默认 0" /></label>
-          <label>当前余额<input v-model.trim="opening.amount" inputmode="decimal" pattern="-?[0-9]*\.?[0-9]+" maxlength="36" placeholder="历史充值减历史消费" /></label>
-        </div>
-        <small>只影响本地期初。余额留空时按历史充值减历史消费计算，开账后仍可更正。</small>
+        <summary>期初余额（选填）</summary>
+        <label>当前余额<input v-model.trim="opening.amount" inputmode="decimal" pattern="-?[0-9]*\.?[0-9]+" maxlength="36" placeholder="默认 0" /></label>
       </details>
       <div class="review stack">
         <label class="check"><input type="checkbox" v-model="connect" />开账后继续绑定远程账户</label>
-        <small v-if="connect">下一步核对站点余额和历史。取消绑定会保留本地钱包。</small>
+        <small v-if="connect">下一步核对站点余额。取消绑定会保留本地钱包。</small>
         <small v-else>先用本地钱包记账，之后可在供应商或钱包详情绑定远程账户。</small>
       </div>
       <div class="spread">

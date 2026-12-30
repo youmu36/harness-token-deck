@@ -8,6 +8,13 @@ public sealed partial class Ledger
     readonly Dictionary<string,WalletDraft> walletDrafts=[];
     const string StaleWallet="预览已过期或账目已变化，请重新预览";
 
+    bool ReplicaMatches(WalletPeriod state,string account)
+    {
+        if(!state.Replica || ActiveLink(state) is not {} link)return false;
+        var remote=DiscoverWallets().SingleOrDefault(w=>w.WalletId==link.WalletId);
+        return remote?.Hint is {} hint && remote.Offset==Settings.Offset && remote.Unit==state.Unit &&
+            Pack(new[]{hint.Site,hint.Kind,hint.User,state.Unit})==account;
+    }
     public WalletCandidate StageWallet(BindingProposal proposal,Reading reading)
     {
         lock(gate)
@@ -20,7 +27,7 @@ public sealed partial class Ledger
             Require(reading.At<=Now && reading.At>Now-300000 && reading.Used is not <0 && reading.Scale is not <=0 &&
                 reading.Recharged is not <0,"请重新获取有效余额");
             var account=AccountRef(b,reading);
-            var renew=state.Remote && state.Account==account;
+            var renew=state.Remote && (state.Account==account || ReplicaMatches(state,account));
             PruneWalletDrafts();
             Require(candidates.Count<16,"请先关闭其他绑定窗口");
             var user=b.User??reading.AccountId?.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -97,7 +104,7 @@ public sealed partial class Ledger
                 (Remote(provider)?.Id??"")==c.Proposal.Previous,StaleWallet);
             var at=c.Reading.At;
             Require(at>state.Start && (state.Data.Last==null || at>=state.Data.Last.At),StaleWallet);
-            var renew=state.Remote && state.Account==c.Account;
+            var renew=state.Remote && (state.Account==c.Account || ReplicaMatches(state,c.Account));
             Require(renew==c.View.Renew,StaleWallet);
             var before=BalanceValue(provider).Amount;
             var confirmed=renew?null:credit is {Choice:"auto",EvidenceSetId:string evidence,Value:null}

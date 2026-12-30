@@ -37,6 +37,7 @@ public sealed partial class Ledger
         PRAGMA user_version=112;
         """;
     const string ClearSyncState="""
+        DELETE FROM book_file;
         DELETE FROM sync_identity; DELETE FROM sync_link; DELETE FROM sync_dirty; DELETE FROM sync_outbox;
         DELETE FROM sync_sent_day; DELETE FROM sync_part; DELETE FROM sync_inbox; DELETE FROM sync_cache; DELETE FROM sync_heads; DELETE FROM sync_peer_day; DELETE FROM sync_peer_state;
         DELETE FROM sync_shared; DELETE FROM sync_retired; DELETE FROM sync_exclusion;

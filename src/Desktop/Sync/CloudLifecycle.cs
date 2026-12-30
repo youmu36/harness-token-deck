@@ -43,7 +43,7 @@ internal partial class Shell
         syncTimer=timer=new Timer(_=>Dispatcher.InvokeAsync(()=>
         {
             if(closing || timer!=syncTimer || ledger.Identity?.Space!=owner.Space)return;
-            if(choosingCloud || syncTask is {IsCompleted:false} || !pull && !ledger.ReadyForPeriodicSync())
+            if(choosingCloud || syncTask is {IsCompleted:false} || !pull && !ledger.ReadyForPeriodicSync() && !ledger.SyncLinks().Any(l=>l.Modern))
             {
                 timer!.Change(TimeSpan.FromMinutes(1),Timeout.InfiniteTimeSpan);
                 return;
@@ -75,9 +75,9 @@ internal partial class Shell
         InvalidDataException e=>e.Message,
         _=>"未能完整核对同步数据，已保留上一版，请检查网络和同步目录"
     };
-    string StartSync(bool pullOnly=false,TimeSpan? timeout=null,bool periodic=false,string? restore=null)
+    string StartSync(bool pullOnly=false,TimeSpan? timeout=null,bool periodic=false,string? restore=null,string? management=null,string? selection=null,string? preview=null,string? actionId=null)
     {
-        if(syncTask is {IsCompleted:false})return syncJob!;
+        Require(syncTask is not {IsCompleted:false},"请等待当前同步结束或先取消");
         var owner=ledger.Identity??throw new InvalidDataException("请先连接 OneDrive");
         var id=syncJob=Guid.NewGuid().ToString("N");
         syncIssue=null;
@@ -89,7 +89,7 @@ internal partial class Shell
             if(blockCloudForTest)await Task.Delay(Timeout.Infinite,lifetime.Token);
 #endif
             var store=await OpenCloud(owner,lifetime.Token);
-            return await new SyncCoordinator(ledger,store,owner,periodic,restore).RunAsync(lifetime.Token,pullOnly);
+            return await new SyncCoordinator(ledger,store,owner,periodic,restore,management,selection,preview,actionId).RunAsync(lifetime.Token,pullOnly);
         },lifetime.Token);
         jobs.Add(job);
         Post(new {cloud=new {jobId=id,busy=true}});
@@ -100,7 +100,7 @@ internal partial class Shell
     {
         SyncResult? result=null;
         string? issue=null;
-        try{result=await job;}
+        try{result=await job;issue=result.Issue;}
         catch(SyncDeferredException)
         {
             if(syncTask==job && !closing)syncTimer?.Change(TimeSpan.FromMinutes(1),Timeout.InfiniteTimeSpan);

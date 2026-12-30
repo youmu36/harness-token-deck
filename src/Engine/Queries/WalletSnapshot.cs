@@ -8,7 +8,7 @@ public record WalletSnapshot(string ProviderId,string PeriodId,string Mode,strin
     Wallet Wallet,PeriodOption[] Periods,decimal Pending,decimal? Estimate,decimal? Actual,decimal? Difference,
     string Basis,Dictionary<string,decimal> PaidByUnit,ReceiptStatus? Receipts,bool Linked=false,
     string? CalibrationDay=null,decimal Recalculated=0,int Conflicts=0,int PartialDays=0,
-    bool CreditConflict=false,bool SpendConflict=false,bool SyncPending=false,decimal PaymentRate=1,string? PaymentCurrency=null);
+    bool CreditConflict=false,bool SpendConflict=false,bool SyncPending=false,decimal PaymentRate=1,string? PaymentCurrency=null,bool Modern=false);
 
 public sealed partial class Ledger
 {
@@ -41,7 +41,7 @@ public sealed partial class Ledger
     Wallet DisplayWallet(WalletPeriod state,Wallet local,CancellationToken cancel)
     {
         if(!state.Remote)return state.Data.Frozen??Combined(state.Provider,local);
-        if(SharedRemote(state,cancel)?.Total is {} shared)return SharedWallet(shared,shared.Balance??state.Data.Last!.Balance);
+        if((SharedRemote(state,cancel)?.Total??Stopped(state)) is {} shared)return SharedWallet(shared,shared.Balance??state.Data.Last!.Balance);
         var t=ReadTotals(state,cancel);
         return new(0,t.PastCredit,t.PastSpent,t.TotalCredit-t.PastCredit,t.Gift,t.TotalSpent-t.PastSpent,
             Missing:t.Missing,ObservedBalance:state.Data.Last!.Balance);
@@ -56,7 +56,7 @@ public sealed partial class Ledger
             var wallet=DisplayWallet(p,WalletOf(provider),cancel);
             var last=p.Data.Last;
             var link=ActiveLink(p);
-            var peer=SharedRemote(p,cancel)?.Total;
+            var peer=SharedRemote(p,cancel)?.Total??Stopped(p);
             var copy=link is {Mode:"local"}?Imported(provider):null;
             var baseline=p.Remote?Unpack<Baseline>(One("SELECT data FROM wallet_baseline WHERE period=$0",p.Id)):null;
             var periods=OptionsFor(provider,cancel);
@@ -85,7 +85,7 @@ public sealed partial class Ledger
                 peer?.Paid??t?.Paid??localPaid,p.Remote && !p.Replica?RecentStatus(provider):null,
                 link!=null,copy?.Through,copy?.Recalculated??0,peer?.Conflicts??copy?.Conflicts??0,
                 peer?.PartialDays??0,peer?.CreditConflict??false,peer?.SpendConflict??false,link!=null && HasSyncPending,
-                p.Data.PaymentRate,p.Data.PaymentCurrency??p.Unit);
+                p.Data.PaymentRate,p.Data.PaymentCurrency??p.Unit,link?.Modern==true);
         }
     }
 }

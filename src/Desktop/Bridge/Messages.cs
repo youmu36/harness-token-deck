@@ -53,7 +53,7 @@ internal partial class Shell
                     answer=await FactorCommands(method,a);break;
                 case "groupKey" or "webLogin" or "unbind" or "changeState" or "bind":
                     answer=await AccountCommands(method,a);break;
-                case "syncConnect" or "syncDisconnect" or "syncSettings" or "syncStart" or "syncCancel" or "syncDisable"
+                case "syncAction" or "syncManage" or "syncReadBook" or "syncPlan" or "syncMigrate" or "syncConnect" or "syncDisconnect" or "syncSettings" or "syncStart" or "syncCancel" or "syncDisable"
                     or "syncConfirmLink" or "syncUpgradeBackup" or "syncImportPricing" or "syncConfirmBalance" or "syncResolve" or "syncRetire" or "syncExclude":
                     answer=await CloudCommand(method,a);break;
                 case "receiptStart":

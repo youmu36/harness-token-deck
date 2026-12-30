@@ -83,15 +83,17 @@ public sealed partial class RemoteClient
         request.Headers.Add("New-Api-User",grant.User);
     }
 
-    async Task VerifyNewOwner(NewGrant grant,CancellationToken cancel)
+    async Task<JsonElement> VerifyNewOwner(NewGrant grant,CancellationToken cancel)
     {
         using var timeout=TimeoutFor(cancel);
         using var request=new HttpRequestMessage(HttpMethod.Get,grant.Origin+"/api/user/self");
         AuthorizeNew(request,grant);
-        var profile=Data(await SendJson(request,timeout.Token,1024*1024));
+        var result=await SendJson(request,timeout.Token,1024*1024);
+        var profile=Data(result);
         Require(profile.GetProperty("id").GetRawText()==grant.User,"登录与个人资料的账户身份不一致，未保存授权");
         Require(!profile.TryGetProperty("status",out var status) || status.GetInt32()==1,"账户已停用");
         cancel.ThrowIfCancellationRequested();
+        return result;
     }
 
     public async Task<(string User,string Grant)> CompleteNewApiWebLogin(string address,JsonElement data,string? session,
@@ -104,7 +106,7 @@ public sealed partial class RemoteClient
         return (grant.User,NewEnvelope+Ledger.Pack(grant));
     }
 
-    async Task<string> RenewNew(Binding account,string raw,CancellationToken cancel)
+    async Task<Renewal> RenewNew(Binding account,string raw,CancellationToken cancel)
     {
         var grant=Decode(account,raw);
         Require(!string.IsNullOrEmpty(grant.Refresh),NewLoginRequired);
@@ -114,7 +116,6 @@ public sealed partial class RemoteClient
         var updated=GrantFor(grant.Origin,data,jar,grant);
         Require(updated.User==grant.User && updated.Access!=null && updated.Refresh!=null &&
             (grant.SessionId==null || updated.SessionId==grant.SessionId) && ValidExpiry(updated.Expires),NewLoginRequired);
-        await VerifyNewOwner(updated,cancel);
-        return NewEnvelope+Ledger.Pack(updated);
+        return new(NewEnvelope+Ledger.Pack(updated),await VerifyNewOwner(updated,cancel));
     }
 }

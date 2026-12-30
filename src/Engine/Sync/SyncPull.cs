@@ -38,16 +38,21 @@ internal sealed class SyncPull(Ledger ledger,ISyncStore store,string? restore)
         head.CheckHistory(known?.Sequence??0,known?.CommitId);
         if(known?.Sequence>head.Sequence)return false;
         var path=ManifestPath(device,lineage,head.Sequence,head.Id);
-        var manifest=known?.CommitId==head.Id?known:Decode<SyncManifest>(await store.ReadAsync(path,cancel));
-        if(known?.CommitId!=head.Id)
+        var manifest=known?.CommitId==head.Id && !ledger.PriceIncomplete(known)?known:Decode<SyncManifest>(await store.ReadAsync(path,cancel));
+        if(known?.CommitId!=head.Id || ledger.PriceIncomplete(known))
         {
             Manifest(manifest,owner.Space,path,ledger.Now);
             head.CheckParent(manifest,known);
-            if(known!=null)ValidateReplacement(known,manifest);
+            if(known!=null)
+            {
+                ValidateReplacement(known,manifest);
+                if(known.CommitId==manifest.CommitId)
+                    Require(Ledger.Pack(known)==Ledger.Pack(manifest with {Pricing=known.Pricing}),"旧清单发生变化");
+            }
         }
         else Require(known.Sequence==head.Sequence,"重复使用的提交标识");
         var needed=ledger.NeededParts(owner,manifest,restore);
-        if(known?.CommitId==manifest.CommitId && needed.Length==0)return false;
+        if(known?.CommitId==manifest.CommitId && needed.Length==0 && !ledger.PriceIncomplete(known))return false;
         var staged=ledger.StagedParts(owner,manifest,needed);
         foreach(var file in needed)
         {
@@ -63,20 +68,29 @@ internal sealed class SyncPull(Ledger ledger,ISyncStore store,string? restore)
         string? prices=null;
         if(manifest.Pricing is {} snapshot && snapshot.Id!=known?.Pricing?.Id)
         {
-            var rows=new List<PriceLine>();
-            int? offset=null;
-            for(int i=0;i<snapshot.Bytes.Length;i++)
+            try
             {
-                ledger.RequireScope(owner);
-                var bytes=await store.ReadAsync(PricingPart.PathFor(device,lineage,snapshot.Id,i),cancel);
-                Require(bytes.Length==snapshot.Bytes[i],"计价快照长度不符");
-                var part=Decode<PricingPart>(bytes);
-                offset??=part.Offset;
-                Require(part.Space==owner.Space && part.Device==device && part.Lineage==lineage && part.Id==snapshot.Id &&
-                    part.Page==i && part.Offset==offset && part.Rows is {Length:>0 and <=1500},"计价快照范围不符");
-                rows.AddRange(part.Rows);
+                var rows=new List<PriceLine>();
+                int? offset=null;
+                for(int i=0;i<snapshot.Bytes.Length;i++)
+                {
+                    ledger.RequireScope(owner);
+                    var bytes=await store.ReadAsync(PricingPart.PathFor(device,lineage,snapshot.Id,i),cancel);
+                    Require(bytes.Length==snapshot.Bytes[i],"计价快照长度不符");
+                    var part=Decode<PricingPart>(bytes);
+                    offset??=part.Offset;
+                    Require(part.Space==owner.Space && part.Device==device && part.Lineage==lineage && part.Id==snapshot.Id &&
+                        part.Page==i && part.Offset==offset && part.Rows is {Length:>0 and <=1500},"计价快照范围不符");
+                    rows.AddRange(part.Rows);
+                }
+                prices=Ledger.Pack(PricingPart.Assemble(offset!.Value,rows));
             }
-            prices=Ledger.Pack(PricingPart.Assemble(offset!.Value,rows));
+            catch(Exception ex) when(ex is FileNotFoundException or DirectoryNotFoundException or InvalidDataException)
+            {
+                ledger.ApplyPeer(owner,manifest with {Pricing=known?.Pricing},needed,cancel,null,restore,true);
+                if(restore!=null)return true;
+                throw new InvalidDataException("钱包已接收，计价分片不完整，保留上次计价版本");
+            }
         }
         ledger.ApplyPeer(owner,manifest,needed,cancel,prices,restore);
         return true;

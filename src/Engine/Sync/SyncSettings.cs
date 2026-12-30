@@ -44,7 +44,7 @@ public sealed partial class Ledger
             var owner=Identity;
             if(owner==null)return new(null,[],0,[],false);
             var devices=Devices(owner);
-            return new(owner,SyncLinks(),(int)(long)One("SELECT count(*) FROM sync_dirty WHERE space=$0",syncSpace)!,devices,true);
+            return new(owner,SyncLinks(),(int)(long)One("SELECT count(*) FROM sync_dirty WHERE space=$0",syncSpace)!+SyncLinks().Count(PendingBook),devices,true);
         }
     }
     public SyncExclusion[] Exclusions()
@@ -84,6 +84,7 @@ public sealed partial class Ledger
         {
             Write(()=>
             {
+                foreach(var link in SyncLinks())PreserveRemote(link.Provider);
                 ClearScope();
                 Run("DELETE FROM config WHERE k='active-sync'");
                 Run("DELETE FROM sync_link WHERE space=$0; DELETE FROM sync_dirty WHERE space=$0",syncSpace);
@@ -131,7 +132,7 @@ public sealed partial class Ledger
             if(next.DailyUsage && (!before.DailyUsage || next.Models!=before.Models || next.ReportGroups!=before.ReportGroups || next.Unassigned!=before.Unassigned))MarkAll(UsageLink());
             if(!next.DailyUsage)Run("DELETE FROM sync_dirty WHERE space=$0 AND wallet='usage'",syncSpace);
             if(next.Models!=current.Settings.Models)
-                foreach(var link in SyncLinks())MarkAll(link);
+                foreach(var link in SyncLinks().Where(l=>!l.Modern))MarkAll(link);
             if(next.Models!=current.Settings.Models && current.Settings.Unassigned && next.Unassigned)MarkAll(UnassignedLink());
             if(next.Unassigned!=current.Settings.Unassigned)
             {
@@ -154,6 +155,7 @@ public sealed partial class Ledger
     }
     SyncLink UsageLink()=>new("","usage","all","","已归属用量","usage","",Settings.Offset);
     SyncLink UnassignedLink()=>new("","unassigned","all","","未归属","usage","",Settings.Offset);
+    bool NeedsMappingReview(string wallet)=>One("SELECT 1 FROM config WHERE k=$0","sync:review:"+syncSpace+":"+wallet)!=null;
     void MarkSync(string wallet,string month)=>Run("INSERT OR REPLACE INTO sync_dirty(space,wallet,month) VALUES($0,$1,$2)",syncSpace,wallet,month);
     void MarkAll(SyncLink link,string? space=null)
     {
@@ -173,7 +175,7 @@ public sealed partial class Ledger
 
     void SyncWalletChanged(string provider)
     {
-        if(syncSpace!=null && One("SELECT 1 FROM sync_link WHERE space=$0 AND provider=$1",syncSpace,provider)!=null)
+        if(syncSpace!=null && One("SELECT 1 FROM sync_link WHERE space=$0 AND provider=$1 AND NOT coalesce(json_extract(data,'$.modern'),0)",syncSpace,provider)!=null)
             MarkSync("","state");
     }
     void SyncDayChanged(string period,string day)
@@ -182,7 +184,7 @@ public sealed partial class Ledger
         if(syncSpace==null)return;
         Run("""
             INSERT OR REPLACE INTO sync_dirty(space,wallet,month)
-            SELECT space,wallet,$2 FROM sync_link WHERE space=$0 AND localPeriod=$1
+            SELECT space,wallet,$2 FROM sync_link WHERE space=$0 AND localPeriod=$1 AND NOT coalesce(json_extract(data,'$.modern'),0)
             """,syncSpace,period,day[..7]);
     }
     void SyncPublication(string today,bool complete)
@@ -198,13 +200,13 @@ public sealed partial class Ledger
         Run("""
             INSERT OR REPLACE INTO sync_dirty(space,wallet,month)
             SELECT DISTINCT l.space,l.wallet,substr(s.day,1,7) FROM staged s JOIN sync_link l ON l.provider=s.provider
-            WHERE s.hour=-1 AND l.space=$0
+            WHERE s.hour=-1 AND l.space=$0 AND NOT coalesce(json_extract(l.data,'$.modern'),0)
             """,syncSpace);
         if(complete)Run("""
             INSERT OR REPLACE INTO sync_dirty(space,wallet,month)
             SELECT DISTINCT l.space,l.wallet,substr(p.day,1,7) FROM progress p JOIN published u USING(day)
             JOIN sync_link l ON l.provider=u.provider
-            WHERE l.space=$0 AND p.official=0 AND p.day<$1 AND u.hour=-1
+            WHERE l.space=$0 AND NOT coalesce(json_extract(l.data,'$.modern'),0) AND p.official=0 AND p.day<$1 AND u.hour=-1
             """,syncSpace,today);
         var settings=SyncOwner().Settings;
         if(settings.DailyUsage || settings.Unassigned)Run("""

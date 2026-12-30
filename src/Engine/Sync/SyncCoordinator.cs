@@ -4,16 +4,22 @@ using static Deck.SyncValidation;
 
 namespace Deck;
 
-public sealed class SyncCoordinator(Ledger ledger,ISyncStore store,SyncIdentity? authorized=null,bool periodic=false,string? restore=null)
+public sealed partial class SyncCoordinator(Ledger ledger,ISyncStore store,SyncIdentity? authorized=null,bool periodic=false,string? restore=null,string? management=null,string? selection=null,string? preview=null,string? actionId=null)
 {
     readonly object gate=new();
     Task<SyncResult>? running;
+    bool reading;
 
     public Task<SyncResult> RunAsync(CancellationToken cancel=default,bool pullOnly=false)
     {
         lock(gate)
         {
-            if(running is {IsCompleted:false})return running;
+            if(running is {IsCompleted:false})
+            {
+                Require(reading==pullOnly,"同步方向不同，请等待当前任务完成或取消");
+                return running;
+            }
+            reading=pullOnly;
             return running=Task.Run(()=>Execute(cancel,pullOnly),cancel);
         }
     }
@@ -23,19 +29,84 @@ public sealed class SyncCoordinator(Ledger ledger,ISyncStore store,SyncIdentity?
         var owner=ledger.Identity??throw new InvalidDataException("尚未连接云同步");
         if(authorized!=null)ledger.RequireScope(authorized);
         Require(restore==null || pullOnly && ValidId(restore),"恢复钱包只能拉取");
-        if(periodic && !ledger.ReadyForPeriodicSync())throw new SyncDeferredException();
-        if(!pullOnly)ledger.Summarize(cancel);
-        ledger.RequireScope(owner);
-        ledger.DropOrphanParts(owner);
-        // Capture offline proposals before importing the peers they have not seen yet.
-        ledger.PrepareShared(owner);
         var commits=await CommitIndex.Read(ledger,store,owner,cancel);
         commits.Remove((owner.Device,owner.Lineage),out var local);
-        owner=await CheckLocal(owner,local,cancel);
+        string? issue=null;
+        if(!pullOnly)owner=await CheckLocal(owner,local,cancel);
+        else
+        {
+            try
+            {
+                local?.CheckHistory(owner.Sequence,owner.Head);
+                if(local==null && owner.Sequence>0 || local!=null && local.Sequence<owner.Sequence)
+                    issue="本机发布链不完整，已仅拉取其他来源，暂停写入";
+                else if(ledger.WithdrawnCommit(owner)!=null && local!=null)
+                    owner=await CheckLocal(owner,local,cancel);
+            }
+            catch(Exception ex) when(ex is IOException or InvalidDataException){issue="本机提交待核对，仅拉取其他来源";}
+        }
+        CloudAction? action=null;
+        if(actionId!=null)
+        {
+            Require(!pullOnly && preview==null && management==null && !periodic);
+            var localIndex=local;
+            Require(localIndex?.Sequence==owner.Sequence && localIndex.Id==owner.Head && !localIndex.Forked,
+                "云端提交已变化，请重新预览");
+            var prepared=ledger.StartAction(owner,actionId);
+            owner=prepared.Owner;
+            action=prepared.Action;
+            if(action.Operation=="clean")
+            {
+                var cleaned=await CleanupParts(owner,prepared.Files,cancel);
+                return new(0,0,0,0,ledger.SyncStatus().Pending,owner.LastSuccess,
+                    owner.Settings.Transport=="folder"?$"已提交 {cleaned} 项清理到本机 OneDrive 目录":$"已处理 {cleaned} 个孤立分片");
+            }
+        }
+        var deferred=periodic && !ledger.ReadyForPeriodicSync();
+        if(deferred && !ledger.SyncLinks().Any(l=>l.Modern))throw new SyncDeferredException();
+        var (received,failed)=await PullBooks(owner,cancel);
+        ledger.RequireScope(owner);
+        if(preview!=null)ledger.CheckPlan(preview,selection);
+        if(management!=null)
+        {
+            Require(!pullOnly);
+            var selected=ledger.ConfirmSupplier(owner,management);
+            Require(!failed.Contains(selected.Wallet.WalletId),"请先核对不完整的钱包");
+            var writes=ledger.HavePacket(owner,selected.Wallet.WalletId,selected.Id)?0:await PublishBook(owner,selected,cancel);
+            ledger.MarkSyncSuccess(owner);
+            return new(writes,received,0,0,ledger.SyncStatus().Pending,ledger.Now,null);
+        }
+        int uploaded=0;
+        if(!pullOnly && selection!="reports" && action==null)
+        {
+            foreach(var link in ledger.SyncLinks().Where(l=>l.Modern && !failed.Contains(l.WalletId) &&
+                (selection==null || selection=="wallets" || selection==l.WalletId)))
+            {
+                try
+                {
+                    if(ledger.FreezeBook(owner,link) is {} packet)uploaded+=await PublishBook(owner,packet,cancel);
+                }
+                catch(Exception ex) when(ex is InvalidDataException or IOException or OverflowException)
+                {
+                    failed.Add(link.WalletId);
+                }
+            }
+        }
+        if(failed.Count>0)issue=$"{failed.Count} 个钱包版本待核对，已保留最近完整快照";
+        if(selection!=null && selection!="reports" || restore!=null && ledger.SupplierBook(restore)!=null)
+        {
+            ledger.MarkSyncSuccess(owner);
+            return new(uploaded,received,0,failed.Count,ledger.SyncStatus().Pending,ledger.Now,issue);
+        }
+        if(deferred)throw new SyncDeferredException();
+        if(!pullOnly)ledger.Summarize(cancel);
+        ledger.RequireScope(owner);
+        if(!pullOnly)ledger.DropOrphanParts(owner);
+        // Capture offline proposals before importing the peers they have not seen yet.
+        if(!pullOnly)ledger.PrepareShared(owner);
         var (downloaded,skipped)=await new SyncPull(ledger,store,restore).Read(owner,commits,cancel);
         if(!pullOnly)ledger.RepairOpenings(owner);
-        int uploaded=0;
-        var frozen=pullOnly?null:ledger.FreezeSync(owner,cancel,periodic);
+        var frozen=pullOnly?null:ledger.FreezeSync(owner,cancel,periodic,action);
         if(frozen!=null && frozen.Manifest.CommitId==local?.Id)
         {
             // Recovery after a lost acknowledgement only needs the already visible manifest.
@@ -67,7 +138,7 @@ public sealed class SyncCoordinator(Ledger ledger,ISyncStore store,SyncIdentity?
         }
         else ledger.MarkSyncSuccess(owner);
         var status=ledger.SyncStatus();
-        return new(uploaded,downloaded,skipped,ledger.SyncConflicts().Length,status.Pending,status.Identity!.LastSuccess,null);
+        return new(uploaded,downloaded+received,skipped,ledger.SyncConflicts().Length,status.Pending,status.Identity!.LastSuccess,issue);
     }
 
     async Task<SyncIdentity> CheckLocal(SyncIdentity owner,CommitIndex? head,CancellationToken ct)

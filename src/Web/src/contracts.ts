@@ -132,6 +132,7 @@ export type WalletSnapshot = {
   cutoff:number
   creditPending:boolean
   spendPending:boolean
+  modern:boolean
   paymentRate:string
   paymentCurrency:string
   paidUnit:string|null

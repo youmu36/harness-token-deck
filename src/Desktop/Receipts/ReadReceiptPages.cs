@@ -5,7 +5,7 @@ namespace Deck;
 
 internal partial class Shell
 {
-    sealed record PageSnapshot(int Page,int? Total,bool More,bool Matches,bool Unrestricted,PageLine[] Rows,int? PageCount);
+    sealed record PageSnapshot(int Page,int? Total,bool More,bool Matches,bool Unrestricted,PageLine[] Rows,int? PageCount,int? Start);
     static string ReadPageSource()
     {
         using var stream=typeof(Shell).Assembly.GetManifestResourceStream("Deck.ReadReceiptPage.js")!;
@@ -41,16 +41,22 @@ internal partial class Shell
         if(kind=="log")await Task.Delay(600,cancel);
         bool allTime=true;
         string? last=null;
-        int priorPage=int.MaxValue;
+        int priorPage=int.MaxValue,accepted=0;
         for(int target=1;target<=250;)
         {
             PageSnapshot? snapshot=null;
-            for(int wait=0;wait<30;wait++)
+            for(int wait=0;wait<45;wait++)
             {
                 cancel.ThrowIfCancellationRequested();
                 var json=await Action("read");
                 Require(json.Length<=250000,"页面数据过多，请调低每页条数");
                 var sample=JsonSerializer.Deserialize<PageSnapshot>(json,Ledger.Json);
+                if(sample?.Start is int start)
+                {
+                    if(start==accepted && sample.Page==0)sample=sample with {Page=target};
+                    if(start!=accepted && target>1)sample=null;
+                    if(target==1 && start>0)sample=sample! with {Page=start+1};
+                }
                 if(sample!=null && sample.Page>1 && sample.Page<priorPage && target==1 && await Action("first")=="true")
                 {priorPage=sample.Page;await Task.Delay(400,cancel);wait=-1;continue;}
                 if(sample?.Page==target && (sample.Rows.Length>0 || sample.Total==0) && json!=last)
@@ -67,6 +73,7 @@ internal partial class Shell
             if(!pages.Accept(new(kind,target,snapshot.Total,snapshot.More,rows,snapshot.Matches,snapshot.PageCount)))break;
             progress(snapshot.Total!=null?$"已核对第 {target} 页，共 {snapshot.Total} 条":$"已核对第 {target} / {snapshot.PageCount} 页");
             if(!snapshot.More || await Action("next")!="true")break;
+            accepted+=rows.Length;
             target++;
         }
         Require(new Uri(web.Source).AbsolutePath==new Uri(location).AbsolutePath,"采集期间记录页已改变，请重新核对");

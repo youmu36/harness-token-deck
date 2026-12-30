@@ -10,14 +10,14 @@ public sealed partial class Ledger
     {
         get
         {
-            lock(gate)return syncSpace!=null && One("""
+            lock(gate)return syncSpace!=null && (SyncLinks().Any(PendingBook) || One("""
                 SELECT 1 FROM sync_dirty WHERE space=$0
                 UNION ALL SELECT 1 FROM dirty d WHERE (d.provider='' AND $1) OR (d.provider<>'' AND $2) OR
-                    EXISTS(SELECT 1 FROM sync_link l WHERE l.space=$0 AND l.provider=d.provider)
+                    EXISTS(SELECT 1 FROM sync_link l WHERE l.space=$0 AND l.provider=d.provider AND NOT coalesce(json_extract(l.data,'$.modern'),0))
                 UNION ALL SELECT 1 FROM staged s WHERE (s.provider='' AND $1) OR (s.provider<>'' AND $2) OR
-                    EXISTS(SELECT 1 FROM sync_link l WHERE l.space=$0 AND l.provider=s.provider)
+                    EXISTS(SELECT 1 FROM sync_link l WHERE l.space=$0 AND l.provider=s.provider AND NOT coalesce(json_extract(l.data,'$.modern'),0))
                 LIMIT 1
-                """,syncSpace,SyncOwner().Settings.Unassigned,SyncOwner().Settings.DailyUsage)!=null;
+                """,syncSpace,SyncOwner().Settings.Unassigned,SyncOwner().Settings.DailyUsage)!=null);
         }
     }
     public SyncDirty[] PendingSync()
@@ -33,7 +33,7 @@ public sealed partial class Ledger
             var owner=SyncOwner();
             var link=walletId=="usage" && owner.Settings.DailyUsage?UsageLink():
                 walletId=="unassigned" && owner.Settings.Unassigned?UnassignedLink():
-                SyncLinks().SingleOrDefault(x=>x.WalletId==walletId)??throw new InvalidDataException("该钱包未授权同步");
+                SyncLinks().SingleOrDefault(x=>!x.Modern && x.WalletId==walletId)??throw new InvalidDataException("该钱包未授权同步");
             var first=DateOnly.ParseExact(month+"-01","yyyy-MM-dd",CultureInfo.InvariantCulture);
             var start=month+"-01";
             var until=first.AddMonths(1).ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);
@@ -63,6 +63,8 @@ public sealed partial class Ledger
                 list.Add(new(walletId,"all",day,"usage",(long)row[1]!, (long)row[2]!,link.Offset,(long)row[3]! ==1 && aligns(day),
                     usage.IsEmpty,usage,Speeds:speeds));
             }
+            if(link.Mode=="usage" && WithdrawnMonth(walletId,month))
+                list=list.Select(d=>d with {Rows=[],Speeds=null,Deleted=true}).ToList();
             if(link.Mode!="usage")AddMoneyDays(list,link,start,until,aligns,cancel);
             var schema=list.Any(d=>d.Money?.DefaultCredit>0)?4:3;
             return new(schema,owner.Space,owner.Device,owner.Lineage,walletId,month,list.ToArray());

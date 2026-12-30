@@ -5,6 +5,7 @@ static partial class SyncChecks
 {
     public static async Task Run(string root,Action<bool,string> check,Action<Action,string> reject)
     {
+        await BookChecks.Run(root,check);
         Projection(root,check,reject);
         Coverage(root,check,reject);
         Merge(check,reject);

@@ -61,6 +61,14 @@ public sealed partial class Ledger
         if(v.Kind=="renew")
         {
             var binding=c!.Proposal.Binding with {Last=state.Data.Last,Period=state.Data.Open,DetailSince=state.Start,State="已同步"};
+            if(state.Replica)
+            {
+                Require(ReplicaMatches(state,c.Account),StaleWallet);
+                binding=binding with {Last=null,Period=null,DetailSince=c.Reading.At};
+                Run("UPDATE wallet_period SET accountRef=$0 WHERE id=$1",c.Account,state.Id);
+                Run("UPDATE wallet_baseline SET data=$0 WHERE period=$1",
+                    Pack(new Baseline(new("skip"),new("skip"),c.Reading)),state.Id);
+            }
             ActivateBinding(c.Proposal with {Binding=binding},c.Reading);
             Run("UPDATE wallet_state SET revision=revision+1,status='connected' WHERE provider=$0",provider);
             ObserveCore(binding,c.Reading,null,null);

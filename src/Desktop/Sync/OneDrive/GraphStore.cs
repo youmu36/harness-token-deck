@@ -10,7 +10,7 @@ using static Deck.Rules;
 
 namespace Deck;
 
-internal sealed class GraphStore(GraphRequests graph,string environment):ISyncStore
+internal sealed class GraphStore(GraphRequests graph,string environment):ISyncStore,IPartCleanup
 {
     readonly Dictionary<string,string> directories=new(StringComparer.Ordinal);
     internal string RootId {get;private set;}="";
@@ -79,7 +79,7 @@ internal sealed class GraphStore(GraphRequests graph,string environment):ISyncSt
 
     public async Task<SyncPage> ListAsync(string folder,string? cursor,CancellationToken cancel)
     {
-        Require(folder=="commits");
+        Require((folder=="commits" || folder=="wallets-v5"));
         string parent;
         try{parent=await DirectoryId(folder,false,cancel);}
         catch(FileNotFoundException){return new([],null);}
@@ -101,6 +101,20 @@ internal sealed class GraphStore(GraphRequests graph,string environment):ISyncSt
     }
     public async Task<byte[]> ReadAsync(string path,CancellationToken cancel)=>
         await graph.Download(await Item(path,false,cancel)+"content",cancel);
+    public async Task DeleteOrphanAsync(OrphanPart part,CancellationToken ct)
+    {
+        Require(part.Path.StartsWith("parts/",StringComparison.Ordinal));
+        var path=await Item(part.Path,false,ct);
+        var item=await graph.Json(HttpMethod.Get,path.TrimEnd('/')+"?$select=id,eTag,file",null,ct);
+        var id=item.GetProperty("id").GetString();
+        var tag=item.GetProperty("eTag").GetString();
+        Require(!string.IsNullOrEmpty(id) && !string.IsNullOrEmpty(tag) && item.TryGetProperty("file",out _));
+        var key="items/"+Uri.EscapeDataString(id!);
+        var bytes=await graph.Download(key+"/content",ct);
+        Require(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes))==part.Digest,"文件版本已变化");
+        using var response=await graph.Send(HttpMethod.Delete,key,null,ct,tag);
+        Require(response.IsSuccessStatusCode,"云端未确认清理");
+    }
     public async Task CreateAsync(string path,byte[] content,CancellationToken cancel)=>
         await graph.Upload(await Item(path,true,cancel)+"createUploadSession",content,cancel);
 }

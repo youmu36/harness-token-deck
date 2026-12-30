@@ -70,6 +70,12 @@ pwsh -NoProfile -File tools/smoke.ps1 -Scenario sync
 - `wallet-v2` 在隔离 WebView2 中核对同源资料、Cookie 登录、读取中切换账号拒绝、原生与自定义筛选、订单卡片、活动区和设置比例。
 - `storage` 的[自动选组回归](../../tests/Checks/ReleaseChecks.cs)只独占合成配置。核实默认与命名供应商在五分钟复查时失败，释放后下一轮恢复，锁定中的请求只保留一次且不扣费。
 
+## 0.6.1.4pre 回归
+
+- [三机合并](../../tests/Checks/Sync/BookChecks.cs)覆盖独立钱包初始快照、空设备恢复、同账户授权、仅拉取保留待办、截止边界、重复及乱序、更正、同字段冲突和未订阅管理。另测月度撤回和重新授权。
+- [预警](../../tests/Checks/BalanceFailureChecks.cs)使用模拟时钟区分启动、定时、补试、冷却与交互验证。并发续期覆盖共享成功和共享失败。
+- sync 窗口分别走兼容备份和独立钱包，确认管理页精确校准。wallet-v2 使用 8、8、7 条的订单分页样本。真实网站的跨日登录、真实 OneDrive 文件到达和回收站行为须另行核实。
+
 ## 安装包交付
 
 准备推送 GitHub 时在最终代码上运行一次 tools/build.ps1 -Long，需要交付本地安装包时在同一次运行加 -Package。失败后复查受影响的步骤。测试使用隔离数据和模拟站点。安装版与试用版分别启动并核对默认目录。只向 GitHub Release 附加 Setup EXE，不生成便携 ZIP。源码仓库禁止提交安装包、个人配置、账本或测试记录。

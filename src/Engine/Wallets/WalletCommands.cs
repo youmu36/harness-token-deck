@@ -29,6 +29,7 @@ public sealed partial class Ledger
         RequireLocal(provider);
         Require(Name(id) == id && !id.StartsWith("remote:",StringComparison.Ordinal));
         Require(credit >= 0 && gift >= 0 && credit + gift > 0 && paid is not < 0 && (note?.Length ?? 0) <= 256);
+        decimal oldCredit=0;
         long stamp=Now,revision=0;
         string day = Day(stamp, Settings.Offset);
         var w = WalletOf(provider);
@@ -37,6 +38,7 @@ public sealed partial class Ledger
             var old = Unpack<Movement>(prior);
             Require(CurrentEntry("movement",id,provider) && old.Kind=="入账" && provider==old.Provider && (expected==null || old.Revision==expected),"记录已更新，请重新打开");
             Require(credit+gift==old.Amount || expected!=null && One("SELECT 1 FROM config WHERE k=$0","link:"+id)==null,"已关联的到账不能更改总额");
+            oldCredit=old.Credit;
             revision=old.Revision+1;
             day = old.Day; stamp=old.At;
             w = w with { Credit = w.Credit - old.Credit, Gift = w.Gift - old.Amount + old.Credit };
@@ -44,6 +46,7 @@ public sealed partial class Ledger
         else Require(expected==null,"原记录已不存在");
         var move = new Movement(id, provider, day, "入账", credit + gift, credit, credit == 0 ? null : paid,
             credit == 0 ? null : paid == null ? p.Currency : Currency(unit ?? p.Currency), note,stamp,Revision:revision);
+        RecordDevice(Period(provider).Id,"credit",credit-oldCredit,stamp,"fund");
         Move(move); SaveWallet(provider, w with { Credit = w.Credit + credit, Gift = w.Gift + gift });
     });
     public Movement Correct(string provider,string field,decimal expected,decimal target,bool linked,decimal expectedBalance,bool confirm,string? note)
@@ -77,7 +80,7 @@ public sealed partial class Ledger
             if(confirm)
             {
                 Move(result);
-                var link=SyncLinks().SingleOrDefault(l=>l.Provider==provider && l.Backup);
+                var link=SyncLinks().SingleOrDefault(l=>l.Provider==provider && l.Backup && !l.Modern);
                 var history=field=="历史充值"?"pastCredit":revised.PastSpent!=w.PastSpent?"pastSpent":null;
                 var saved=raw with {Adjust=raw.Adjust+impact,SpendingCorrection=raw.SpendingCorrection+(revised.SpendingCorrection-w.SpendingCorrection),
                     PastCredit=history=="pastCredit"?revised.PastCredit:raw.PastCredit,

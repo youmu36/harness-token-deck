@@ -84,6 +84,8 @@ public sealed partial class Ledger : IDisposable
             if(One("SELECT v FROM config WHERE k='active-sync'") is string space)syncSpace=Unpack<string>(space);
             if(One("SELECT v FROM config WHERE k='model-spellings'") is string names)
                 oldSpellings=Unpack<Dictionary<string,string>>(names);
+            if(version<114)Write(UpgradeBooks);
+            booksReady=true;
             if(All.Any(s=>s.AutoGroup))Write(InvalidateMatches);
             // A pending import is resumable. An unconfirmed file selection has no live owner after restart.
             if(ImportDraft() is {} abandoned)Write(()=>ClearImportDraft(abandoned));

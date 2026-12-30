@@ -107,6 +107,7 @@ static class RenewalChecks
             foreach(var fault in sub?new[]{"forbidden","challenge","html"}:new[]{"forbidden","challenge","html","public","business"})
             {
                 site.Fault=fault;
+                client=NewClient();
                 var failure=await Failure(()=>client.Query(binding,default));
                 check(!RemoteClient.Unauthorized(failure) && raw==original && saves==0 && site.Refreshes==0 &&
                     failure.Message!=RemoteClient.NewLoginRequired && failure.Message!=RemoteClient.SubLoginRequired,
@@ -119,6 +120,10 @@ static class RenewalChecks
                 check(!RemoteClient.Unauthorized(failure) && raw==original && saves==0 && site.Refreshes==1,
                     name+" "+fault+" never overwrites or revokes a verified grant");
             }
+            await Login();
+            site.RejectFirst=true;site.Fault="renew-busy";
+            await Task.WhenAll(Enumerable.Range(0,3).Select(_=>Failure(()=>client.Query(binding,default))));
+            check(site.Refreshes==1 && saves==0,name+" concurrent failures share one failed renewal");
             if(!sub)
             {
                 await Login();

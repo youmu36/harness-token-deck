@@ -48,11 +48,17 @@ public sealed partial class RemoteClient
     }
 
     // Verify a new grant before it replaces a working binding or can be used for prices or orders.
-    async Task VerifyOwner(Grant grant,CancellationToken cancel)
+    async Task<JsonElement> VerifyOwner(Grant grant,CancellationToken cancel)
     {
-        var check=new RemoteClient(http,_=>grant.Access);
-        var profile=await check.Query(new("","","sub2api 账户",grant.Origin,null,"USD"),cancel);
-        Require(profile.AccountId==grant.User,"登录与个人资料的账户身份不一致，未保存授权");
+        using var timeout=TimeoutFor(cancel);
+        using var request=new HttpRequestMessage(HttpMethod.Get,grant.Origin+"/api/v1/auth/me");
+        SetBearer(request,grant.Access);
+        var result=await SendJson(request,timeout.Token,1024*1024);
+        var profile=SubData(result);
+        Require(profile.GetProperty("id").GetInt64()==grant.User,"登录与个人资料的账户身份不一致，未保存授权");
+        if(Text(profile,"status") is string state)Require(state=="active","账户已停用");
+        _=profile.GetProperty("balance").GetDecimal();
+        return result;
     }
 
     static Grant DecodeSub(Binding account,string raw)
@@ -64,7 +70,7 @@ public sealed partial class RemoteClient
         return grant;
     }
 
-    async Task<string> RenewSub(Binding account,string raw,CancellationToken cancel)
+    async Task<Renewal> RenewSub(Binding account,string raw,CancellationToken cancel)
     {
         var grant=DecodeSub(account,raw);
         Require(!string.IsNullOrEmpty(grant.Refresh),SubLoginRequired);
@@ -74,7 +80,6 @@ public sealed partial class RemoteClient
         // credential is not permission to reuse the previous one.
         if(!data.TryGetProperty("refresh_token",out _))updated=updated with {Refresh=grant.Refresh};
         Require(!string.IsNullOrWhiteSpace(updated.Refresh) && ValidExpiry(updated.Expires),RenewalUnavailable);
-        await VerifyOwner(updated,cancel);
-        return Envelope+Ledger.Pack(updated);
+        return new(Envelope+Ledger.Pack(updated),await VerifyOwner(updated,cancel));
     }
 }

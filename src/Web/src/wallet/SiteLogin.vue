@@ -13,6 +13,8 @@ const site = reactive({
   host: props.previous?.site || remote?.address || previousSite?.address || webSite || '', user: ''
 })
 const method = ref<'webLogin' | 'bind'>('webLogin')
+const profileMode=ref('temporary')
+const resumable=!!(remote as {loginProfile?:string}|null)?.loginProfile
 const busy = computed(() => loginState.busy)
 const deepSeek = computed(() => site.kind === 'DeepSeek')
 const ready = computed(() => !busy.value && (deepSeek.value || !!site.host))
@@ -31,8 +33,9 @@ async function login() {
   Object.assign(loginState, { provider, kind: method.value, request, busy: true, status: '', text: '正在打开授权窗口…' })
   try {
     const kind = site.kind === 'sub2api' ? 'sub2api 账户' : site.kind
-    const result = await call<LoginResult>(method.value, { provider, kind, host: site.host, user: site.user, request })
+    const result = await call<LoginResult>(method.value, { provider, kind, host: site.host, user: site.user, request, profileMode:profileMode.value })
     if (!live || request !== loginState.request) { discard(result.candidate?.candidateId); return }
+    if(String(result.status)==='current'){emit('close');return}
     Object.assign(loginState, { status: result.status, text: result.message })
     if (result.candidate) {
       loginState.text = ''
@@ -68,7 +71,12 @@ async function login() {
         <input v-model.trim="site.user" pattern="[0-9]{1,20}" required inputmode="numeric" autocomplete="off"
           aria-label="用户 ID" placeholder="站点个人资料中的数字 ID" />
       </label>
-      <small v-if="method==='webLogin'">在站点完成验证后点「登录后连接」。站点允许时自动续期。如需记住密码，可使用浏览器的保存提示。人机验证仍需本人完成。</small>
+      <label v-if="method==='webLogin'">网页登录方式<select v-model="profileMode">
+        <option value="temporary">临时登录</option>
+        <option value="keep">在此设备保持网页登录（新档案）</option>
+        <option v-if="resumable" value="resume">继续使用当前账户</option>
+      </select></label>
+      <small v-if="method==='webLogin'">持久档案在本机保留该站点的 Cookie 与站点数据，供同源核对使用。后台授权独立保存。换号请选择新档案，移除授权会清理档案。有效期由站点决定。</small>
       <small v-else>在独立窗口填写账户访问令牌。令牌过期后需要重新授权。</small>
       <small>授权仅保存在本机，供余额、充值核对和分组倍率查询共用。具体权限由站点决定。</small>
     </template>

@@ -31,6 +31,16 @@ static partial class SyncChecks
             observer.DiscoverWallets().Length==0 && observer.PricingSources().Length==0 &&
             publisher.LastHead(mine,mine.Device,mine.Lineage)!.Files.Single().WalletId=="usage",
             "pre-existing assigned usage syncs independently without provider, model or wallet disclosure");
+        async Task Amend(string operation)
+        {
+            var plan=publisher.PreviewAction(new("usage",operation,"2026-12"));
+            var run=new SyncCoordinator(publisher,store,actionId:plan.Id);
+            await run.RunAsync();await get.RunAsync(pullOnly:true);
+        }
+        await Amend("withdraw");
+        check(observer.DeviceUsage(new()).Count==0,"withdraw one source month without changing the original ledger");
+        await Amend("replace");
+        check(observer.DeviceUsage(new()).Total.Tokens==1050,"explicit reauthorization restores a withdrawn month exactly once");
         publisher.ChangeSync(mine.Settings with {Models=true,Unassigned=true});
         await send.RunAsync();await get.RunAsync();
         check(observer.DeviceUsage(new(Source:"Codex",Model:"visible")).Total is {Tokens:1300,Unknown:1,Tps:25,HitPercent:62.5m},
@@ -46,8 +56,8 @@ static partial class SyncChecks
         try{await get.RunAsync();throw new Exception("corrupt price page accepted");}
         catch(InvalidDataException)
         {
-            check(observer.DeviceUsage(new()).Total.Tokens==1300 && observer.PricingSources().Length==0,
-                "incomplete pricing cannot replace the prior complete device snapshot");
+            check(observer.DeviceUsage(new()).Count==0 && observer.PricingSources().Length==0,
+                "a missing price page cannot prevent an independent report withdrawal");
         }
         store.Files[file]=valid;
         await get.RunAsync();
@@ -78,7 +88,7 @@ static partial class SyncChecks
                 UPDATE sync_link SET data=json_remove(data,'$.backup');
                 UPDATE sync_identity SET settings=json_remove(settings,'$.dailyUsage','$.pricing');
                 DELETE FROM config WHERE k LIKE 'wallet:import:%' OR k LIKE 'sync:publisher:%' OR k LIKE 'sync:retained:%';
-                DROP TABLE wallet_peer;
+                DROP TABLE book_entry; DROP TABLE book_file; DROP TABLE wallet_peer;
                 PRAGMA user_version=112;
                 """);
         }

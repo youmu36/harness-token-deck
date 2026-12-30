@@ -97,7 +97,7 @@ public sealed partial class Ledger
         cancel.ThrowIfCancellationRequested();
         if(remoteViews.TryGetValue(p.Id,out var hit) && hit.Revision==p.Revision &&
             hit.RefreshReading(p))return hit;
-        if(ActiveLink(p) is not {} link)return null;
+        if(ActiveLink(p) is not {Modern:false} link)return null;
         var view=new RemoteProjection(p,link);
         view.Finish(ReadDevices(p.Provider,null,null,null,cancel,view));
         RemoteProjectionReads++;

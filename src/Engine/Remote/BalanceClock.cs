@@ -6,7 +6,9 @@ public sealed class BalanceClock(Ledger ledger,TimeProvider time,Func<Binding,Ca
     {
         public long Due;
         public long? Retry;
-        public int Attempts;
+        public bool Startup;
+        public long LastUse;
+        public Reading? Unsaved;
         public long? Silence;
         public bool Active=>Silence!=null;
         public bool Running;
@@ -15,6 +17,14 @@ public sealed class BalanceClock(Ledger ledger,TimeProvider time,Func<Binding,Ca
         public Task Job=Task.CompletedTask;
         public CancellationTokenSource? Request;
     }
+    sealed class Window
+    {
+        public long Next;
+        public int Limits;
+        public Task Job=Task.CompletedTask;
+    }
+    readonly Dictionary<(string,string,string),Window> windows=[];
+    static (string,string,string) Key(Binding b)=>(b.Address,b.Kind,b.User??b.Last?.AccountId?.ToString()??b.Id);
     readonly object sync=new();
     readonly Dictionary<string,Slot> slots=[];
     readonly CancellationTokenSource stop=new();
@@ -33,14 +43,12 @@ public sealed class BalanceClock(Ledger ledger,TimeProvider time,Func<Binding,Ca
             finally{System.Threading.Monitor.Exit(sync);}
         }
     }
-    // Older builds could pause a valid binding after a timeout and a single login
-    // failure. Recheck those bindings once on upgrade.
-    static bool AwaitingLogin(Binding b)=>b.NeedsLogin && b.LoginFailures>=2;
-
+    static bool AwaitingLogin(Binding b)=>b.NeedsLogin || b.Paused;
     public void Start()
     {
         lock(sync)
         {
+            ledger.BeginPollTracking();
             started=true;
             ledger.ScheduleChanged+=Recalculate;
             ledger.ActivityChanged+=Activity;
@@ -50,7 +58,7 @@ public sealed class BalanceClock(Ledger ledger,TimeProvider time,Func<Binding,Ca
                 if(AwaitingLogin(b))continue;
                 ledger.RemoteState(b,"等待启动同步");
                 var silence=Silence(b);
-                slots[b.Id]=new(){Due=Now+Seconds(delay++),Silence=silence,Interval=silence!=null?ledger.Settings.Interval:5};
+                slots[b.Id]=new(){Due=Now+Seconds(delay++),Startup=true,LastUse=(ledger.ActiveUntil(b.Provider)??480000)-480000,Silence=silence,Interval=silence!=null?ledger.Settings.Interval:5};
             }
             Arm();
         }
@@ -78,7 +86,7 @@ public sealed class BalanceClock(Ledger ledger,TimeProvider time,Func<Binding,Ca
         {
             if(stop.IsCancellationRequested || ledger.Remote(provider) is not Binding b || !manual && AwaitingLogin(b))
                 return Task.CompletedTask;
-            var task=Schedule(b,true);
+            var task=Schedule(b,manual);
             Arm();
             return task;
         }
@@ -123,7 +131,8 @@ public sealed class BalanceClock(Ledger ledger,TimeProvider time,Func<Binding,Ca
         var silence=Silence(b);
         bool active=silence!=null;
         int interval=active?ledger.Settings.Interval:5;
-        if(s.Active && !active){s.AwaitSilence=true;s.Due=Now+Seconds(300);}
+        if(active)s.LastUse=ledger.Now+(silence!.Value-Now)*1000/time.TimestampFrequency-480000;
+        if(s.Active && !active)s.AwaitSilence=b.Last==null || b.Last.At<s.LastUse;
         if(active)s.AwaitSilence=false;
         if(s.Interval!=interval && active && s.Interval!=0)s.Due=Math.Min(s.Due,Now+Seconds(interval*60));
         s.Silence=silence;s.Interval=interval;
@@ -131,32 +140,68 @@ public sealed class BalanceClock(Ledger ledger,TimeProvider time,Func<Binding,Ca
         {
             return s.Job;
         }
-        if(s.AwaitSilence && ledger.CaughtUp(b.Provider)){force=true;s.AwaitSilence=false;}
-        if(force || Now>=s.Due)
+        bool silenceCheck=s.AwaitSilence && ledger.CaughtUp(b.Provider);
+        if(silenceCheck)s.AwaitSilence=false;
+        bool due=Now>=s.Due;
+        bool scheduled=due && !s.Startup && !force;
+        bool extra=!due && s.Retry<=Now;
+        if(!due && !extra && !force && !silenceCheck)return Task.CompletedTask;
+        if(!windows.TryGetValue(Key(b),out var window))windows[Key(b)]=window=new();
+        if(due)
         {
+            s.Startup=false;
             s.Due=Now+Seconds(interval*60);
-            s.Attempts=0;
         }
-        else if(s.Retry==null || Now<s.Retry)return Task.CompletedTask;
-        s.Retry=null;
-        s.Attempts++;
+        if(due || extra)s.Retry=null;
+        if(window.Next>Now || !window.Job.IsCompleted || !due && s.Due-Now<Seconds(60))
+        {
+            if(force && window.Job.IsCompleted)
+            {
+                var next=Math.Max(window.Next,s.Due-Now<Seconds(60)?s.Due:Now);
+                ledger.RemoteState(b,"查询冷却中 · "+Math.Max(1,(long)Math.Ceiling((next-Now)/(double)time.TimestampFrequency))+" 秒后可用");
+            }
+            ledger.PollCount(b,"skip");
+            return window.Job;
+        }
+        window.Next=Now+Seconds(60);
         s.Running=true;
         var request=s.Request=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
-        s.Job=Task.Run(async ()=>
+        window.Job=s.Job=Task.Run(async ()=>
         {
             bool retry=false;
             BalanceWarning? warning=null;
             try
             {
+                if(s.Unsaved!=null)
+                {
+                    try{ledger.Observe(b,s.Unsaved);s.Unsaved=null;}
+                    catch(Exception){ledger.RemoteState(b,"已读取，保存失败",true);}
+                    return;
+                }
+                ledger.PollCount(b,scheduled?"scheduled":"extra");
                 var reading=(await query(b,request.Token)) with {At=ledger.Now};
-                if(!request.IsCancellationRequested)ledger.Observe(b,reading);
+                if(request.IsCancellationRequested)return;
+                window.Limits=0;
+                try{ledger.Observe(b,reading);ledger.PollCount(b,"success");}
+                catch(Exception)
+                {
+                    s.Unsaved=reading;
+                    ledger.RemoteState(b,"已读取，保存失败",true);
+                }
             }
             catch(Exception ex) when(!request.IsCancellationRequested)
             {
                 bool transient=ex is OperationCanceledException or TimeoutException ||
-                    ex is HttpRequestException h && (h.StatusCode==null || (int)h.StatusCode>=500 || (int)h.StatusCode is 408 or 429);
-                retry=transient && interval>=3 && s.Attempts<3;
-                warning=ledger.RecordBalanceFailure(b,ex,retry);
+                    ex is HttpRequestException h && (h.StatusCode==null || (int)h.StatusCode>=500 || (int)h.StatusCode==408);
+                retry=scheduled && transient && interval>=3;
+                if(ex is HttpRequestException {StatusCode:System.Net.HttpStatusCode.TooManyRequests})
+                {
+                    var delay=(ex as RateLimitException)?.Delay?.TotalSeconds??Math.Min(900,60<<Math.Min(4,window.Limits++));
+                    lock(sync)window.Next=Math.Max(window.Next,Now+Seconds((int)Math.Clamp(Math.Ceiling(delay),60,86400)));
+                    ledger.PollCount(b,"limited");
+                }
+                if(scheduled)ledger.PollCount(b,"failed");
+                warning=ledger.RecordBalanceFailure(b,ex,retry,scheduled);
             }
             catch(Exception) when(request.IsCancellationRequested){ }
             finally
@@ -167,8 +212,7 @@ public sealed class BalanceClock(Ledger ledger,TimeProvider time,Func<Binding,Ca
                     if(!stop.IsCancellationRequested)
                     {
                         if(ledger.Remote(b.Provider) is not {} live || live.Id!=b.Id || AwaitingLogin(live))slots.Remove(b.Id);
-                        else if(s.AwaitSilence && ledger.CaughtUp(b.Provider))s.Due=Now;
-                        else if(retry && s.Interval>=3)s.Retry=Now+Seconds(15);
+                        else if(retry && s.Interval>=3 && s.Due-Now>=Seconds(120))s.Retry=Now+Seconds(60);
                         Arm();
                     }
                 }
@@ -181,7 +225,7 @@ public sealed class BalanceClock(Ledger ledger,TimeProvider time,Func<Binding,Ca
         });
         var job=s.Job;
         _=job.ContinueWith(done=>{
-            lock(sync)if(s.Job==done)s.Job=Task.CompletedTask;
+            lock(sync)if(s.Job==done){s.Job=Task.CompletedTask;if(window.Job==done)window.Job=Task.CompletedTask;}
         },CancellationToken.None,TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
         return job;
     }

@@ -56,14 +56,18 @@ internal partial class Shell : Window
             if (ledger.Settings.Tray) Hide(); else Exit(userExit:true);
         };
         client=testClient??new RemoteClient(remoteHttp,Unlock,ledger.CredentialFile,SaveGrant);
-        receipts=new(ledger,TimeProvider.System,(run,ct)=>client.Deposits(run.Binding,run.Through,run.From,ct));
+        receipts=new(ledger,TimeProvider.System,(run,ct)=>client.Deposits(run.Binding,run.Through,run.From,ct,run.Mode=="recent"?1:10));
         receipts.Changed+=()=>Dispatcher.InvokeAsync(()=>
         {
             if(hidden)hiddenBalances=true;
             else Post(new {balances=true});
         });
         receipts.Start();
-        balances=new(ledger,TimeProvider.System,client.Query);
+        TimeProvider pollTime=TimeProvider.System;
+#if DEBUG
+        if(Option("--smoke"))pollTime=simulatedPoll;
+#endif
+        balances=new(ledger,pollTime,client.Query);
         balances.Warning+=warning=>Dispatcher.InvokeAsync(()=>
         {
             if(closing)return;
@@ -89,6 +93,7 @@ internal partial class Shell : Window
         ledger.AuthorizationExpired+=account=>
         {
             if(account.KeyGroup==null)ReleaseGrant(account.Id);
+            if(account.LoginProfile is {} profile)Dispatcher.InvokeAsync(()=>{_=QueueProfileCleanup(profile,login:true);});
             Dispatcher.InvokeAsync(()=>
             {
                 if(closing)return;

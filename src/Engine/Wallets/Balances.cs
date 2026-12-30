@@ -89,7 +89,12 @@ public sealed partial class Ledger
             var period=Period(provider);
             if(period.Replica)
             {
-                return new(period.Data.Last!.Balance,"云端只读副本 · 已断开");
+                var book=ActiveLink(period) is {Modern:true} link?Packets(link.WalletId):[];
+                var latest=book.Length>0?LatestBook(book):One("SELECT v FROM config WHERE k=$0","stopped-reading:"+period.Id)
+                    is string json?Unpack<CloudWallet>(json):null;
+                if(latest!=null)return new(latest.Balance??period.Data.Last!.Balance,
+                    latest.Balance==null?"云端未共享余额":book.Length==0?"云端快照 · 已停止更新":"云端余额");
+                return new(Stopped(period)?.Balance??period.Data.Last!.Balance,"云端快照 · 已停止更新");
             }
             return new(period.Data.Last!.Balance,"远程 · 待登录",period.Data.Site);
         }

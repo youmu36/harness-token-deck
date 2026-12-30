@@ -4,6 +4,23 @@ namespace Deck;
 
 public sealed partial class Ledger
 {
+    public int SaveReceiptEvidence(string id,long revision,bool complete)
+    {
+        int saved=0;
+        Write(()=>
+        {
+            var draft=ReviewFor(id);
+            var scope=draft.Scope;
+            Require(scope.CandidateId==null && draft.Revision==revision,StaleWallet);
+            if(complete)RequireComplete(draft);
+            var prefix="receipt-note:"+scope.PeriodId+":";
+            foreach(var row in draft.Rows.Where(r=>!r.Review && r.Reference!=null && r.Kind is "credit" or "gift" or "mixed"))
+                saved+=Run("INSERT OR IGNORE INTO config VALUES($0,$1)",prefix+row.Reference,Pack(row));
+            if(complete)Put("reviewed:"+scope.PeriodId+":"+scope.History,new {draft.From,draft.Through,draft.Pages});
+        });
+        return saved;
+    }
+
     static void RequireComplete(ReceiptDraft draft)
     {
         Require(draft.Complete && !draft.Rows.Any(r=>r.Review),"记录范围不完整或有待核对项目，只可参考小计");

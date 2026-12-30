@@ -96,7 +96,7 @@ internal partial class Shell
             throw new Exception("empty scan must not reload usage or monitor within minute");
         const string pickerStable="wheels===document.querySelector('.wheels') && list.scrollTop===savedScroll && list===document.activeElement && document.querySelector('.minute-picker>button').textContent===savedRange";
         await Check(pickerStable);
-        await balances.Refresh("connected");
+        await ScheduledPoll();
         await Task.Delay(250);
         await Check(pickerStable);
         if(balanceReads==0)throw new Exception("missing live balance read");

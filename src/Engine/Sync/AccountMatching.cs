@@ -24,9 +24,9 @@ public sealed partial class Ledger
         lock(gate)
         {
             var local=provider.Length==0?null:CurrentHint(provider);
-            return DiscoverWallets().Where(w=>provider.Length==0?!PublishedHere(w.WalletId):
+            return DiscoverWallets().Where(w=>provider.Length==0 ||
                     w.Hint==null || local==null || local==w.Hint)
-                .Select(w=>new WalletOption(w.WalletId,w.Alias,w.Mode,w.Unit,w.Offset,local!=null && local==w.Hint))
+                .Select(w=>new WalletOption(w.WalletId,w.Alias,w.Mode,w.Unit,w.Offset,local!=null && local==w.Hint,w.Values.Length==0,SupplierBook(w.WalletId)?.Totals))
                 .OrderByDescending(w=>w.Matched).ThenBy(w=>w.Alias,StringComparer.Ordinal).ToArray();
         }
     }

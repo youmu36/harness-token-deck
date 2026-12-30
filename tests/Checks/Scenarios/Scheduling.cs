@@ -55,14 +55,14 @@ sealed partial class CheckSuite
             Assert(db.Observations("p").First().Observation is {Net:null,Debit:null} && Account().Credit==105,
                 "counter reset starts a fresh baseline");
             int tries=0;
-            await using var remoteClock=new BalanceClock(db,time,(_,_)=>++tries<4?Task.FromException<Reading>(new TimeoutException()):Task.FromResult(new Reading(0,84)));
-            await remoteClock.Refresh("p");
+            await using var remoteClock=new BalanceClock(db,time,(_,_)=>++tries<3?Task.FromException<Reading>(new TimeoutException()):Task.FromResult(new Reading(0,84)));
+            remoteClock.Tick();await remoteClock.Wait();
             time.Step(14);remoteClock.Tick();await remoteClock.Wait();
             Assert(tries==1 && Account().Available.Amount==126,"R-02 retry retains remote");
-            time.Step(1);remoteClock.Tick();await remoteClock.Wait();time.Step(15);remoteClock.Tick();await remoteClock.Wait();
-            Assert(tries==3 && Account().Available is {Amount:126,Source:"远程 · 已过期"},"R-01 two retries then stale last reading");
-            time.Step(270);remoteClock.Tick();await remoteClock.Wait();
-            Assert(tries==4 && Account().Available.Amount==84,"R-02 recovery on original cycle");
+            time.Step(46);remoteClock.Tick();await remoteClock.Wait();
+            Assert(tries==2 && db.Remote("p")!.Failures==1 && Account().Available is {Amount:126,Source:"远程 · 已过期"},"retry only once, never a second failure");
+            time.Step(240);remoteClock.Tick();await remoteClock.Wait();
+            Assert(tries==3 && Account().Available.Amount==84,"R-02 recovery on original cycle");
             var range=db.Reconcile("p",db.Now-10000,db.Now,12,true);
             db.Reconcile("p",range.From,range.Until,12,true);
             Assert(db.Reconciliations("p").Length==1,"interval idempotence");
@@ -117,9 +117,9 @@ sealed partial class CheckSuite
             {
                 db.Save(db.Settings with {Interval=i});int tries=0;
                 await using var clock=new BalanceClock(db,time,(_,_)=>{tries++;return Task.FromException<Reading>(new TimeoutException());});
-                await clock.Refresh("p");
-                for(int n=0;n<2;n++){time.Step(15);clock.Tick();await clock.Wait();}
-                Assert(tries==(i<=2?1:3),"R-01 active retry policy "+i);
+                clock.Tick();await clock.Wait();
+                time.Step(60);clock.Tick();await clock.Wait();
+                Assert(tries==(i==2?1:2),"R-01 active retry policy "+i);
             }
         }
     }

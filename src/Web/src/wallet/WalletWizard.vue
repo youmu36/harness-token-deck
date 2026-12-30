@@ -3,7 +3,6 @@ import {ref,reactive,computed,onBeforeUnmount,watch} from 'vue'
 import {date,money,loginState,call,error,type Wallet} from '../store'
 import Sheet from '../Sheet.vue'
 import SiteLogin from './SiteLogin.vue'
-import HistorySource from './HistorySource.vue'
 import {discard,useConfirmation,type Candidate,type HistoryChoice} from './commands'
 const props=defineProps<{account:Pick<Wallet,'provider'|'available'>}>()
 const emit=defineEmits<{close:[]}>()
@@ -17,9 +16,8 @@ watch(candidate,(current,_,cleanup)=>{
 })
 const {preview,saving,review,commit,back}=useConfirmation(()=>emit('close'))
 const axes=['credit','spend'] as const
-const labels={credit:'历史充值',spend:'历史消费'}
 const choices=reactive<Record<typeof axes[number],HistoryChoice>>({credit:{choice:'skip',value:''},spend:{choice:'skip',value:''}})
-const steps=computed(()=>candidate.value?.renew?['核对账户','确认重登']:['核对账户','对齐历史','确认记账'])
+const steps=computed(()=>candidate.value?.renew?['核对账户','确认重登']:['核对账户','核对余额','确认记账'])
 const stage=computed(()=>preview.value?steps.value.length-1:candidate.value?1:0)
 const locked=computed(()=>saving.value||loginState.busy)
 const title=computed(()=>candidate.value?.renew?'重新登录远程账户':
@@ -82,14 +80,7 @@ async function recheck(){
       <button type="button" :disabled="locked" @click="restart">返回登录</button>
     </div>
     <form v-else-if="!preview" class="stack" @submit.prevent="next">
-      <template v-if="!candidate.renew">
-        <div class="spread wrap"><h2>从哪里开始统计</h2>
-          <button type="button" class="link" @click="choices.credit.choice=choices.spend.choice='skip'">跳过两项</button>
-        </div>
-        <HistorySource v-for="axis in axes" :key="axis" :axis="axis" :label="labels[axis]"
-          :candidate="candidate" v-model="choices[axis]"/>
-        <small>跳过的项目会标记为历史待补。确认后两项均只能补增，不会改变站点余额。</small>
-      </template>
+      <small>确认后建立本机采样起点，站点读数与本机收支分别记录。</small>
       <div class="spread wrap">
         <button type="button" :disabled="locked" @click="restart">上一步</button>
         <button type="button" :disabled="locked" @click="recheck">重新核对余额</button>
@@ -97,13 +88,8 @@ async function recheck(){
       </div>
     </form>
     <div v-else class="stack">
-      <p v-if="candidate.renew">已核实为同一账户，沿用原开账时间、历史金额与补记记录。</p>
-      <template v-else>
-        <div class="spread" v-for="axis in axes"><span>{{labels[axis]}}</span>
-          <b>{{preview[axis]==null?'从现在开始 · 历史待补':money(preview[axis],candidate.unit)}}</b>
-        </div>
-        <p>当前账目将封存为只读。此后以站点余额为准，本机用量继续估算，历史金额只可补增。</p>
-      </template>
+      <p v-if="candidate.renew">已核实为同一账户，沿用原期间与记账记录。</p>
+      <p v-else>当前期间将封存。站点余额独立更新，本机用量继续按本机价格计算。</p>
       <div class="spread"><span>可用余额</span><b>{{money(preview.before,candidate.unit)}} → {{money(preview.after,candidate.unit)}}</b></div>
       <div class="spread">
         <button :disabled="locked" @click="candidate.renew?restart():back()">上一步</button>

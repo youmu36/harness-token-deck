@@ -37,10 +37,9 @@ internal partial class Shell
         await Capture("statement-calendar");
         await web.ExecuteScriptAsync("document.querySelector('.dates button:not(:disabled)').click()");
         await Task.Delay(100);
-        await Check("new Set([...document.querySelectorAll('.wallet-summary .metrics>div')].map(n=>n.offsetTop)).size===2 && !!document.querySelector('[aria-label=调整历史消费]')");
-        await web.ExecuteScriptAsync("document.querySelector('[aria-label=调整历史充值]').click()");
-        await Task.Delay(140);
-        await Check("document.querySelector('dialog select').value==='历史充值'");
+        await WaitForUi("document.querySelectorAll('.wallet-summary .metrics>div').length===2 && !document.querySelector('[aria-label=调整历史消费]')");
+        await Click("校准本机");
+        await WaitForUi("document.querySelectorAll('dialog input[inputmode=decimal]').length===2");
         await web.ExecuteScriptAsync("document.querySelector('dialog [aria-label=关闭]').click()");
         await Task.Delay(180);
         await Click("资金流水");
@@ -59,15 +58,13 @@ internal partial class Shell
         await Confirm("调整 $0，确认");
         if (ledger.Wallets().Accounts.Single(x=>x.Provider.Id=="exact").Wallet.Balance!=9007199254740993.3123456790m)
             throw new Exception("decimal round-trip");
-        await Click("更正账目");
-        await Check("document.querySelector('dialog input[type=checkbox]').checked");
-        await web.ExecuteScriptAsync("""
-            const costField=document.querySelector('dialog input[inputmode=decimal]');
-            costField.value='10';costField.dispatchEvent(new Event('input'));
-            document.querySelector('dialog button.primary').click()
-            """);
-        await Task.Delay(420);await Confirm("确认更正");
-        await Check("document.body.innerText.includes('消费总额更正') && !document.querySelector('dialog')");
+        await Click("校准本机");
+        await FillUi("dialog label:nth-of-type(2) input","10");
+        await Click("预览本机变动");
+        await Click("确认本机变动");
+        await WaitForUi("!document.querySelector('dialog')");
+        if(ledger.LocalAmounts("exact").Spend!=10 || ledger.BalanceValue("exact").Amount!=9007199254740993.3123456790m)
+            throw new Exception("local target must preserve independent balance");
         await web.ExecuteScriptAsync("document.querySelector('main button.link').click()");
         await Task.Delay(180);
         await web.ExecuteScriptAsync("[...document.querySelectorAll('.account')].find(b=>b.textContent.includes('示例账户')).click()");

@@ -23,7 +23,7 @@ public sealed partial class Ledger
         {
             RequireScope(owner);
             if(One("SELECT 1 FROM sync_dirty WHERE space=$0 AND month='state' LIMIT 1",owner.Space)!=null)
-                foreach(var link in SyncLinks())
+                foreach(var link in SyncLinks().Where(l=>!l.Modern))
                 {
                     CaptureFields(link);
                     RefreshWalletCopy(link,false);
@@ -44,7 +44,7 @@ public sealed partial class Ledger
         lock(gate)return One("SELECT manifest FROM sync_heads WHERE space=$0 AND device=$1 AND lineage=$2",
             owner.Space,device,lineage) is string json?Unpack<SyncManifest>(json):null;
     }
-    internal FrozenCommit? FreezeSync(SyncIdentity owner,CancellationToken ct,bool periodic=false)
+    internal FrozenCommit? FreezeSync(SyncIdentity owner,CancellationToken ct,bool periodic=false,CloudAction? action=null)
     {
         if(periodic && !ReadyForPeriodicSync())throw new SyncDeferredException();
         if(Outbox(owner) is {} old)return old;
@@ -56,7 +56,7 @@ public sealed partial class Ledger
                 if(owner.Settings.DailyUsage)MarkAll(UsageLink());
                 if(owner.Settings.Unassigned)MarkAll(UnassignedLink());
             });
-        SyncDirty[] dirty;
+        SyncDirty[] dirty,allDirty;
         SyncLink[] links;
         CloudWallet[] states;
         lock(gate)
@@ -64,21 +64,26 @@ public sealed partial class Ledger
             RequireScope(owner);
             Require(One("SELECT 1 FROM dirty UNION ALL SELECT 1 FROM staged LIMIT 1")==null,
                 "用量仍在发布，已保留同步待办");
-            dirty=PendingSync();
+            allDirty=PendingSync();
+            dirty=action==null?allDirty:allDirty.Where(r=>r.WalletId==action.Category &&
+                r.Month==(action.Category=="prices"?"state":action.Month)).ToArray();
             if(dirty.Length==0)return null;
-            links=SyncLinks();
-            states=links.Select(ExportWallet).ToArray();
+            links=SyncLinks().Where(l=>!l.Modern && !NeedsMappingReview(l.WalletId) && !Period(l.Provider).Replica).ToArray();
+            var withheld=SyncLinks().Where(l=>!l.Modern && NeedsMappingReview(l.WalletId)).Select(l=>l.WalletId).ToHashSet();
+            dirty=dirty.Where(d=>!withheld.Contains(d.WalletId)).ToArray();
+            if(dirty.Length==0)return null;
+            states=action==null?links.Select(ExportWallet).ToArray():previous!.Wallets;
         }
         // A paused local publisher remains part of the backup. Only reference already acknowledged
         // objects. Never regenerate an unlinked wallet or include any edits made after pausing.
         lock(gate)
         {
             RequireScope(owner);
-            var archived=(previous?.Wallets??[]).Where(w=>w.Mode=="local" && !links.Any(l=>l.WalletId==w.WalletId) &&
+            var archived=(previous?.Wallets??[]).Where(w=>NeedsMappingReview(w.WalletId) || SyncLinks().Any(l=>l.Modern && l.WalletId==w.WalletId) || w.Mode=="local" && !links.Any(l=>l.WalletId==w.WalletId) &&
                 One("SELECT 1 FROM config WHERE k=$0",RetainedKey(owner.Space,w.WalletId))!=null);
-            states=[..states,..archived];
+            if(action==null)states=[..states,..archived];
         }
-        var files=(previous?.Files??[]).Where(f=>states.Any(l=>l.WalletId==f.WalletId) ||
+        var files=(previous?.Files??[]).Where(f=>action!=null || states.Any(l=>l.WalletId==f.WalletId) ||
             f.WalletId=="unassigned" && owner.Settings.Unassigned ||
             f.WalletId=="usage" && owner.Settings.DailyUsage).ToDictionary(x=>(x.WalletId,x.Slot));
         var commit=Id();
@@ -102,9 +107,9 @@ public sealed partial class Ledger
                 });
             }
         }
-        var pricing=owner.Settings.Pricing?previous?.Pricing:null;
-        if(owner.Settings.Pricing && (pricing==null || dirty.Any(d=>d.WalletId=="prices")))
-            pricing=FreezePrices(owner,links,commit,ct);
+        var pricing=owner.Settings.Pricing || action is {Category:not "prices"}?previous?.Pricing:null;
+        if((action==null || action.Category=="prices") && owner.Settings.Pricing && (pricing==null || dirty.Any(d=>d.WalletId=="prices")))
+            pricing=FreezePrices(owner,SyncLinks(),commit,ct);
         var manifest=new SyncManifest(schema,owner.Space,owner.Device,owner.Lineage,owner.Sequence+1,commit,
             owner.Head,Now,owner.Settings.Alias,files.Values.OrderBy(f=>f.Path,StringComparer.Ordinal).ToArray(),states,pricing);
         Manifest(manifest,owner.Space,ManifestPath(manifest),Now);
@@ -115,9 +120,9 @@ public sealed partial class Ledger
         {
             RequireScope(owner);
             if(periodic && !ReadyForPeriodicSync())throw new SyncDeferredException();
-            Require(PendingSync().SequenceEqual(dirty) && SyncOwner().Sequence==owner.Sequence &&
+            Require(PendingSync().SequenceEqual(allDirty) && SyncOwner().Sequence==owner.Sequence &&
                 One("SELECT 1 FROM dirty UNION ALL SELECT 1 FROM staged LIMIT 1")==null,"同步期间账目有新变动，请重新同步");
-            StageExportDates(owner,commit);
+            if(action==null)StageExportDates(owner,commit);
             Run("INSERT INTO sync_outbox VALUES($0,$1,$2,$3,$4)",owner.Space,owner.Scope,commit,json,captured);
         });
         return new(manifest,dirty);

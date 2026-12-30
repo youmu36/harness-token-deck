@@ -12,7 +12,36 @@ public sealed partial class RemoteClient
     internal const string AccessDenied="站点拒绝此请求（HTTP 403），请检查访问权限或网页验证";
     internal const string PublicDenied="站点公共接口暂不可用，已保留账户授权";
     internal const string RenewalUnavailable="站点暂未完成授权续期，已保留原授权";
-    readonly SemaphoreSlim renewal=new(1,1);
+    sealed record Renewal(string Raw,JsonElement? Profile);
+    readonly object renewalGate=new();
+    readonly Dictionary<(string,string,string,string,string),Task<Renewal>> renewals=[];
+
+    Task<Renewal> RenewOnce(Binding account,string file,string raw,bool isNew)
+    {
+        var key=(account.Address,account.Kind,account.User??account.Last?.AccountId?.ToString()??account.Id,file,raw);
+        lock(renewalGate)
+        {
+            if(renewals.TryGetValue(key,out var flight))return flight;
+            var job=renewals[key]=Rotate();
+            _=job.ContinueWith(done=>{
+                _=done.Exception;
+                lock(renewalGate)renewals.Remove(key);
+            },CancellationToken.None,TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
+            return job;
+        }
+        async Task<Renewal> Rotate()
+        {
+            var current=credential(file);
+            if(current!=raw)return new(current,null);
+            using var timeout=TimeoutFor(CancellationToken.None);
+            var next=isNew?await RenewNew(account,raw,timeout.Token):await RenewSub(account,raw,timeout.Token);
+            timeout.Token.ThrowIfCancellationRequested();
+            current=credential(file);
+            if(current!=raw)return new(current,null);
+            saveGrant!(account,next.Raw);
+            return next;
+        }
+    }
 
     static void CheckVerification(HttpResponseMessage response)
     {
@@ -84,27 +113,17 @@ public sealed partial class RemoteClient
                 catch(HttpRequestException ex) when(Unauthorized(ex)) { }
                 Require(canRenew,expired);
             }
-            await renewal.WaitAsync(cancel);
             try
             {
-                // A parallel read might already have renewed the same authorization.
-                // Re-read the protected store under the lock before rotating anything.
-                var current=credential(file);
-                if(current==raw)
-                {
-                    var next=isNew?await RenewNew(account,raw,cancel):await RenewSub(account,raw,cancel);
-                    cancel.ThrowIfCancellationRequested();
-                    saveGrant!(account,next);
-                    raw=next;
-                }
-                else raw=current;
+                var next=await RenewOnce(account,file,raw,isNew).WaitAsync(cancel);
+                raw=next.Raw;
+                if(next.Profile is {} profile && uri.AbsolutePath==(isNew?"/api/user/self":"/api/v1/auth/me"))return profile;
                 renewed=true;
             }
             catch(HttpRequestException ex) when(Unauthorized(ex))
             {
                 throw new InvalidDataException(expired);
             }
-            finally{renewal.Release();}
         }
     }
 }

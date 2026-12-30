@@ -5,13 +5,18 @@ namespace Deck;
 
 internal partial class Shell
 {
-    async Task<LoginResult> WebLogin(string provider,string address,string kind,Action<string> progress)
+    async Task<LoginResult> WebLogin(string provider,string address,string kind,Action<string> progress,string? profileMode)
     {
         bool newApi=kind=="New API";
         const string instruction="请在站点网页完成登录和人机验证。登录成功后点击「登录后连接」。";
         var site=Ledger.Site(kind,address);
         if(profileCleanup.Remove(provider,out var pending))await pending;
         var old=await Task.Run(()=>ledger.Remote(provider),ending.Token);
+        var resume=profileMode=="resume";
+        Rules.Require(!resume || old?.Address==site && old.Kind==kind && old.LoginProfile!=null,
+            "此账户没有同源的持久网页登录，请选择新的登录方式");
+        var persistent=resume?old!.LoginProfile:profileMode=="keep"?Guid.NewGuid().ToString("N"):null;
+        ReceiptPageOwner? owner=null;
         ending.Token.ThrowIfCancellationRequested();
         var (dialog,browser,read,retry,abort,status)=LoginControls(site,newApi);
         using var stop=CancellationTokenSource.CreateLinkedTokenSource(ending.Token);
@@ -30,7 +35,7 @@ internal partial class Shell
             read.IsEnabled=false;
             outcome=Cancelled;
             ShowStage(instruction);
-            browser.CoreWebView2!.Navigate(site+"/login");
+            browser.CoreWebView2!.Navigate(site+(resume?"/":"/login"));
         }
         async Task Initialize()
         {
@@ -39,18 +44,20 @@ internal partial class Shell
             try
             {
                 var env=await environment.Value.WaitAsync(stop.Token);
-                // Only WebView2's password manager can offer to save or fill site passwords.
-                // The desktop retains the verified account grant separately in the protected store.
-                var personal=Guid.TryParse(provider,out var profile);
-                var options=personal?WebOptions(env,profile.ToString("N"),true):env.CreateCoreWebView2ControllerOptions();
-                options.IsInPrivateModeEnabled=!personal;
+                var options=WebOptions(env,persistent??Guid.NewGuid().ToString("N"),true);
+                options.IsInPrivateModeEnabled=persistent==null;
                 await browser.EnsureCoreWebView2Async(env,options).WaitAsync(stop.Token);
                 var web=browser.CoreWebView2!;
                 ConfigureWeb(web,site);
-                if(personal)
+                if(resume)
                 {
-                    await ClearSiteData(web).WaitAsync(stop.Token);
-                    web.Settings.IsPasswordAutosaveEnabled=true;
+                    owner=new(web,site,ledger.ReceiptScope(provider,null,false,null));
+                    owner.Start();
+                    read.Content="继续使用当前账户";
+                    web.NavigationCompleted+=(_,e)=>{
+                        read.IsEnabled=e.IsSuccess && SubKeys.SameOrigin(site,web.Source);
+                        ShowStage("请确认网页已登录原账户，点击继续核对。换号请关闭并新建登录档案。");
+                    };
                 }
 #if DEBUG
                 if(Option("--smoke") && site is "https://new-web.invalid" or "https://new.invalid" or "https://sub.invalid")MockAccountPage(web,site);
@@ -61,7 +68,7 @@ internal partial class Shell
                         ShowStage("登录页未加载完成，可点击「重新加载」。");
                 };
                 web.WebResourceResponseReceived+=async (_,e)=>{
-                    if(stop.IsCancellationRequested || checking!=null || e.Request.Method!="POST" ||
+                    if(resume || stop.IsCancellationRequested || checking!=null || e.Request.Method!="POST" ||
                         !SubKeys.SameOrigin(site,e.Request.Uri) || !SubKeys.SameOrigin(site,web.Source) ||
                         e.Response.StatusCode!=200)return;
                     var path=new Uri(e.Request.Uri).AbsolutePath;
@@ -113,7 +120,7 @@ internal partial class Shell
         retry.Click+=async (_,_)=>{if(browser.CoreWebView2==null)await Initialize();else Navigate();};
         abort.Click+=(_,_)=>checking?.Cancel();
         read.Click+=async (_,_)=>{
-            if(!read.IsEnabled || checking!=null || authorization is not {} data ||
+            if(!read.IsEnabled || checking!=null || !resume && authorization==null ||
                 browser.CoreWebView2 is not {} web || !SubKeys.SameOrigin(site,web.Source))return;
             using var task=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
             checking=task;
@@ -130,6 +137,19 @@ internal partial class Shell
                     var cookies=await web.CookieManager.GetCookiesAsync(site+path).WaitAsync(timeout.Token);
                     return cookies.Where(c=>c.Name==name).OrderByDescending(c=>c.Path.Length).FirstOrDefault()?.Value;
                 }
+                if(resume)
+                {
+                    owner!.Begin();
+                    await owner.Verify(timeout.Token);
+                    Rules.Require(ledger.Remote(provider)?.Id==old!.Id,"绑定已更换");
+                    await balances.Refresh(provider);
+                    Rules.Require(ledger.Remote(provider) is {NeedsLogin:false,Stale:false} current && current.Id==old.Id,
+                        "网页已登录，后台需要授权。请重新登录并确认账户");
+                    outcome=new("current","已核对并继续使用当前账户");
+                    dialog.Close();
+                    return;
+                }
+                var data=authorization!.Value;
                 string? user=null;
                 string grant;
                 if(newApi)
@@ -143,6 +163,7 @@ internal partial class Shell
                 ct.ThrowIfCancellationRequested();
                 ShowStage("正在核对站点余额…");
                 var proposal=ledger.PrepareBinding(provider,kind,site,user,expectedBinding:old?.Id??"");
+                proposal=proposal with {Binding=proposal.Binding with {LoginProfile=persistent}};
                 saving=true;
                 try {outcome=await VerifyCandidate(proposal,grant,ct);}
                 finally {saving=false;}
@@ -179,7 +200,9 @@ internal partial class Shell
             authorization=null;
             try
             {
-                if(browser.CoreWebView2 is {} web && Guid.TryParse(provider,out _))await ClearSiteData(web);
+                owner?.Dispose();
+                if(!resume && persistent!=null && outcome.Candidate==null && browser.CoreWebView2 is {} web)
+                    await ClearSiteData(web);
             }
             catch(Exception){if(!closing)Post(new {cleanup="登录页临时数据清理未完成，下次登录前将重试"});}
             finally{browser.Dispose();dialog.Content=null;ScheduleWebCleanup();}

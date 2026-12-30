@@ -4,6 +4,12 @@ namespace Deck;
 internal partial class Shell
 {
     volatile bool blockCloudForTest;
+    async Task ConfirmMerge()
+    {
+        await Click("预览合并");
+        await WaitForUi("Array.from(document.querySelectorAll('button')).some(b=>b.textContent.trim()==='确认合并'&&!b.disabled)");
+        await Click("确认合并");
+    }
     async Task BackupScenarios()
     {
         var folder=FolderStore("test");
@@ -26,9 +32,9 @@ internal partial class Shell
         peer.ConnectSync(folder.Space,new("合成笔记本",Models:true,DailyUsage:true,Pricing:true,ReportGroups:true));
         peer.ConfirmLink(peer.PreviewLink("peer","个人云备份").PreviewId,"join");
         await new SyncCoordinator(peer,folder).RunAsync();
-        await Click("立即同步");
+        await Click("仅拉取");
         await WaitForUi("document.body.innerText.includes('个人云备份') && !document.body.innerText.includes('正在同步')");
-        await Click("从备份创建钱包");
+        await web.ExecuteScriptAsync("[...document.querySelectorAll('button')].find(b=>b.textContent.includes('从备份创建钱包') && b.parentElement.innerText.includes('个人云备份')).click()");
         await WaitForUi("document.querySelector('dialog input')?.value==='个人云备份'");
         await Click("预览关联");
         await WaitForUi("document.querySelector('dialog input[type=checkbox]')");
@@ -128,6 +134,7 @@ internal partial class Shell
         await WaitForUi("document.querySelector('.sync-wallet')");
         await web.ExecuteScriptAsync("[...document.querySelectorAll('.sync-wallet')].find(b=>b.textContent.includes('精度校验')).querySelector('button').click()");
         await FillUi("dialog input[maxlength='48']","两台电脑");
+        await web.ExecuteScriptAsync("const format=document.querySelector('[aria-label=钱包格式]');format.selectedIndex=1;format.dispatchEvent(new Event('change'))");
         await Click("预览关联");
         await WaitForUi("document.querySelector('dialog')?.innerText.includes('9,007,199,254,740,993.0123') && !document.querySelector('dialog').innerText.includes('.01234')");
         if(ledger.SyncLinks().Length!=0)throw new Exception("premature link");
@@ -137,7 +144,7 @@ internal partial class Shell
         await WaitForUi("document.body.innerText.includes('两台电脑')");
         if(!ShouldOfferExitSync())throw new Exception("a pending link should enable the requested exit reminder");
         await WaitForUi("document.body.innerText.includes('关闭钱包同步')");
-        await Click("立即同步");
+        await ConfirmMerge();
         await WaitForUi("document.body.innerText.includes('两台电脑') && !document.body.innerText.includes('正在同步')");
         if(syncTask==null || (await syncTask).Uploaded!=2 || ledger.SyncLinks().Length!=1)throw new Exception("manual upload");
         if(ledger.HasSyncPending || ShouldOfferExitSync())throw new Exception("no changes should not prompt");
@@ -162,15 +169,15 @@ internal partial class Shell
         await Task.Delay(120);
         await Click("云同步");
         blockCloudForTest=true;
-        await Click("立即同步");
+        await Click("仅拉取");
         await WaitForUi("document.body.innerText.includes('取消同步')");
         await Click("取消同步");
         await WaitForUi("document.body.innerText.includes('同步已取消')");
         blockCloudForTest=false;
-        await Click("重试同步");
+        await ConfirmMerge();
         await WaitForUi("document.body.innerText.includes('上次完成') && !document.body.innerText.includes('取消同步')");
         if(syncTask==null || (await syncTask).Uploaded!=1)throw new Exception("calibration should publish only the shared state");
-        await Click("立即同步");
+        await ConfirmMerge();
         await WaitForUi("document.body.innerText.includes('已写入 0 个文件')");
         if(syncTask==null || (await syncTask).Uploaded!=0)throw new Exception("retry wrote duplicate");
         await Click("关闭钱包同步");
@@ -178,6 +185,23 @@ internal partial class Shell
         await WaitForUi("document.body.innerText.includes('已共享 0 个钱包')");
         if(ledger.SyncLinks().Length!=0)throw new Exception("shared wallet still linked");
         await BackupScenarios();
+        await WaitForUi("document.querySelector('.sync-wallet')");
+        await web.ExecuteScriptAsync("[...document.querySelectorAll('.sync-wallet')].find(b=>b.textContent.includes('精度校验')).querySelector('button').click()");
+        await FillUi("dialog input[maxlength='48']","独立验证");
+        await Click("预览关联");
+        await WaitForUi("document.querySelector('dialog')?.innerText.includes('初始总额')");
+        await web.ExecuteScriptAsync("document.querySelector('dialog input[type=checkbox]').click()");
+        await Click("确认开启同步");
+        await WaitForUi("!document.querySelector('dialog')");
+        await ConfirmMerge();
+        await WaitForUi("!document.body.innerText.includes('取消同步') && document.body.innerText.includes('管理供应商钱包')");
+        await Click("管理供应商钱包");
+        await FillUi("dialog input[inputmode=decimal]","118.000001");
+        await Click("预览变更");
+        await Click("确认提交");
+        await WaitForUi("!document.querySelector('dialog')");
+        if(ledger.SupplierBook(ledger.SyncLinks().Single(l=>l.Modern).WalletId)?.Totals.Credit.Value!=118.000001m)
+            throw new Exception("independent wallet calibration was not saved");
         await Click("管理同步");
         await Click("断开 OneDrive");
         await Confirm("停止本机同步");

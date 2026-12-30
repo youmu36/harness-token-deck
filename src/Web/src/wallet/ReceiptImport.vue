@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import {ref,onBeforeUnmount,computed,defineAsyncComponent} from 'vue'
-import {call,date,money,amounts,error} from '../store'
+import {call,date,money,amounts,error,toast} from '../store'
 import Sheet from '../Sheet.vue'
-import {useConfirmation} from './commands'
 import type {ReviewItem as Item,ReceiptDecision} from './receipts'
 const ReceiptEditor=defineAsyncComponent(()=>import('./ReviewReceipt.vue'))
 type Review={id:string;revision:number;complete:boolean;history:boolean;issue?:string;count:number;pending:number;
@@ -12,17 +11,17 @@ const props=defineProps<{kind?:string;provider:string;candidateId?:string;site:s
 const emit=defineEmits<{close:[];committed:[];adopt:[id:string,amount:string]}>()
 const history=ref(!!props.candidateId||!!props.historyOnly)
 const address=ref(''),busy=ref(false),result=ref<Review>()
+const privateWindow=ref(false)
 const first=ref(''),whole=ref(false)
 const byMonth=computed(()=>props.kind==='New API' && !!first.value)
-const {preview,saving,review,commit,back}=useConfirmation(()=>{emit('committed');emit('close')})
-const pending=computed(()=>busy.value||saving.value)
+const pending=computed(()=>busy.value)
 const moyuu=['moyuu.cc','long.moyuu.cc'].includes(new URL(props.site).hostname)
 const recommended=['moyuu.cc','long.moyuu.cc','sub.vankit.top'].includes(new URL(props.site).hostname)?'CNY':''
 const paidUnit=ref(props.lastUnit||recommended)
 const row=ref<Item>()
-let adopted=false,live=true
+let live=true
 function discard(){
- if(result.value&&!adopted)void call('receiptDiscard',{id:result.value.id})
+ if(result.value)void call('receiptDiscard',{id:result.value.id})
  result.value=undefined
 }
 onBeforeUnmount(()=>{live=false;discard()})
@@ -31,7 +30,7 @@ async function load(){
  busy.value=true;error.value=''
  try{
    const data=await call<Review|null>('receiptStart',{provider:props.provider,candidateId:props.candidateId,
-      address:address.value||null,paidUnit:paidUnit.value,history:history.value,
+      privateWindow:privateWindow.value,address:address.value||null,paidUnit:paidUnit.value,history:history.value,
       first:byMonth.value?first.value:null,whole:byMonth.value&&whole.value})
    if(!data)return
    if(live){result.value=data;paidUnit.value=data.paidUnit??''}
@@ -62,16 +61,21 @@ function currency(event:Event){
  menu.value=paidUnit.value
  void update(undefined,value)
 }
-async function accept(){
- const data=result.value!
- if(props.candidateId){adopted=true;emit('adopt',data.id,data.credit);return}
- await review('receiptPreview',{id:data.id,revision:data.revision})
+async function saveDetails(complete:boolean){
+ if(!result.value||pending.value)return
+ busy.value=true
+ try{
+  const saved=await call<number>('storeReceipts',{id:result.value.id,revision:result.value.revision,complete})
+  toast('已保存 '+saved+' 条新明细，钱包金额保持不变')
+  emit('committed');emit('close')
+ }finally{busy.value=false}
 }
 </script>
 <template>
 <Teleport to="body"><Sheet title="收集充值记录" :locked="pending" @close="emit('close')">
  <form v-if="!result" class="stack" @submit.stop.prevent="load">
   <p>在独立窗口登录并进入记录页，点「从当前页收集」。只读取记录列表，关闭窗口可取消。授权与明细保留在本机。</p>
+  <label class="check"><input type="checkbox" v-model="privateWindow"/>使用独立私密窗口（默认复用已保留的同源登录）</label>
   <label>记录页网址（选填）<input v-model.trim="address" type="url" :placeholder="site+' · 打开站点选页'"/></label>
   <div class="fields">
    <label>核对范围<select v-model="history" :disabled="!!candidateId||historyOnly">
@@ -95,14 +99,6 @@ async function accept(){
   <div class="spread"><button type="button" :disabled="pending" @click="emit('close')">取消</button>
    <button type="submit" class="primary" :disabled="pending">{{pending?'正在读取…':'打开只读窗口'}}</button></div>
  </form>
- <template v-else-if="preview">
-  <p>已记本金 {{money(preview.before,unit)}}，核对后 {{money(preview.after,unit)}}。</p>
-  <h2>差额 {{money(preview.delta,unit)}}</h2>
-  <p v-if="preview.outcome==='rejected'" class="warning">低于已记金额，请复核范围，不能调低历史。</p>
-  <p v-else>{{history?'只补开账前的充值差额，不计入当日收支。':'同一笔凭据只采用一次，保留已确认的分类。'}}站点余额保持不变。</p>
-  <div class="spread"><button @click="back" :disabled="pending">返回预览</button>
-   <button v-if="preview.outcome!=='rejected'" class="primary" :disabled="pending" @click="commit('充值记录已核对')">确认核对</button></div>
- </template>
  <template v-else>
   <div class="spread wrap">
    <div><small>充值本金</small><b>{{money(result.credit,unit)}}</b></div>
@@ -131,7 +127,8 @@ async function accept(){
   <div class="row" v-if="result.count>25"><button @click="turn(result.page-1)" :disabled="pending||!result.page">上一页</button>
    第 {{result.page+1}} / {{Math.ceil(result.count/25)}} 页<button @click="turn(result.page+1)" :disabled="pending||(result.page+1)*25>=result.count">下一页</button></div>
   <div class="spread wrap"><button :disabled="pending" @click="discard">重新选择范围</button>
-    <button class="primary" :disabled="pending||!result.complete||!!result.pending" @click="accept">{{candidateId?'采用历史充值':'预览变更'}}</button>
+    <button :disabled="pending" @click="saveDetails(false)">导入可识别明细</button>
+    <button class="primary" :disabled="pending||!result.complete||!!result.pending" @click="saveDetails(true)">确认范围完整</button>
   </div>
   <ReceiptEditor v-if="row" :item="row" :unit="unit" :default-unit="paidUnit" :pending="pending"
     @close="row=undefined" @decide="update"/>

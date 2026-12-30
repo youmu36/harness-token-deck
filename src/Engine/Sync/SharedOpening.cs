@@ -62,7 +62,7 @@ public sealed partial class Ledger
         Write(()=>
         {
             RequireScope(owner);
-            foreach(var link in SyncLinks().Where(l=>l.Mode=="remote"))
+            foreach(var link in SyncLinks().Where(l=>!l.Modern && l.Mode=="remote"))
             {
                 if(One("""
                     SELECT 1 FROM sync_shared WHERE space=$0 AND wallet=$1 GROUP BY field

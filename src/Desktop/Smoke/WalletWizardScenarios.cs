@@ -4,6 +4,19 @@ namespace Deck;
 internal partial class Shell
 {
     static volatile bool failBalance,denyBalance,verifyBalance;
+    sealed class PollTime:TimeProvider
+    {
+        public long Offset;
+        public override long GetTimestamp()=>base.GetTimestamp()+Offset;
+        public void Advance(int seconds=301)=>Offset+=seconds*TimestampFrequency;
+    }
+    readonly PollTime simulatedPoll=new();
+    async Task ScheduledPoll()
+    {
+        simulatedPoll.Advance();
+        balances.Tick();
+        await balances.Wait();
+    }
     async Task WaitForUi(string test)
     {
         for(int n=0;n<110;n++)
@@ -85,37 +98,15 @@ internal partial class Shell
         await Click("绑定远程账户");
         await PreviewFixtureLogin("https://new.invalid");
         await CheckReceiptWindows(provider);
-        await Click("从网页收集历史充值");
-        await FillUi("body>dialog [aria-label=默认实付币种]","CNY","change");
-        await Click("打开只读窗口");
-        await Task.Delay(900);
-        await WaitForUi("document.body.innerText.includes('采用历史充值')");
-        await Check("document.body.innerText.includes('12.3456')&&document.body.innerText.includes('68')");
-        await FillUi("[aria-label=调整默认实付币种]","USD","change");
-        await WaitForUi("document.querySelector('body>dialog')?.innerText.includes('$68')");
-        await web.ExecuteScriptAsync("document.querySelector('body>dialog .movement button').click()");
-        await FillUi("[aria-label=本笔实付币种]","CNY","change");
-        await Click("更新预览");
-        await WaitForUi("!document.querySelector('[aria-label=本笔实付币种]') && document.querySelector('body>dialog')?.innerText.includes('¥68')");
-        await Capture("receipt-preview");
-        await Click("采用历史充值");
-        await Check("document.querySelector('[aria-label=历史充值]').value==='auto'");
-        await FillUi("dialog [aria-label=历史充值]","manual","change");
-        await FillUi("dialog input[inputmode=decimal]","21.50");
-        await FillUi("dialog [aria-label=历史充值]","auto","change");
-        await Check("document.querySelector('dialog [aria-label=历史充值]').selectedOptions[0].textContent.includes('12.3456')");
-        await Click("跳过两项");
-        await FillUi("dialog [aria-label=历史消费]","manual","change");
-        await FillUi("dialog input[inputmode=decimal]","0.000001");
+        await Check("!document.querySelector('[aria-label=历史充值]')");
         await Capture("wallet-alignment");
         await Click("预览记账");
-        await Check("document.querySelector('dialog').innerText.includes('$0') && !document.querySelector('dialog').innerText.includes('0.000001')");
+        await Check("document.querySelector('dialog').innerText.includes('可用余额')");
         await Capture("wallet-preview");
         await Click("上一步");
-        await Check("document.querySelector('dialog input').value==='0.000001'");
         await ConfirmFixtureLogin();
         var binding=ledger.Remote(provider)!;
-        if(binding==null || binding.Last?.Balance!=10 || ledger.Snapshot(provider).Wallet.PastSpent!=.000001m ||
+        if(binding==null || binding.Last?.Balance!=10 || ledger.LocalAmounts(provider).Spend!=0 ||
             Directory.EnumerateFiles(home,"*.protected.pending").Any())throw new Exception("confirmation did not atomically activate login");
         await Check("!document.body.innerText.includes('校准余额') && !document.body.innerText.includes('登记到账')");
         await Click("设置充值比例");
@@ -125,47 +116,50 @@ internal partial class Shell
         await Click("保存比例");
         await WaitForUi("!document.querySelector('dialog') && document.body.innerText.includes('6.8123')");
         if(ledger.Snapshot(provider) is not {PaymentRate:6.812345m,PaymentCurrency:"CNY"})throw new Exception("payment rate precision");
-        await Click("补记历史充值");
+        await Click("登记本机充值");
         await FillUi("dialog input[inputmode=decimal]","12.345678");
-        await Click("预览补记");
-        await Click("确认补记");
-        await WaitForUi("document.body.innerText.includes('12.3456')");
+        await Click("预览本机变动");
+        await Click("确认本机变动");
+        await WaitForUi("!document.querySelector('dialog') && document.body.innerText.includes('12.3456')");
+        if(ledger.LocalAmounts(provider).Credit!=12.345678m)throw new Exception("device principal lost precision");
         await Capture("wallet-remote");
         failBalance=true;
-        await balances.Refresh(provider);
+        await ScheduledPoll();
         await Task.Delay(150);
         await Check("!document.querySelector('.balance-warning')");
-        await balances.Refresh(provider);
+        await ScheduledPoll();
         await WaitForUi("document.querySelector('.balance-warning')?.innerText.includes('502')");
         await web.ExecuteScriptAsync("document.querySelector('main').scrollTo(0,99999)");
         await Task.Delay(120);
         await Check("document.querySelector('.balance-warning').getBoundingClientRect().top>=0");
         await Capture("wallet-warning");
         await web.ExecuteScriptAsync("document.querySelector('[aria-label=关闭同步提醒]').click()");
-        await balances.Refresh(provider);
+        await ScheduledPoll();
         await Task.Delay(200);
         await Check("!document.querySelector('.balance-warning')");
         failBalance=false;
-        await balances.Refresh(provider);
+        await ScheduledPoll();
         failBalance=true;
-        await balances.Refresh(provider);
-        await balances.Refresh(provider);
+        await ScheduledPoll();
+        await ScheduledPoll();
         await WaitForUi("document.querySelector('.balance-warning')?.innerText.includes('502')");
         failBalance=false;
+        simulatedPoll.Advance(65);
         await Click("立即重试");
         await WaitForUi("!document.querySelector('.balance-warning')");
         var period=ledger.Snapshot(provider).PeriodId;
         verifyBalance=true;
-        await balances.Refresh(provider);
-        await balances.Refresh(provider);
+        await ScheduledPoll();
+        await ScheduledPoll();
         await WaitForUi("document.querySelector('.balance-warning')?.innerText.includes('网页验证')");
         if(ledger.Remote(provider) is not {NeedsLogin:false} || !File.Exists(KeyPath(binding.Id)))
             throw new Exception("site challenge removed a valid binding");
         verifyBalance=false;
+        simulatedPoll.Advance(65);
         await Click("立即重试");
         await WaitForUi("!document.querySelector('.balance-warning')");
         denyBalance=true;
-        await balances.Refresh(provider);
+        await ScheduledPoll();
         await WaitForUi("document.querySelector('.balance-warning')?.innerText.includes('拒绝')");
         await Task.Delay(350);
         await Check("document.querySelector('.balance-warning').innerText.includes('向导样例')");

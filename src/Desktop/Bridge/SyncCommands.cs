@@ -24,7 +24,14 @@ internal partial class Shell
             return true;
         }
         Require(!choosingCloud,"请先完成 OneDrive 登录或断开");
-        if(method=="syncStart")return new {jobId=StartSync(args.TryGetProperty("pullOnly",out var pull) && pull.GetBoolean())};
+        if(method=="syncStart")
+        {
+            var pullOnly=args.TryGetProperty("pullOnly",out var pull) && pull.GetBoolean();
+            var scope=a.Opt("scope");
+            var preview=a.Opt("previewId");
+            Require(pullOnly || preview!=null,"请先预览合并范围");
+            return new {jobId=StartSync(pullOnly,selection:scope=="all"?null:scope,preview:preview)};
+        }
         choosingCloud=true;
         try
         {
@@ -62,6 +69,24 @@ internal partial class Shell
             else
             {
                 Require(syncTask is not {IsCompleted:false},"请等待本轮同步完成或先取消");
+                if(method=="syncAction")
+                {
+                    StartSync(actionId:a.Str("id"));
+                    await syncTask!;
+                    return true;
+                }
+                if(method=="syncManage")
+                {
+                    StartSync(management:a.Str("previewId"));
+                    await syncTask!;
+                    return true;
+                }
+                if(method=="syncReadBook" || method=="syncPlan")
+                {
+                    StartSync(pullOnly:true,restore:method=="syncReadBook"?a.Str("walletId"):null);
+                    await syncTask!;
+                    return await Work(()=>method=="syncReadBook"?ledger.SupplierBook(a.Str("walletId")):ledger.PlanMerge(a.Str("scope")));
+                }
                 if(method=="syncConfirmLink" && ledger.PendingRestore(a.Str("previewId")) is {} wallet)
                 {
                     // Stage and validate every publisher before creating a local account or changing its balance.
@@ -72,6 +97,7 @@ internal partial class Shell
                 {
                     switch(method)
                     {
+                        case "syncMigrate":ledger.MigrateBook(a.Str("provider"),a.Str("walletId"),a.Read<long>("revision"));break;
                         case "syncUpgradeBackup":ledger.UpgradeBackup(a.Str("provider"),a.Str("walletId"));break;
                         case "syncImportPricing":ledger.ImportPricing(a.Read<PricingSelection>());break;
                         case "syncSettings":ledger.ChangeSync(a.Read<SyncSettings>());break;
@@ -80,7 +106,7 @@ internal partial class Shell
                         case "syncExclude":ledger.ExcludeUsage(a.Str("device"),a.Str("lineage"),a.Str("source"),a.Str("first"),a.Str("last"),a.Read<bool>("exclude"));break;
                         case "syncRetire":ledger.RetireDevice(a.Str("device"),a.Str("lineage"),a.Str("through"));break;
                         case "syncConfirmBalance":ledger.ConfirmSharedBalance(a.Str("previewId"),a.Str("commandId"));break;
-                        case "syncConfirmLink":ledger.ConfirmLink(a.Str("previewId"),a.Str("commandId"));break;
+                        case "syncConfirmLink":ledger.ConfirmLink(a.Str("previewId"),a.Str("commandId"),!args.TryGetProperty("subscribe",out var subscribe) || subscribe.GetBoolean());break;
                         default:throw new InvalidDataException("未知同步操作");
                     }
                     return true;

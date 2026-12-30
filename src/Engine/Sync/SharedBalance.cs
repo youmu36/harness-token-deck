@@ -25,7 +25,7 @@ public sealed partial class Ledger
         {
             var owner=SyncOwner();
             var link=SyncLinks().SingleOrDefault(x=>x.Provider==provider);
-            Require(link is {Mode:"local"} && DateOnly.TryParseExact(through,"yyyy-MM-dd",CultureInfo.InvariantCulture,
+            Require(link is {Mode:"local",Modern:false} && DateOnly.TryParseExact(through,"yyyy-MM-dd",CultureInfo.InvariantCulture,
                 DateTimeStyles.None,out _) && string.CompareOrdinal(through,DayAgo(0))<0,
                 "请选择本地钱包和已结束的账务日");
             Require(!HasSyncPending,"请先同步本机更改，再校准共同余额");

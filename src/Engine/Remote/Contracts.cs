@@ -4,7 +4,7 @@ public record Binding(string Id,string Provider,string Kind,string Address,strin
     Reading? Last=null,string State="待查询",bool Stale=false,RemotePeriod? Period=null,string? KeyGroup=null,
     long? DetailSince=null,string? DetailState=null,int Failures=0,string? LastFailure=null,bool NeedsLogin=false,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
-    int LoginFailures=0);
+    int LoginFailures=0,bool Paused=false,string? LoginProfile=null);
 public record RemotePeriod(long From,decimal Opening,decimal? Debit,decimal Receipts=0,decimal Rounding=0);
 public record Reading(long At,decimal Balance,decimal? Used=null,decimal? Scale=null,long? AccountId=null,decimal? Recharged=null);
 public record Evidence(string Id,string Provider,string Binding,long From,long At,string Day,decimal Balance,decimal? Debit,decimal? Net,string? Kind=null,

@@ -99,7 +99,7 @@ public sealed partial class Ledger
                 }
             }
         }
-        Put("binding:"+current.Provider,current with {Last=next,State="已同步",Stale=false,Failures=0,LoginFailures=0,LastFailure=null,NeedsLogin=false,Period=period,
+        Put("binding:"+current.Provider,current with {Last=next,State="已同步",Stale=false,Failures=0,LoginFailures=0,LastFailure=null,NeedsLogin=false,Paused=false,Period=period,
             DetailSince=!comparable?next.At:current.DetailSince??old!.At,
             DetailState=detailFailure??(details==null?current.DetailState:details.State+" · "+details.Items.Length+" 条候选")});
         if(state.Remote)

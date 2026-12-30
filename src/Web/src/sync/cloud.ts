@@ -19,6 +19,8 @@ export type CloudSettings = {
 }
 export type CloudWallet = {
   alias: string
+  modern?: boolean
+  totals?: {credit:{value:string|null};spend:{value:string|null}}
   matched?: boolean
   mode: 'local' | 'remote'
   walletId: string

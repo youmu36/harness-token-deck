@@ -2,10 +2,10 @@
 
 [项目首页](../README.md) · [代码地图](../ARCHITECTURE.md) · [贡献说明](../CONTRIBUTING.md)
 
-钱包的本机收支、供应商总额与网站核对，以及金额精度、报价导入和分组事务的要求见[工程约束](../ARCHITECTURE.md#工程约束)。根据当前修改选一篇，再跟随文中的链接查代码。日常开发按改动运行定向检查，准备推送时对最终代码做一次完整验证。
+钱包的本机收支、云端历史金额与日流水，以及金额精度、报价导入和分组事务的要求见[工程约束](../ARCHITECTURE.md#工程约束)。根据当前修改选一篇，再跟随文中的链接查代码。日常开发按改动运行定向检查，准备推送时对最终代码做一次完整验证。
 
 - [采集与持久化](guide/collection.md)涵盖来源定位、断点、补采、旧 SQLite 和备份。
-- [共同钱包](guide/accounting.md#共同钱包)说明共同余额、日账、实扣与校准。故障排查见[自动充值核对](guide/accounting.md#自动充值核对)和[Codex 自动选组](guide/collection.md#codex-自动选组)。
+- [共同钱包](guide/accounting.md#共同钱包)说明本机记账、云端每日收支和历史金额校准。故障排查见[自动充值核对](guide/accounting.md#自动充值核对)和[Codex 自动选组](guide/collection.md#codex-自动选组)。
 - [计价与远程对账](guide/accounting.md)涵盖分组、钱包、账号登录和设备提示。
 - [统计与报表](guide/statistics.md)说明事实、会话分页、日级投影、合并和 OneDrive 配置。
 - [跨设备报表](guide/statistics.md#跨设备报表)列出数据源、后端接口、合计规则和版本兼容范围。两台电脑已经各有用量时，先看[双机同步顺序](guide/statistics.md#两台设备已有用量时怎么同步)和[双机回归](guide/checks.md#双机报表回归)。

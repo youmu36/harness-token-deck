@@ -88,11 +88,15 @@ public sealed partial class Ledger
         if(Remote(receipt.Provider) is {Period:{} period} b && b.Id==receipt.Binding && (receipt.ObservedAt??receipt.At)>period.From)
             Put("binding:"+b.Provider,b with {Period=period with {Receipts=period.Receipts+delta,Rounding=period.Rounding+delta}});
     }
-    void RemoveReceipt(Movement old)
+    void RemoveReceipt(Movement old,bool replacing=false)
     {
         var period=Period(old.Provider);
         // Legacy receipts can predate wallet_day and have no posting in the current period.
-        if(old.Period==period.Id)ChangeMovement(old,-1);
+        if(old.Period==period.Id)
+        {
+            ChangeMovement(old,-1);
+            if(!replacing)RecordDevice(period.Id,"credit",-old.Credit,old.At,"fund");
+        }
         if(period.Remote)return;
         var w=WalletOf(old.Provider);
         SaveWallet(old.Provider,w with {Credit=w.Credit-old.Credit,Gift=w.Gift-old.Gift,
@@ -109,7 +113,11 @@ public sealed partial class Ledger
         Require(mark.Kind!="混合" || credit>0 && credit<amount,"混合标注需同时包含充值与赠送");
         var key="remote:"+id;
         var prior=One("SELECT data FROM movements WHERE id=$0",key) is string json?Unpack<Movement>(json):null;
-        if(prior!=null)RemoveReceipt(prior);
+        var period=Period(p.Id);
+        if(prior!=null)RemoveReceipt(prior,replacing:true);
+        // Reclassification changes only the posted principal. Updating payment evidence alone is a no-op.
+        var previous=prior?.Period==period.Id?prior.Credit:0;
+        RecordDevice(period.Id,"credit",credit-previous,e.At,"fund");
         if(mark.Kind is "关联" or "退款" or "其他")
             Run("DELETE FROM movements WHERE id=$0; DELETE FROM wallet_entry WHERE kind='movement' AND id=$0",key);
         Run("DELETE FROM config WHERE k=$0 OR v=$1 AND k LIKE 'link:%'","pending:"+id,Pack(id));
@@ -124,7 +132,7 @@ public sealed partial class Ledger
         else
         {
             // Manual edits may explicitly clear a payment, even when a default existed.
-            var remote=Period(p.Id).Remote;
+            var remote=period.Remote;
             var unit=credit==0 || (remote || e.PaymentUnknown) && mark.Paid==null?null:mark.Paid==null?p.Currency:Currency(mark.Unit??p.Currency);
             mark=mark with {Credit=credit,Paid=credit>0?mark.Paid:null,Unit=unit,Link=null};
             if(mark.Kind is "充值" or "混合" or "赠送")

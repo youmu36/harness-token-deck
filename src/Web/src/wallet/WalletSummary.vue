@@ -37,7 +37,7 @@ const currency=props.account.provider.currency
   </div>
  </header>
  <template v-if="info.linked&&!frozen">
-  <small v-if="info.syncPending">本机更改待同步，当前包含最近一次完整接收的账目。</small>
+  <small v-if="info.syncPending">{{info.modern?'本机收支将在合并后计入云端历史。':'本机更改待同步，当前包含最近一次完整接收的账目。'}}</small>
   <small v-if="info.conflicts" class="warning">有 {{info.conflicts}} 处金额或读数冲突，请在云同步或来源设备复核。争议日不计入相应小计。</small>
   <small v-if="info.calibrationDay">上次校准截至 {{info.calibrationDay}}
     <span v-if="Number(info.recalculated)" class="warning"> · 迟到收支使校准差额变化 {{money(info.recalculated,currency)}}，请复核。</span>
@@ -56,7 +56,7 @@ const currency=props.account.provider.currency
   <template v-if="!frozen&&info.status!=='replica'&&account.provider.state==='active'">
     <button class="link" @click="settingRate=true">设置充值比例</button>
     <PaymentRate v-if="settingRate" :account="account" @close="settingRate=false"/>
-    <small>到账只供核对，缺少付款凭据时，每 1 {{currency}} 本金按 {{money(info.paymentRate,info.paymentCurrency)}} 实付计入，可在资金流水更正。</small>
+    <small>到账本金计入本机充值。缺少付款凭据时，每 1 {{currency}} 本金按 {{money(info.paymentRate,info.paymentCurrency)}} 实付计入，可在资金流水更正。</small>
   </template>
   <small>站点余额独立更新，估算不扣款。<template v-if="info.partialDays">{{info.partialDays}} 天证据不完整。</template><template v-if="info.difference==null">缺少同范围证据，暂不计算差额。</template></small>
   <div class="row wrap" v-if="!frozen&&account.available.remote&&!account.available.remote.needsLogin&&['New API','sub2api 账户'].includes(account.available.remote.kind)">

@@ -12,24 +12,6 @@ public sealed record BalanceWarning(string Provider,string Name,string Reason,bo
 
 public sealed partial class Ledger
 {
-    readonly Dictionary<string,Dictionary<string,long>> polls=[];
-    internal void PollCount(Binding b,string key)
-    {
-        lock(gate)
-        {
-            if(!polls.TryGetValue(b.Id,out var counts))polls[b.Id]=counts=[];
-            counts[key]=counts.GetValueOrDefault(key)+1;
-        }
-    }
-    public Dictionary<string,long> PollStats(string provider,bool clear=false)
-    {
-        lock(gate)
-        {
-            if(Remote(provider) is not {} b)return [];
-            if(clear)polls.Remove(b.Id);
-            return new(polls.GetValueOrDefault(b.Id)??[]);
-        }
-    }
     internal void BeginPollTracking()=>Write(()=>
     {
         if(One("SELECT 1 FROM config WHERE k='poll-v2'")!=null)return;

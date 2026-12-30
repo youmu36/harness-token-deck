@@ -145,6 +145,7 @@ export type WalletSnapshot = {
   receipts:{state:string;issue:string|null;through:number;count:number}|null
 }
 export type Wallet = {
+  local: { credit: string; spend: string }
   snapshot:WalletSnapshot
   postedSpend: string
   postedTotal: string

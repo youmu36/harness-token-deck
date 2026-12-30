@@ -12,7 +12,7 @@ public sealed record SyncIdentity(string Space,string Device,string Lineage,long
     long Scope,SyncSettings Settings,long LastSuccess);
 public sealed record SyncLink(string Provider,string WalletId,string PeriodId,string LocalPeriod,string Alias,
     string Mode,string Unit,int Offset,string? AccountRef=null,long? Cutoff=null,bool Backup=false,
-    bool? CreditPendingAtLink=null,bool? SpendPendingAtLink=null,bool Modern=false,bool ShareReading=false);
+    bool? CreditPendingAtLink=null,bool? SpendPendingAtLink=null,bool Modern=false);
 public sealed record SyncLinkPreview(string PreviewId,long ExpiresAt,SyncLink Link,long WalletRevision,
     decimal Opening,decimal PastCredit,decimal PastSpent,int Days,bool Existing,string? First,string? Last,bool Replica,bool Matched=false,
     string? NewProvider=null,bool Replacing=false,bool CreditPending=false,bool SpendPending=false,BookAmounts? Local=null,BookTotals? Supplier=null);

@@ -28,7 +28,7 @@ public sealed partial class Ledger
         }
     }
     BookAmounts PreviewLocal(SyncLink link)=>link.LocalPeriod==""?new(0,0):DeviceAmounts(link.LocalPeriod);
-    public SyncLinkPreview PreviewLink(string provider,string alias,string? existing=null,bool replica=false,bool modern=false,bool shareReading=false)
+    public SyncLinkPreview PreviewLink(string provider,string alias,string? existing=null,bool replica=false,bool modern=false)
     {
         lock(gate)
         {
@@ -58,7 +58,7 @@ public sealed partial class Ledger
             var link=new SyncLink(provider,remote?.WalletId??Id(),remote?.PeriodId??Id(),state.Id,alias,
                 remote?.Mode??state.Kind,state.Unit,state.Offset,remote?.AccountRef??(state.Remote?Id():null),remote?.Cutoff??state.Start,
                 Backup:true,CreditPendingAtLink:remote?.CreditPending,SpendPendingAtLink:remote?.SpendPending);
-            link=link with {Modern=remote==null?modern:remote.Values.Length==0,ShareReading=shareReading};
+            link=link with {Modern=remote==null?modern:remote.Values.Length==0};
             var local=state.Remote?DisplayWallet(state,WalletOf(provider),default):WalletOf(provider);
             var canFill=state.Remote && !state.Replica && remote!=null && (remote.CreditPending || remote.SpendPending) &&
                 (state.Start<=remote.Cutoff || !IncompleteWallet(owner,remote.WalletId));
@@ -183,7 +183,7 @@ public sealed partial class Ledger
                 Require(stored.Shared==null || Pack(preview.Supplier)==Pack(BookMerge.Resolve(Packets(link.WalletId))),StaleWallet);
                 var mine=DeviceAmounts(link.LocalPeriod);
                 Require(preview.Local==mine,StaleWallet);
-                ActivateBook(link,stored.Shared==null?mine:null,false,link.ShareReading);
+                ActivateBook(link,stored.Shared==null?mine:null,false);
                 if(!subscribe)SuspendLink(link.Provider);
                 result=link;
                 Put(key,preview with {Link=link});
@@ -231,7 +231,6 @@ public sealed partial class Ledger
         var p=Period(provider);
         if(ActiveLink(p) is {Modern:true} link)
         {
-            if(SupplierBook(link.WalletId) is {} book)Put("stopped-book:"+p.Id,book.Totals);
             var latest=Packets(link.WalletId);
             if(latest.Length>0)Put("stopped-reading:"+p.Id,LatestBook(latest));
             Run("DELETE FROM config WHERE k=$0",FlightKey(link.WalletId));

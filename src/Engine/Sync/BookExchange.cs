@@ -7,6 +7,7 @@ public sealed partial class SyncCoordinator
 {
     async Task<(int Count,HashSet<string> Failed)> PullBooks(SyncIdentity owner,CancellationToken ct)
     {
+        var selected=restore??(ValidId(selection)?selection:null);
         string? cursor=null;
         var seen=new HashSet<string>();
         var paths=new Dictionary<string,List<string>>();
@@ -22,7 +23,7 @@ public sealed partial class SyncCoordinator
                 if(name.Length!=70 || name[32]!='-' || !name.EndsWith(".json",StringComparison.Ordinal) ||
                     !ValidId(name[..32]) || !ValidId(name[33..65]))continue;
                 var wallet=name[..32];
-                if(restore!=null && wallet!=restore || ledger.HavePacket(owner,wallet,name[33..65]))continue;
+                if(selected!=null && wallet!=selected || ledger.HavePacket(owner,wallet,name[33..65]))continue;
                 if(!paths.TryGetValue(wallet,out var pending))paths[wallet]=pending=[];
                 pending.Add(BookMerge.Folder+"/"+name);
             }

@@ -30,7 +30,14 @@ internal partial class Shell
             var scope=a.Opt("scope");
             var preview=a.Opt("previewId");
             Require(pullOnly || preview!=null,"请先预览合并范围");
-            return new {jobId=StartSync(pullOnly,selection:scope=="all"?null:scope,preview:preview)};
+            var jobId=StartSync(pullOnly,selection:scope=="all"?null:scope,preview:preview);
+            if(!pullOnly && SyncFormat.ValidId(scope) && args.TryGetProperty("wait",out var wait) && wait.GetBoolean())
+            {
+                var result=await syncTask!;
+                if(result.Issue!=null)throw new InvalidDataException(result.Issue);
+                return await Work(()=>ledger.SupplierBook(scope!));
+            }
+            return new {jobId};
         }
         choosingCloud=true;
         try
@@ -83,7 +90,8 @@ internal partial class Shell
                 }
                 if(method=="syncReadBook" || method=="syncPlan")
                 {
-                    StartSync(pullOnly:true,restore:method=="syncReadBook"?a.Str("walletId"):null);
+                    var selected=method=="syncReadBook"?a.Str("walletId"):a.Str("scope");
+                    StartSync(pullOnly:true,restore:method=="syncReadBook" || SyncFormat.ValidId(selected)?selected:null);
                     await syncTask!;
                     return await Work(()=>method=="syncReadBook"?ledger.SupplierBook(a.Str("walletId")):ledger.PlanMerge(a.Str("scope")));
                 }

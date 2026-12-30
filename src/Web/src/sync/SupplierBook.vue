@@ -1,93 +1,153 @@
 <script setup lang="ts">
-import { onMounted, ref, onUnmounted } from 'vue'
-import { call, cloudRevision, date, money, toast } from '../store'
+import { onMounted, onUnmounted, ref } from 'vue'
+import { call, error, money, toast } from '../store'
 import Sheet from '../Sheet.vue'
+import type { CloudWallet } from './cloud'
 
-type Field = {value:string|null;through:number|null;conflict:boolean;held:number;site:string|null}
-type Totals = {credit:Field;spend:Field}
-type Target = {axis:string;before:string;value:string;kind:string;through:number|null}
-type Packet = {id:string;device:string;stamp:number;targets:Target[];changes:{id:string;axis:string;amount:string;occurred:number|null}[]}
-type Details = {alias:string;unit:string;pending:number;used:string|null;recharged:string|null;observedAt:number|null;totals:Totals;history:Packet[]}
-type Preview = {id:string;before:Totals;after:Totals}
-const props=defineProps<{walletId:string}>()
-const emit=defineEmits<{close:[]}>()
-const info=ref<Details>(),draft=ref<Preview>(),busy=ref(false),site=ref(false)
-const values=ref({credit:'',spend:''}),until=ref({credit:'',spend:''})
-const axes=['credit','spend'] as const
-const label=(axis:string)=>axis==='credit'?'总充值':'总消费'
-function discard(){
-  if(draft.value)void call('discardSyncPreview',{previewId:draft.value.id})
-  draft.value=undefined
+type Field = { value: string | null; conflict: boolean; held: number }
+type Totals = { credit: Field; spend: Field }
+type Day = { day: string; spend: string; credit: string }
+type Details = { totals: Totals; days: Day[]; pending: number }
+type Preview = { id: string; before: Totals; after: Totals }
+
+const props = defineProps<{ wallet: CloudWallet }>()
+const emit = defineEmits<{ close: [] }>()
+const { walletId, unit } = props.wallet
+const info = ref<Details | null>()
+const busy = ref(false), editing = ref(false)
+const plan = ref<{ id: string }>(), draft = ref<Preview>()
+const values = ref({ spend: '', credit: '' })
+const axes = ['spend', 'credit'] as const
+const labels = { spend: '历史消费', credit: '历史充值' }
+
+function discard() {
+  if (draft.value) void call('discardSyncPreview', { previewId: draft.value.id })
+  draft.value = undefined
 }
 onUnmounted(discard)
-async function load(){
-  busy.value=true
-  try{info.value=await call<Details>('syncReadBook',{walletId:props.walletId})}
-  finally{busy.value=false}
+
+async function load() {
+  busy.value = true
+  error.value = ''
+  try { info.value = await call<Details | null>('syncReadBook', { walletId }) }
+  catch { /* Sheet displays the bridge error alongside the retry action. */ }
+  finally { busy.value = false }
 }
 onMounted(load)
-function changeMode(useSite:boolean){
-  site.value=useSite
-  values.value={credit:'',spend:''}
-  discard()
-}
-async function submit(){
-  if(busy.value)return
-  busy.value=true
-  try{
-    if(!draft.value){
-      const stamp=(value:string)=>value?new Date(value).getTime():null
-      draft.value=await call<Preview>('previewSupplier',{walletId:props.walletId,credit:values.value.credit||null,
-        spend:values.value.spend||null,site:site.value,creditThrough:stamp(until.value.credit),spendThrough:stamp(until.value.spend)})
-    }else{
-      await call('syncManage',{previewId:draft.value.id})
-      cloudRevision.value++
-      toast('已提交选定字段，各设备本机金额保持不变')
-      emit('close')
+
+async function merge() {
+  busy.value = true
+  error.value = ''
+  try {
+    if (!plan.value) {
+      plan.value = await call('syncPlan', { scope: walletId })
+    } else {
+      const previewId = plan.value.id
+      plan.value = undefined
+      info.value = await call('syncStart', { scope: walletId, previewId, wait: true })
     }
-  }finally{busy.value=false}
+  } catch { plan.value = undefined }
+  finally { busy.value = false }
+}
+
+async function submit() {
+  if (busy.value || info.value?.pending) return
+  busy.value = true
+  error.value = ''
+  try {
+    if (!draft.value) {
+      draft.value = await call<Preview>('previewSupplier', {
+        walletId, spend: values.value.spend || null, credit: values.value.credit || null
+      })
+    } else {
+      await call('syncManage', { previewId: draft.value.id })
+      if (info.value) info.value.totals = draft.value.after
+      discard()
+      editing.value = false
+      values.value = { spend: '', credit: '' }
+      toast('已校准云端历史金额')
+    }
+  } catch {
+    // A new local charge or a newer cloud version can invalidate the preview while the form is open.
+    discard()
+    editing.value = false
+    info.value = undefined
+  } finally { busy.value = false }
 }
 </script>
 <template>
-<Sheet :title="'供应商钱包 · '+(info?.alias||'核对版本')" :locked="busy" @close="emit('close')">
-  <div v-if="!info">{{busy?'正在拉取该钱包…':'尚无完整快照，请先合并或重试。'}}</div>
-  <form v-else class="stack" @submit.prevent="submit">
-    <div class="fields">
-      <div v-for="axis in axes" :key="axis" class="review">
-        <small>{{label(axis)}}</small>
-        <h2>{{money(info.totals[axis].value,info.unit)}}</h2>
-        <small>{{info.totals[axis].through?'网站截至 '+date(info.totals[axis].through!,true):'尚无网站截止范围'}}</small>
-        <small v-if="info.totals[axis].conflict||info.totals[axis].held" class="warning">待核对 · {{info.totals[axis].held}} 笔归属不明或目标冲突</small>
-      </div>
+  <Sheet :title="'云端供应商钱包 · ' + wallet.alias" :locked="busy" @close="emit('close')">
+    <div v-if="info === undefined">
+      <small v-if="busy">正在读取云端钱包…</small>
+      <button v-else @click="load">重新读取</button>
     </div>
-    <small v-if="info.pending" class="warning">本机有待办，请先合并该钱包后再调整。</small>
-    <template v-else-if="!draft">
-      <div class="tabs"><button type="button" :class="{active:!site}" @click="changeMode(false)">校准总额</button>
-        <button type="button" :class="{active:site}" @click="changeMode(true)">网站核对</button></div>
-      <small v-if="site">余额观测于 {{info.observedAt?date(info.observedAt,true):'暂无有效读数'}}。请核实累计值口径和实际统计截止时间（本机时区），未核实请暂不采用。</small>
-      <template v-for="axis in axes" :key="axis">
-        <label v-if="!site">{{label(axis)}}目标<input v-model.trim="values[axis]" inputmode="decimal" maxlength="36" pattern="[0-9]*\.?[0-9]+" placeholder="留空不改，0 为清零" /></label>
-        <template v-else-if="(axis==='credit'?info.recharged:info.used)!=null">
-          <label class="check"><input type="checkbox" v-model="values[axis]" :true-value="axis==='credit'?info.recharged:info.used" false-value="" />
-            采用网站{{label(axis)}} {{money(axis==='credit'?info.recharged:info.used,info.unit)}}</label>
-          <label v-if="values[axis]">网站有效截止时间<input type="datetime-local" v-model="until[axis]" step="1" required /></label>
-        </template>
-        <small v-else>网站{{label(axis)}}不可用，余额和订单小计不能代替。</small>
-      </template>
-      <button class="primary" :disabled="busy||(!values.credit&&!values.spend)">预览变更</button>
-    </template>
-    <template v-else>
-      <div v-for="axis in axes" :key="axis">{{label(axis)}}　{{money(draft.before[axis].value,info.unit)}} → {{money(draft.after[axis].value,info.unit)}}</div>
-      <p>仅提交选定字段。各设备本机金额与站点余额保持不变。</p>
-      <div class="spread"><button type="button" @click="discard">返回</button><button class="primary" :disabled="busy">确认提交</button></div>
-    </template>
-    <details><summary>变动记录 · 最近 100 次提交</summary>
-      <div v-for="row in info.history" :key="row.id" class="review">
-        <small>{{date(row.stamp,true)}} · 设备 {{row.device.slice(0,8)}}</small>
-        <p v-for="t in row.targets" :key="t.axis">{{t.kind==='site'?'网站采用':t.kind==='manual'?'手工校准':'开账'}} · {{label(t.axis)}} {{money(t.before,info.unit)}} → {{money(t.value,info.unit)}} {{t.through?'· 截至 '+date(t.through,true):''}}</p>
-        <small v-for="c in row.changes" :key="c.id">{{label(c.axis)}} {{money(c.amount,info.unit)}} · {{c.occurred?date(c.occurred,true):'未指定原账'}}</small>
+    <div v-else class="stack">
+      <div v-if="info" class="fields">
+        <div v-for="axis in axes" :key="axis" class="review">
+          <small>{{ labels[axis] }}</small>
+          <strong>{{ money(info.totals[axis].value, unit) }}</strong>
+          <small v-if="info.totals[axis].conflict || info.totals[axis].held" class="warning">金额待核对，请校准</small>
+        </div>
       </div>
-    </details>
-  </form>
-</Sheet>
+      <template v-if="!info || info.pending">
+        <small>{{ info ? '本机有新的收支。合并后即可校准历史金额。' : '首次合并后即可查看每日收支和校准历史金额。' }}</small>
+        <div v-if="plan" class="review stack">
+          <span>只合并「{{ wallet.alias }}」的历史金额和每日收支。</span>
+          <div class="spread">
+            <button :disabled="busy" @click="plan=undefined">取消</button>
+            <button class="primary" :disabled="busy" @click="merge">确认合并此钱包</button>
+          </div>
+        </div>
+        <button v-else class="primary" :disabled="busy" @click="merge">预览合并此钱包</button>
+      </template>
+      <button v-if="info && !editing" class="primary" :disabled="busy" @click="editing=true">校准历史金额</button>
+      <form v-if="info && editing" class="stack" @submit.prevent="submit">
+        <template v-if="!draft">
+          <small>填写校准后的云端历史金额。留空保持原值，填 0 清零。本机金额、余额和日流水保持不变。</small>
+          <div class="fields">
+            <label v-for="axis in axes" :key="axis">{{ labels[axis] }}校准值
+              <input v-model.trim="values[axis]" :name="axis" inputmode="decimal" maxlength="36"
+                pattern="[0-9]*\.?[0-9]+" placeholder="留空不改" :disabled="busy" />
+            </label>
+          </div>
+          <div class="spread">
+            <button type="button" :disabled="busy" @click="editing=false; values={spend:'',credit:''}">取消</button>
+            <button class="primary" :disabled="busy || !!info.pending || (!values.credit && !values.spend)">预览校准</button>
+          </div>
+        </template>
+        <template v-else>
+          <div class="review stack">
+            <template v-for="axis in axes" :key="axis">
+              <span v-if="values[axis]">{{ labels[axis] }}　{{ money(draft.before[axis].value,unit) }} → {{ money(draft.after[axis].value,unit) }}</span>
+            </template>
+          </div>
+          <div class="spread">
+            <button type="button" :disabled="busy" @click="discard">返回修改</button>
+            <button class="primary" :disabled="busy">确认校准</button>
+          </div>
+        </template>
+      </form>
+      <template v-if="info">
+        <h2>每日收支</h2>
+        <div v-if="info.days.length" class="table">
+          <table aria-label="云端每日收支">
+            <thead><tr><th>账务日</th><th>消费</th><th>充值</th></tr></thead>
+            <tbody>
+              <tr v-for="row in info.days" :key="row.day">
+                <th scope="row">{{ row.day }}</th>
+                <td>{{ money(row.spend,unit) }}</td>
+                <td>{{ money(row.credit,unit) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <small v-else>暂无日流水</small>
+      </template>
+    </div>
+  </Sheet>
 </template>
+<style scoped>
+strong { display:block; margin-top:6px; font-size:21px }
+.review, .fields label { overflow-wrap:anywhere; min-width:0 }
+.table, strong { font-variant-numeric:tabular-nums }
+</style>

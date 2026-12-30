@@ -93,7 +93,8 @@ public sealed partial class SyncCoordinator(Ledger ledger,ISyncStore store,SyncI
             }
         }
         if(failed.Count>0)issue=$"{failed.Count} 个钱包版本待核对，已保留最近完整快照";
-        if(selection!=null && selection!="reports" || restore!=null && ledger.SupplierBook(restore)!=null)
+        if(selection!=null && selection!="reports" || restore!=null && (ledger.SupplierBook(restore)!=null ||
+            ledger.SyncLinks().Any(l=>l.Modern && l.WalletId==restore)))
         {
             ledger.MarkSyncSuccess(owner);
             return new(uploaded,received,0,failed.Count,ledger.SyncStatus().Pending,ledger.Now,issue);

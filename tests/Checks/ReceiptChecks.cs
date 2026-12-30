@@ -43,7 +43,7 @@ static class ReceiptChecks
         time.Step(31);
         db.FinishReceipt(db.ClaimReceipt()!,batch);
         check(db.Receipts("n",0).Length==2 && db.Snapshot("n").PaidByUnit["USD"]==5 &&
-            db.WalletOf("n").Credit==0,"two verified orders replace one default without affecting frozen local funds");
+            db.WalletOf("n").Credit==0 && db.LocalAmounts("n").Credit==5,"two verified orders replace one default without affecting frozen local funds");
         var e=db.Observations("n").Single(x=>x.Observation.Net==2).Observation;
         db.Annotate(e.Id,new("混合",1.1m,3,"CNY"),1.25m,e.Revision);
         db.ReviewRecent("n");
@@ -51,7 +51,7 @@ static class ReceiptChecks
         var updated=db.Snapshot("n");
         check(updated is {Balance:14.70m,Wallet.Credit:4.1m,Wallet.Gift:.15m} &&
             updated.PaidByUnit["CNY"]==3 && updated.PaidByUnit["USD"]==3 &&
-            db.Diary("n",0,default,true).Single().Income==4.1m,"manual mixed amount and payment survive order replay");
+            db.Diary("n",0,default,true).Single().Income==4.1m && db.LocalAmounts("n").Credit==4.1m,"manual mixed amount and payment survive order replay");
         reject(()=>db.Annotate(e.Id,new("充值"),3,e.Revision),"concurrent receipt correction rejected");
         await SubAccount(db,time,check,reject);
         await Recent(db,time,check,reject);
@@ -105,7 +105,7 @@ static class ReceiptChecks
         var receipt=db.Observations("orders").First(f=>f.Mark!=null).Observation;
         db.Annotate(receipt.Id,new("赠送"));
         db.ReviewRecent("orders");await Finish(db.ClaimReceipt()!);
-        check(db.Snapshot("orders").Wallet is {Credit:5.125m,Gift:5.125m} && db.Snapshot("orders").PaidByUnit["CNY"]==34.01m,
+        check(db.Snapshot("orders").Wallet is {Credit:5.125m,Gift:5.125m} && db.LocalAmounts("orders").Credit==5.125m && db.Snapshot("orders").PaidByUnit["CNY"]==34.01m,
             "recheck does not replace manual classification or count duplicate money");
         duplicate=true;
         try {await api.Deposits(b,next,start,default);throw new Exception("duplicate page accepted");}

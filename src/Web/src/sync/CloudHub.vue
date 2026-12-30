@@ -9,7 +9,7 @@ import { useCloud, modeName, type CloudWallet, type Link } from './cloud'
 const CloudMaintenance=defineAsyncComponent(()=>import('./CloudMaintenance.vue'))
 const maintenance=ref(false)
 const SupplierBook=defineAsyncComponent(()=>import('./SupplierBook.vue'))
-const managing=ref('')
+const managing=ref<CloudWallet>()
 const PricingTransfer = defineAsyncComponent(() => import('./PricingTransfer.vue'))
 const WalletLink = defineAsyncComponent(() => import('./WalletLink.vue'))
 const CloudSettings = defineAsyncComponent(() => import('./CloudSettings.vue'))
@@ -26,23 +26,24 @@ watch([section,cloudRevision,hidden,()=>status.value?.identity?.space],()=>{
   void backups.read({provider:''})
 },{immediate:true})
 const linking = ref('')
-const rows = computed(() => wallets.value.map(w => ({
-  ...w.provider, link: status.value?.links.find(l => l.provider === w.provider.id)
-})).filter(w => w.state === 'active' || w.link).sort((a,b) => Number(!!b.link) - Number(!!a.link)))
-watch(() => status.value?.identity?.space, () => { section.value = '钱包管理'; restoring.value = linking.value = '' })
+const rows = computed(() => wallets.value.map(w => {
+  const link = status.value?.links.find(l => l.provider === w.provider.id)
+  const totals = link?.modern ? backups.data.value?.find(b => b.walletId === link.walletId)?.totals : undefined
+  return { ...w.provider, link, totals }
+}).filter(w => w.state === 'active' || w.link).sort((a,b) => Number(!!b.link) - Number(!!a.link)))
+watch(() => status.value?.identity?.space, () => { section.value = '钱包管理'; restoring.value = linking.value = ''; managing.value = undefined })
 async function migrate(link:Link){
   const data=await call<{revision:number;wallet:{totalCredit:string;totalSpent:string};creditPending:boolean;spendPending:boolean}>('walletSnapshot',{providerId:link.provider})
-  if(await ask('已与其他设备确认升级后再继续。总充值 '+money(data.wallet.totalCredit,link.unit)+'，总消费 '+money(data.wallet.totalSpent,link.unit)+
-    (data.creditPending||data.spendPending?'，旧账有未核对项目。':'。')+'保留原账。下一次合并发布独立快照，之后本机只同步新增变动。','切换独立钱包','确认迁移'))
-    await command('syncMigrate',{provider:link.provider,walletId:link.walletId,revision:data.revision},'已切换，下一次合并将创建快照')
-}
-async function upgrade(link: Link) {
-  if (await ask('钱包页将合并其他设备的账目。下次同步会备份本机当前期间的按日消费、逐笔到账和校准，不上传备注、密钥或会话。请先升级其他设备。','启用钱包备份','启用备份'))
-    await command('syncUpgradeBackup',{provider:link.provider,walletId:link.walletId},'已启用备份，请点「预览合并」')
+  const amounts='历史消费 '+money(data.wallet.totalSpent,link.unit)+'，历史充值 '+money(data.wallet.totalCredit,link.unit)+'。'
+  const detail=amounts+(data.creditPending||data.spendPending?'旧账有未核对项目。':'')+
+    '旧版备份需迁移至独立钱包，才能查看云端日流水和校准历史金额。迁移保留原账，请先确认其他设备已升级。'
+  if(await ask(detail,'供应商钱包 · '+link.alias,'确认迁移') &&
+    await command('syncMigrate',{provider:link.provider,walletId:link.walletId,revision:data.revision}))
+    managing.value={...link,modern:true}
 }
 async function disable(link: Link) {
   const keepBackup = link.mode==='local' && link.backup
-  const detail = link.modern ? '保留云端已确认总额和本机快照。' : keepBackup ? '云端保留上次完成的备份，其他设备仍可恢复。本机未上传的更改不会写入备份。' : '下次同步撤下当前索引中的关联，历史文件仍保留。'
+  const detail = link.modern ? '保留本机收支和云端已发布的历史金额与日流水。' : keepBackup ? '云端保留上次完成的备份，其他设备仍可恢复。本机未上传的更改不会写入备份。' : '下次同步撤下当前索引中的关联，历史文件仍保留。'
   if (await ask('本机将停止共享「' + link.alias + '」。'+detail, '关闭钱包同步', '关闭同步'))
     await command('syncDisable', { provider: link.provider, walletId: link.walletId, keepBackup }, '本机已关闭此钱包的同步')
 }
@@ -77,28 +78,28 @@ async function disable(link: Link) {
         <h2>可恢复的云钱包</h2>
         <div v-for="backup in available" :key="backup.walletId" class="spread wrap review">
           <div><b>{{backup.alias}} · {{backup.unit}}</b><small>{{modeName(backup)}} · {{backup.walletId.slice(0,6)}}</small></div>
-          <small v-if="backup.totals">总充值 {{money(backup.totals.credit.value,backup.unit)}} · 总消费 {{money(backup.totals.spend.value,backup.unit)}}</small>
-          <button v-if="backup.modern" :disabled="busy" @click="managing=backup.walletId">管理供应商钱包</button>
+          <small v-if="backup.totals">历史消费 {{money(backup.totals.spend.value,backup.unit)}} · 历史充值 {{money(backup.totals.credit.value,backup.unit)}}</small>
+          <button v-if="backup.modern" :disabled="busy" @click="managing=backup">管理供应商钱包</button>
           <button :disabled="busy" @click="restoring=backup.walletId">从备份创建钱包</button>
         </div>
         <small>本机已有对应供应商时，请在下方开启钱包同步，选择同一个云钱包。</small>
       </template>
       <small v-if="!rows.length && !available.length">请先在「供应商与钱包」创建本机钱包。</small>
-      <small v-else>第一台电脑新建云钱包后点「预览合并」。未订阅也可单独管理已发布的供应商钱包。</small>
+      <small v-else>打开「管理供应商钱包」查看每日收支，或校准云端历史消费和历史充值。</small>
       <div v-for="w in rows" :key="w.id" class="spread wrap sync-wallet">
         <div><b>{{ w.name }} · {{ w.currency }}</b>
           <small v-if="w.link">{{ modeName(w.link) }} → {{ w.link.alias }} · {{ w.link.walletId.slice(0,6) }}{{ !w.link.backup && w.link.mode==='local' ? ' · 旧版日汇总' : '' }}</small>
           <small v-else>仅本机</small>
+          <small v-if="w.totals">历史消费 {{money(w.totals.spend.value,w.currency)}} · 历史充值 {{money(w.totals.credit.value,w.currency)}}</small>
+          <small v-else-if="w.link?.modern && !backups.loading.value">等待首次合并</small>
         </div>
-        <button v-if="w.link && !w.link.backup && w.link.mode==='local'" :disabled="busy" @click="upgrade(w.link)">启用钱包备份</button>
-        <button v-if="w.link?.modern" :disabled="busy" @click="managing=w.link.walletId">管理供应商钱包</button>
-        <button v-else-if="w.link" :disabled="busy" @click="migrate(w.link)">迁移供应商钱包</button>
+        <button v-if="w.link" :disabled="busy" @click="w.link.modern ? managing=w.link : migrate(w.link)">管理供应商钱包</button>
         <button v-if="w.link" :disabled="busy" @click="disable(w.link)">关闭钱包同步</button>
         <button v-else :disabled="busy" @click="linking=w.id">开启钱包同步</button>
       </div>
     </section>
     <CloudMaintenance v-if="maintenance" @close="maintenance=false"/>
-    <SupplierBook v-if="managing" :wallet-id="managing" @close="managing=''"/>
+    <SupplierBook v-if="managing" :wallet="managing" @close="managing=undefined"/>
     <WalletLink v-if="linking || restoring" :provider="linking" :restore="restoring" :status="status" @close="linking=restoring=''" />
     <ConflictReview v-if="mode==='conflict'" :status="status" :busy="busy" @close="mode=undefined" @resolve="args => command('syncResolve',args)" />
     <DevicePolicy v-if="mode==='device'" :status="status" :busy="busy" @close="mode=undefined" @apply="(method,args) => command(method,args)" />

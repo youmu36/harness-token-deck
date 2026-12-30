@@ -160,7 +160,6 @@ public sealed class BalanceClock(Ledger ledger,TimeProvider time,Func<Binding,Ca
                 var next=Math.Max(window.Next,s.Due-Now<Seconds(60)?s.Due:Now);
                 ledger.RemoteState(b,"查询冷却中 · "+Math.Max(1,(long)Math.Ceiling((next-Now)/(double)time.TimestampFrequency))+" 秒后可用");
             }
-            ledger.PollCount(b,"skip");
             return window.Job;
         }
         window.Next=Now+Seconds(60);
@@ -178,11 +177,10 @@ public sealed class BalanceClock(Ledger ledger,TimeProvider time,Func<Binding,Ca
                     catch(Exception){ledger.RemoteState(b,"已读取，保存失败",true);}
                     return;
                 }
-                ledger.PollCount(b,scheduled?"scheduled":"extra");
                 var reading=(await query(b,request.Token)) with {At=ledger.Now};
                 if(request.IsCancellationRequested)return;
                 window.Limits=0;
-                try{ledger.Observe(b,reading);ledger.PollCount(b,"success");}
+                try{ledger.Observe(b,reading);}
                 catch(Exception)
                 {
                     s.Unsaved=reading;
@@ -198,9 +196,7 @@ public sealed class BalanceClock(Ledger ledger,TimeProvider time,Func<Binding,Ca
                 {
                     var delay=(ex as RateLimitException)?.Delay?.TotalSeconds??Math.Min(900,60<<Math.Min(4,window.Limits++));
                     lock(sync)window.Next=Math.Max(window.Next,Now+Seconds((int)Math.Clamp(Math.Ceiling(delay),60,86400)));
-                    ledger.PollCount(b,"limited");
                 }
-                if(scheduled)ledger.PollCount(b,"failed");
                 warning=ledger.RecordBalanceFailure(b,ex,retry,scheduled);
             }
             catch(Exception) when(request.IsCancellationRequested){ }

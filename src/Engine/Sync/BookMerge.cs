@@ -9,10 +9,18 @@ public sealed record BookTarget(string Axis,decimal Before,decimal Value,long? T
     string Kind,long? Revision=null);
 public sealed record BookPacket(int Schema,string Space,CloudWallet Wallet,string Device,string Lineage,long Sequence,
     string Id,string? Previous,long Stamp,BookTarget[] Targets,BookChange[] Changes);
-public sealed record BookField(decimal? Value,long? Through,string[] Tips,bool Conflict,int Held,decimal? Site=null);
+public sealed record BookField(decimal? Value,long? Through,string[] Tips,bool Conflict,int Held);
 public sealed record BookTotals(BookField Credit,BookField Spend);
-public sealed record BookDetails(string WalletId,string Alias,string Unit,BookTotals Totals,BookPacket[] History,
-    int Pending,decimal? Used,decimal? Recharged,long? ObservedAt);
+public sealed record BookDay(string Day,decimal Spend,decimal Credit);
+public sealed record BookDetails(string WalletId,string Alias,string Unit,BookTotals Totals,int Pending,
+    [property:System.Text.Json.Serialization.JsonIgnore] BookPacket[] History)
+{
+    // Old V5 files contain individual entries. Never return those or calibration targets as daily activity.
+    public BookDay[] Days=>History.SelectMany(p=>p.Changes).Where(c=>c.Occurred!=null).DistinctBy(c=>c.Id)
+        .GroupBy(c=>Day(c.Occurred!.Value,History[0].Wallet.Offset))
+        .Select(g=>new BookDay(g.Key,g.Where(c=>c.Axis=="spend").Sum(c=>c.Amount),g.Where(c=>c.Axis=="credit").Sum(c=>c.Amount)))
+        .Where(d=>d.Spend!=0 || d.Credit!=0).OrderByDescending(d=>d.Day,StringComparer.Ordinal).ToArray();
+}
 
 internal static class BookMerge
 {
@@ -24,7 +32,7 @@ internal static class BookMerge
         Require(p.Schema==5 && space==p.Space && ValidId(space) && ValidId(w.WalletId) && ValidId(w.PeriodId) &&
             ValidId(p.Id) && ValidId(p.Device) && ValidId(p.Lineage) && PathFor(p)==path && p.Stamp>0 && p.Stamp<=now+300000 &&
             p.Sequence>0 && (p.Sequence==1?p.Previous==null:ValidId(p.Previous)) && w.Values.Length==0 &&
-            p.Targets.Length<=2 && p.Changes.Length<=2048,"供应商钱包版本或路径异常");
+            p.Targets.Length<=2 && p.Changes.Length<=6000,"供应商钱包版本或路径异常");
         // Apply the same identity, currency and account-hint rules as the legacy catalogue.
         SyncValidation.WalletIdentity(w,now);
         Require(p.Changes.All(c=>c!=null && ValidId(c.Id) && c.Axis is "credit" or "spend" &&
@@ -32,7 +40,7 @@ internal static class BookMerge
             c.Stamp>0 && c.Stamp<=now+300000 && (c.Occurred==null || c.Occurred>0 && c.Occurred<=now+300000)) &&
             p.Targets.All(t=>t!=null && t.Axis is "credit" or "spend" && t.Kind is "initial" or "migrate" or "manual" or "site" &&
                 t.Value>=0 && t.Before>=0 && (t.Through==null || t.Through>0 && t.Through<=now+300000) &&
-                t.Parents.Length<=128 && t.Included.Length<=4096 && t.Parents.Concat(t.Included).All(ValidId)) &&
+                t.Parents.Length<=128 && t.Included.Length<=10000 && t.Parents.Concat(t.Included).All(ValidId)) &&
             p.Targets.DistinctBy(t=>t.Axis).Count()==p.Targets.Length,"金额、时间或来源范围异常");
     }
 
@@ -117,8 +125,7 @@ internal static class BookMerge
                 if(change.Occurred<=chosen.Through)continue;
                 result+=change.Amount;
             }
-            var site=nodes.Values.FirstOrDefault(t=>t.Kind=="site" && t.Through==chosen.Through)?.Value;
-            return new(result<0?null:result,chosen.Through,tips,conflict || result<0,held,site);
+            return new(result<0?null:result,chosen.Through,tips,conflict || result<0,held);
         }
         return new(Axis("credit"),Axis("spend"));
     }

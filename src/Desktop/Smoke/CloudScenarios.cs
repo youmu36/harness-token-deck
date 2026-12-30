@@ -132,15 +132,9 @@ internal partial class Shell
         if(ledger.Identity?.Settings is not {Periodic:true,IntervalHours:4} || syncTimer==null)throw new Exception("schedule was not saved");
         if(ledger.Identity?.Settings.Remind!=true || ShouldOfferExitSync())throw new Exception("changing a local schedule created an upload");
         await WaitForUi("document.querySelector('.sync-wallet')");
-        await web.ExecuteScriptAsync("[...document.querySelectorAll('.sync-wallet')].find(b=>b.textContent.includes('精度校验')).querySelector('button').click()");
-        await FillUi("dialog input[maxlength='48']","两台电脑");
-        await web.ExecuteScriptAsync("const format=document.querySelector('[aria-label=钱包格式]');format.selectedIndex=1;format.dispatchEvent(new Event('change'))");
-        await Click("预览关联");
-        await WaitForUi("document.querySelector('dialog')?.innerText.includes('9,007,199,254,740,993.0123') && !document.querySelector('dialog').innerText.includes('.01234')");
-        if(ledger.SyncLinks().Length!=0)throw new Exception("premature link");
-        await Capture("sync-preview");
-        await web.ExecuteScriptAsync("document.querySelector('dialog input[type=checkbox]').click()");
-        await Click("确认开启同步");
+        // Simulate a legacy link. Newly created wallets always use daily supplier sync.
+        ledger.ConfirmLink(ledger.PreviewLink("exact","两台电脑").PreviewId,"legacy-link");
+        await Click("仅拉取");
         await WaitForUi("document.body.innerText.includes('两台电脑')");
         if(!ShouldOfferExitSync())throw new Exception("a pending link should enable the requested exit reminder");
         await WaitForUi("document.body.innerText.includes('关闭钱包同步')");
@@ -190,18 +184,49 @@ internal partial class Shell
         await FillUi("dialog input[maxlength='48']","独立验证");
         await Click("预览关联");
         await WaitForUi("document.querySelector('dialog')?.innerText.includes('初始总额')");
+        await Capture("sync-preview");
         await web.ExecuteScriptAsync("document.querySelector('dialog input[type=checkbox]').click()");
         await Click("确认开启同步");
+        await WaitForUi("!document.querySelector('dialog') && [...document.querySelectorAll('.sync-wallet')].some(x=>x.innerText.includes('独立验证'))");
+        async Task OpenSupplier()
+        {
+            await web.ExecuteScriptAsync("[...document.querySelectorAll('.sync-wallet')].find(b=>b.textContent.includes('独立验证')).querySelector('button').click()");
+        }
+        await OpenSupplier();
+        await WaitForUi("document.querySelector('dialog')?.innerText.includes('预览合并此钱包')");
+        await Click("预览合并此钱包");
+        await Click("确认合并此钱包");
+        await WaitForUi("document.querySelector('dialog tbody')?.innerText.includes('$0.1')");
+        await Check("['历史消费','历史充值','每日收支'].every(s=>document.querySelector('dialog').innerText.includes(s)) && !document.querySelector('dialog').innerText.includes('网站核对')");
+        await Capture("sync-supplier");
+        var local=ledger.LocalAmounts("exact");
+        await Click("校准历史金额");
+        await FillUi("dialog input[name=credit]","118.000001");
+        await FillUi("dialog input[name=spend]","36.012345");
+        await Click("预览校准");
+        await Click("确认校准");
+        await WaitForUi("document.querySelector('dialog')?.innerText.includes('校准历史金额') && document.querySelector('dialog').innerText.includes('$36.0123')");
+        var id=ledger.SyncLinks().Single(l=>l.Modern).WalletId;
+        if(ledger.SupplierBook(id) is not {Totals:{Credit.Value:118.000001m,Spend.Value:36.012345m},Days:[{Credit:.1m}]} ||
+            ledger.LocalAmounts("exact")!=local)throw new Exception("independent calibration changed local amounts or daily activity");
+        await web.ExecuteScriptAsync("document.querySelector('dialog [aria-label=关闭]').click()");
+        await WaitForUi("!document.querySelector('dialog') && document.querySelector('.sync-wallet').parentElement.innerText.includes('历史消费 $36.0123')");
+        ledger.Fund("next-deposit-test","exact",1,0,null,null);
+        await OpenSupplier();
+        await WaitForUi("document.querySelector('dialog')?.innerText.includes('$118') && document.querySelector('dialog tbody')?.innerText.includes('$0.1')");
+        await Click("校准历史金额");
+        await FillUi("dialog input[name=spend]","0");
+        await Check("document.querySelector('dialog form .primary').disabled");
+        await Click("预览合并此钱包");
+        await Click("确认合并此钱包");
+        await WaitForUi("document.querySelector('dialog tbody')?.innerText.includes('$1.1')");
+        await Click("预览校准");
+        await Click("确认校准");
+        await WaitForUi("document.querySelector('dialog')?.innerText.includes('校准历史金额')");
+        if(ledger.SupplierBook(id)?.Totals is not {Credit.Value:119.000001m,Spend.Value:0})
+            throw new Exception("zero calibration or daily delta lost");
+        await web.ExecuteScriptAsync("document.querySelector('dialog [aria-label=关闭]').click()");
         await WaitForUi("!document.querySelector('dialog')");
-        await ConfirmMerge();
-        await WaitForUi("!document.body.innerText.includes('取消同步') && document.body.innerText.includes('管理供应商钱包')");
-        await Click("管理供应商钱包");
-        await FillUi("dialog input[inputmode=decimal]","118.000001");
-        await Click("预览变更");
-        await Click("确认提交");
-        await WaitForUi("!document.querySelector('dialog')");
-        if(ledger.SupplierBook(ledger.SyncLinks().Single(l=>l.Modern).WalletId)?.Totals.Credit.Value!=118.000001m)
-            throw new Exception("independent wallet calibration was not saved");
         await Click("管理同步");
         await Click("断开 OneDrive");
         await Confirm("停止本机同步");

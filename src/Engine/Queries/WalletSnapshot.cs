@@ -84,7 +84,7 @@ public sealed partial class Ledger
                 p.PaidUnit,wallet,periods,p.Remote?0:PendingSpend(provider,cancel),estimate,actual,comparable?actual-estimate:peer?.Difference,basis,
                 peer?.Paid??t?.Paid??localPaid,p.Remote && !p.Replica?RecentStatus(provider):null,
                 link!=null,copy?.Through,copy?.Recalculated??0,peer?.Conflicts??copy?.Conflicts??0,
-                peer?.PartialDays??0,peer?.CreditConflict??false,peer?.SpendConflict??false,link!=null && HasSyncPending,
+                peer?.PartialDays??0,peer?.CreditConflict??false,peer?.SpendConflict??false,link is {Modern:true}?PendingBook(link):link!=null && HasSyncPending,
                 p.Data.PaymentRate,p.Data.PaymentCurrency??p.Unit,link?.Modern==true);
         }
     }

@@ -116,12 +116,8 @@ internal partial class Shell
         await Click("保存比例");
         await WaitForUi("!document.querySelector('dialog') && document.body.innerText.includes('6.8123')");
         if(ledger.Snapshot(provider) is not {PaymentRate:6.812345m,PaymentCurrency:"CNY"})throw new Exception("payment rate precision");
-        await Click("登记本机充值");
-        await FillUi("dialog input[inputmode=decimal]","12.345678");
-        await Click("预览本机变动");
-        await Click("确认本机变动");
-        await WaitForUi("!document.querySelector('dialog') && document.body.innerText.includes('12.3456')");
-        if(ledger.LocalAmounts(provider).Credit!=12.345678m)throw new Exception("device principal lost precision");
+        await Check("document.querySelector('.wallet-summary').innerText.includes('本机充值') && !['校准本机','变动记录','登记本机充值','余额查询诊断'].some(s=>document.querySelector('.wallet-summary').textContent.includes(s))");
+        if(ledger.LocalAmounts(provider).Credit!=0)throw new Exception("opening balance must not become a deposit");
         await Capture("wallet-remote");
         failBalance=true;
         await ScheduledPoll();

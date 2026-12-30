@@ -38,10 +38,9 @@ internal partial class Shell
         await web.ExecuteScriptAsync("document.querySelector('.dates button:not(:disabled)').click()");
         await Task.Delay(100);
         await WaitForUi("document.querySelectorAll('.wallet-summary .metrics>div').length===2 && !document.querySelector('[aria-label=调整历史消费]')");
-        await Click("校准本机");
-        await WaitForUi("document.querySelectorAll('dialog input[inputmode=decimal]').length===2");
-        await web.ExecuteScriptAsync("document.querySelector('dialog [aria-label=关闭]').click()");
-        await Task.Delay(180);
+        await Check("!['校准本机','变动记录','登记本机充值','余额查询诊断'].some(s=>document.querySelector('.wallet-summary').innerText.includes(s))");
+        var local=ledger.LocalAmounts("exact");
+        if(local.Credit!=.1m)throw new Exception("wallet must exclude gifts from recorded principal");
         await Click("资金流水");
         await Click("更正与校准");
         await Check("['0.1','0.2','68.001'].every((n,i)=>document.querySelectorAll('form input')[i].value===n)");
@@ -58,13 +57,7 @@ internal partial class Shell
         await Confirm("调整 $0，确认");
         if (ledger.Wallets().Accounts.Single(x=>x.Provider.Id=="exact").Wallet.Balance!=9007199254740993.3123456790m)
             throw new Exception("decimal round-trip");
-        await Click("校准本机");
-        await FillUi("dialog label:nth-of-type(2) input","10");
-        await Click("预览本机变动");
-        await Click("确认本机变动");
-        await WaitForUi("!document.querySelector('dialog')");
-        if(ledger.LocalAmounts("exact").Spend!=10 || ledger.BalanceValue("exact").Amount!=9007199254740993.3123456790m)
-            throw new Exception("local target must preserve independent balance");
+        if(ledger.LocalAmounts("exact")!=local)throw new Exception("balance calibration changed device amounts");
         await web.ExecuteScriptAsync("document.querySelector('main button.link').click()");
         await Task.Delay(180);
         await web.ExecuteScriptAsync("[...document.querySelectorAll('.account')].find(b=>b.textContent.includes('示例账户')).click()");

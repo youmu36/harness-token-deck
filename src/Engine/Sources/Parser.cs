@@ -13,6 +13,8 @@ internal sealed partial class Parser
     public string? NextModel {get;set;}
     public string? NextProvider {get;set;}
     public bool UserSubmitted {get;set;}
+    // Timing evidence must not move the request boundary used for pricing and routing.
+    public long? EstimateStart {get;set;}
     public long? LatestBoundary {get;set;}
     public long? StreamStart {get;set;}
     public long? StreamEnd {get;set;}
@@ -23,6 +25,7 @@ internal sealed partial class Parser
     public string? LastResponse {get;set;}
     void Begin(long? start,bool uncertain=false)
     {
+        EstimateStart=null;
         Started=start;StreamStart=StreamEnd=ContentEnd=null;Reasoning=ToolCall=false;Uncertain=uncertain;
         if(start!=null)LatestBoundary=start;
     }

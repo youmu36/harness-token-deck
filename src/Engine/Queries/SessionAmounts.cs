@@ -46,13 +46,13 @@ public sealed class SessionCost(string source,string day,long serial,long starte
     internal void IncludeFact(long number,string model,long at,Tokens tokens,long? duration,long? started,long? estimate,long? end,
         decimal? amount,string? unit)
     {
-        timing?.Add(tokens,duration,started,at,estimate,end);
+        timing?.Add(tokens,duration,started,at,estimate,end,source=="Codex"?number:0);
         Accumulate(number,model,new(1,tokens.Input+tokens.Output,amount==null?1:0,amount==null?null:unit,amount??0,at,at));
     }
     internal void Include(long number,string model,BranchSlice item)
     {
         if(item.Timing==null)timing=null;
-        else timing?.Merge(item.Timing);
+        else {if(source=="Codex")item.Timing.WindowBranch=number;timing?.Merge(item.Timing);}
         Accumulate(number,model,item);
     }
     void Accumulate(long number,string model,BranchSlice item)

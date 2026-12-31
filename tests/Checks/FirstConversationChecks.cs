@@ -72,8 +72,9 @@ static class FirstConversationChecks
         using (var db = new Ledger(book,time))
         {
             db.Scan();
-            check(db.Get(source).Since==since && db.Usage(source,false,null,false).Total.Count==2 &&
-                (long?)db.One("SELECT output FROM speed_input")==40,"live replay preserves activation and adds same-session output");
+            check(db.Get(source).Since==since && db.Usage(source,false,null,false).Total is {Count:2,Output:40} &&
+                (long?)db.One("SELECT missing FROM speed_input WHERE output=0 AND ms=0")==2,
+                "live replay preserves activation and both outputs without inferring speed from 500ms log intervals");
             check(db.Import(job)==1 && db.PendingImport(source)==null,"resume original frozen history and skip cross-boundary use");
             db.Scan(true);
             check(db.Import(db.Plan(source).Id)==0 && db.Usage(source,false,null,false).Total.Count==3 &&

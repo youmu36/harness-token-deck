@@ -8,31 +8,33 @@ public sealed partial class SyncCoordinator
     async Task<(int Count,HashSet<string> Failed)> PullBooks(SyncIdentity owner,CancellationToken ct)
     {
         var selected=restore??(ValidId(selection)?selection:null);
-        string? cursor=null;
-        var seen=new HashSet<string>();
-        var paths=new Dictionary<string,List<string>>();
+        var paths=new Dictionary<(string Wallet,string Stream),List<string>>();
         int count=0;
-        do
+        foreach(var folder in new[]{BookMerge.Folder,"wallets-v6"})
         {
-            ledger.RequireScope(owner);
-            var page=await store.ListAsync(BookMerge.Folder,cursor,ct);
-            foreach(var item in page.Items)
+            string? cursor=null;
+            var seen=new HashSet<string>();
+            do
             {
-                Require(++count<=100000,"钱包目录过大");
-                var name=item.Name;
-                if(name.Length!=70 || name[32]!='-' || !name.EndsWith(".json",StringComparison.Ordinal) ||
-                    !ValidId(name[..32]) || !ValidId(name[33..65]))continue;
-                var wallet=name[..32];
-                if(selected!=null && wallet!=selected || ledger.HavePacket(owner,wallet,name[33..65]))continue;
-                if(!paths.TryGetValue(wallet,out var pending))paths[wallet]=pending=[];
-                pending.Add(BookMerge.Folder+"/"+name);
-            }
-            cursor=page.Continuation;
-            Require(cursor==null || seen.Count<2000 && seen.Add(cursor),"钱包目录分页重复或超限");
-        }while(cursor!=null);
+                ledger.RequireScope(owner);
+                var page=await store.ListAsync(folder,cursor,ct);
+                foreach(var item in page.Items)
+                {
+                    Require(++count<=100000,"钱包目录过大");
+                    var name=item.Name;
+                    if(!name.EndsWith(".json",StringComparison.Ordinal))continue;
+                    if(!CloudNames.Parse(folder,name,out var wallet,out var stream,out var id))continue;
+                    if(selected!=null && wallet!=selected || ledger.HavePacket(owner,wallet,id))continue;
+                    if(!paths.TryGetValue((wallet,stream),out var pending))paths[(wallet,stream)]=pending=[];
+                    pending.Add(folder+"/"+name);
+                }
+                cursor=page.Continuation;
+                Require(cursor==null || seen.Count<2000 && seen.Add(cursor),"钱包目录分页重复或超限");
+            }while(cursor!=null);
+        }
         var failed=new HashSet<string>();
         int received=0;
-        foreach(var (wallet,files) in paths)
+        foreach(var ((wallet,stream),files) in paths.OrderBy(x=>x.Key.Stream switch {"legacy"=>0,"open"=>1,_=>2}))
         {
             try
             {
@@ -48,10 +50,10 @@ public sealed partial class SyncCoordinator
                 ledger.ReceiveBook(owner,wallet,packets.ToArray());
                 received++;
             }
-            catch(Exception ex) when(ex is InvalidDataException or IOException or OverflowException)
+            catch(Exception ex) when(ex is InvalidDataException or IOException or OverflowException or HttpRequestException)
             {
-                failed.Add(wallet);
-                if(restore==wallet)throw;
+                failed.Add(stream is "open" or "legacy"?wallet:wallet+":"+stream);
+                if(restore==wallet && (stream is "open" or "legacy" || ledger.SupplierBook(wallet)==null))throw;
             }
         }
         return (received,failed);

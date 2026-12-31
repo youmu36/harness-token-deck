@@ -37,6 +37,7 @@ public sealed partial class Ledger
         var missing=f.Amount==null?sign:0;
         if(f.Period is {} period)
         {
+            TrackCharge(f,sign);
             RecordDevice(period,"spend",amount,f.U.At,"usage");
             var key=(period,f.Day);
             if(!batch.Days.TryGetValue(key,out var d))d=DayOf(period,f.Day);

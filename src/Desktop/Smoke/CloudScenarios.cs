@@ -196,7 +196,7 @@ internal partial class Shell
         await WaitForUi("document.querySelector('dialog')?.innerText.includes('预览合并此钱包')");
         await Click("预览合并此钱包");
         await Click("确认合并此钱包");
-        await WaitForUi("document.querySelector('dialog tbody')?.innerText.includes('$0.1')");
+        await WaitForUi("document.querySelector('dialog')?.innerText.includes('暂无日流水')");
         await Check("['历史消费','历史充值','每日收支'].every(s=>document.querySelector('dialog').innerText.includes(s)) && !document.querySelector('dialog').innerText.includes('网站核对')");
         await Capture("sync-supplier");
         var local=ledger.LocalAmounts("exact");
@@ -207,19 +207,19 @@ internal partial class Shell
         await Click("确认校准");
         await WaitForUi("document.querySelector('dialog')?.innerText.includes('校准历史金额') && document.querySelector('dialog').innerText.includes('$36.0123')");
         var id=ledger.SyncLinks().Single(l=>l.Modern).WalletId;
-        if(ledger.SupplierBook(id) is not {Totals:{Credit.Value:118.000001m,Spend.Value:36.012345m},Days:[{Credit:.1m}]} ||
+        if(ledger.SupplierBook(id) is not {Totals:{Credit.Value:118.000001m,Spend.Value:36.012345m},Days:[]} ||
             ledger.LocalAmounts("exact")!=local)throw new Exception("independent calibration changed local amounts or daily activity");
         await web.ExecuteScriptAsync("document.querySelector('dialog [aria-label=关闭]').click()");
         await WaitForUi("!document.querySelector('dialog') && document.querySelector('.sync-wallet').parentElement.innerText.includes('历史消费 $36.0123')");
         ledger.Fund("next-deposit-test","exact",1,0,null,null);
         await OpenSupplier();
-        await WaitForUi("document.querySelector('dialog')?.innerText.includes('$118') && document.querySelector('dialog tbody')?.innerText.includes('$0.1')");
+        await WaitForUi("document.querySelector('dialog')?.innerText.includes('$118') && document.querySelector('dialog')?.innerText.includes('暂无日流水')");
         await Click("校准历史金额");
         await FillUi("dialog input[name=spend]","0");
-        await Check("document.querySelector('dialog form .primary').disabled");
+        await Check("!document.querySelector('dialog form .primary').disabled");
         await Click("预览合并此钱包");
         await Click("确认合并此钱包");
-        await WaitForUi("document.querySelector('dialog tbody')?.innerText.includes('$1.1')");
+        await WaitForUi("document.querySelector('dialog tbody')?.innerText.includes('$1')");
         await Click("预览校准");
         await Click("确认校准");
         await WaitForUi("document.querySelector('dialog')?.innerText.includes('校准历史金额')");

@@ -43,7 +43,7 @@ $header[63]=109
 $blocked=$false
 try { Uninstall-DeckFixture -Clear } catch { $blocked=$_.Exception.Message.Contains('未识别当前应用账本') }
 if (!$blocked -or !(Test-Path -LiteralPath $database)) { throw 'trial data was not protected' }
-$header[63]=114
+$header[63]=115
 [IO.File]::WriteAllBytes($database,$header)
 Uninstall-DeckFixture
 foreach($name in $privateFiles) {if (!(Test-Path -LiteralPath (Join-Path $data $name))) {throw 'default removal cleared private data'}}

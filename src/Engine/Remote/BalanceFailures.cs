@@ -12,8 +12,10 @@ public sealed record BalanceWarning(string Provider,string Name,string Reason,bo
 
 public sealed partial class Ledger
 {
+    readonly Dictionary<string,long> startingAccounts=[];
     internal void BeginPollTracking()=>Write(()=>
     {
+        foreach(var b in Bindings())if(b.Last!=null)startingAccounts[b.Id]=b.Last.At;
         if(One("SELECT 1 FROM config WHERE k='poll-v2'")!=null)return;
         foreach(var b in Bindings().Where(b=>!b.NeedsLogin))
             Put("binding:"+b.Provider,b with {Failures=0,LoginFailures=0,LastFailure=null});

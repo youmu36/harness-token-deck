@@ -8,15 +8,22 @@ public sealed record BookChange(string Id,string Axis,decimal Amount,long? Occur
 public sealed record BookTarget(string Axis,decimal Before,decimal Value,long? Through,string[] Included,string[] Parents,
     string Kind,long? Revision=null);
 public sealed record BookPacket(int Schema,string Space,CloudWallet Wallet,string Device,string Lineage,long Sequence,
-    string Id,string? Previous,long Stamp,BookTarget[] Targets,BookChange[] Changes);
+    string Id,string? Previous,long Stamp,BookTarget[] Targets,BookChange[] Changes,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Stream=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] BookRow[]? Rows=null);
 public sealed record BookField(decimal? Value,long? Through,string[] Tips,bool Conflict,int Held);
 public sealed record BookTotals(BookField Credit,BookField Spend);
 public sealed record BookDay(string Day,decimal Spend,decimal Credit);
 public sealed record BookDetails(string WalletId,string Alias,string Unit,BookTotals Totals,int Pending,
     [property:System.Text.Json.Serialization.JsonIgnore] BookPacket[] History)
 {
+    public bool PendingCredit {get;init;}
+    public bool PendingSpend {get;init;}
+    public bool Split=>History.Any(p=>p.Schema==6);
+    public decimal? CreditDifference=>Totals.Credit.Value-Days.Sum(d=>d.Credit);
+    public decimal? SpendDifference=>Totals.Spend.Value-Days.Sum(d=>d.Spend);
     // Old V5 files contain individual entries. Never return those or calibration targets as daily activity.
-    public BookDay[] Days=>History.SelectMany(p=>p.Changes).Where(c=>c.Occurred!=null).DistinctBy(c=>c.Id)
+    public BookDay[] Days {get;}=History.SelectMany(p=>p.Changes).Where(c=>c.Occurred!=null).DistinctBy(c=>c.Id).Concat(SplitRows.Diary(History))
         .GroupBy(c=>Day(c.Occurred!.Value,History[0].Wallet.Offset))
         .Select(g=>new BookDay(g.Key,g.Where(c=>c.Axis=="spend").Sum(c=>c.Amount),g.Where(c=>c.Axis=="credit").Sum(c=>c.Amount)))
         .Where(d=>d.Spend!=0 || d.Credit!=0).OrderByDescending(d=>d.Day,StringComparer.Ordinal).ToArray();
@@ -25,11 +32,15 @@ public sealed record BookDetails(string WalletId,string Alias,string Unit,BookTo
 internal static class BookMerge
 {
     internal const string Folder="wallets-v5";
-    internal static string PathFor(BookPacket p)=>$"{Folder}/{p.Wallet.WalletId}-{p.Id}.json";
+    internal static string PathFor(BookPacket p)=>p.Schema==6?CloudNames.WalletPath(p):$"{Folder}/{p.Wallet.WalletId}-{p.Id}.json";
     internal static void Validate(BookPacket p,string space,string path,long now)
     {
         var w=p.Wallet;
-        Require(p.Schema==5 && space==p.Space && ValidId(space) && ValidId(w.WalletId) && ValidId(w.PeriodId) &&
+        Require(ValidId(p.Device) && w.Offset is >=-720 and <=840 && p.Stamp>0 && p.Stamp<=now+300000 &&
+            p.Targets.All(t=>t!=null),"钱包元数据无效");
+        if(p.Schema==6)SplitRows.Validate(p,now);
+        else Require(p.Schema==5 && p.Stream==null && p.Rows==null);
+        Require(space==p.Space && ValidId(space) && ValidId(w.WalletId) && ValidId(w.PeriodId) &&
             ValidId(p.Id) && ValidId(p.Device) && ValidId(p.Lineage) && PathFor(p)==path && p.Stamp>0 && p.Stamp<=now+300000 &&
             p.Sequence>0 && (p.Sequence==1?p.Previous==null:ValidId(p.Previous)) && w.Values.Length==0 &&
             p.Targets.Length<=2 && p.Changes.Length<=6000,"供应商钱包版本或路径异常");
@@ -47,7 +58,7 @@ internal static class BookMerge
     internal static BookTotals Resolve(IEnumerable<BookPacket> input)
     {
         var packets=input.GroupBy(p=>p.Id).Select(g=>{
-            Require(g.Select(Ledger.Pack).Distinct().Count()==1,"同一提交存在不同内容");
+            if(g.Count()>1)Require(g.Select(Ledger.Pack).Distinct().Count()==1,"同一提交存在不同内容");
             return g.First();
         }).OrderBy(p=>p.Id,StringComparer.Ordinal).ToArray();
         Require(packets.Length is >0 and <=10000,"供应商钱包版本缺失或过多");
@@ -56,7 +67,10 @@ internal static class BookMerge
             p.Wallet.PeriodId==w.PeriodId && p.Wallet.AccountRef==w.AccountRef && p.Wallet.Cutoff==w.Cutoff &&
             p.Wallet.Offset==w.Offset && p.Wallet.Mode==w.Mode && p.Wallet.Unit==w.Unit) &&
             packets.Select(p=>p.Wallet.Hint).OfType<AccountHint>().Distinct().Count()<=1,"账户或期间冲突");
-        foreach(var stream in packets.GroupBy(p=>(p.Device,p.Lineage)))
+        Require(packets.All(p=>p.Schema==packets[0].Schema),"不同版本的钱包不能混合开账");
+        Require(packets.Count(p=>p.Stream=="open")<=1,"云端开账版本冲突");
+        Require(!packets.Any(p=>p.Schema==6) || packets.Any(p=>p.Stream=="open"),"缺少独立开账快照");
+        foreach(var stream in packets.GroupBy(p=>(p.Device,p.Lineage,p.Stream)))
         {
             long seq=0;
             string? prior=null;
@@ -124,6 +138,15 @@ internal static class BookMerge
                 if(chosen.Through!=null && change.Occurred==null){held++;continue;}
                 if(change.Occurred<=chosen.Through)continue;
                 result+=change.Amount;
+            }
+            if(packets.Any(p=>p.Stream==axis))
+            {
+                // Subtract the projection as seen at calibration, including earlier versions
+                // of subsequently corrected orders. A replay on another device has zero delta.
+                var latestRows=SplitRows.Project(packets,axis);
+                var covered=SplitRows.Project(packets.Where(p=>included.Contains(p.Id)),axis);
+                result+=latestRows.Sum(x=>x.Amount)-covered.Sum(x=>x.Amount);
+                held+=latestRows.Count(x=>x.Kind=="conflict");
             }
             return new(result<0?null:result,chosen.Through,tips,conflict || result<0,held);
         }

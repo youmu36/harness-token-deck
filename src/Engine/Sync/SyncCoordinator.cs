@@ -71,8 +71,11 @@ public sealed partial class SyncCoordinator(Ledger ledger,ISyncStore store,SyncI
         {
             Require(!pullOnly);
             var selected=ledger.ConfirmSupplier(owner,management);
-            Require(!failed.Contains(selected.Wallet.WalletId),"请先核对不完整的钱包");
-            var writes=ledger.HavePacket(owner,selected.Wallet.WalletId,selected.Id)?0:await PublishBook(owner,selected,cancel);
+            Require(selected.All(p=>!failed.Contains(p.Wallet.WalletId) && !failed.Contains(p.Wallet.WalletId+":"+p.Stream)),
+                "选中项目未完整下载，请先核对");
+            int writes=0;
+            foreach(var p in selected)
+                if(!ledger.HavePacket(owner,p.Wallet.WalletId,p.Id))writes+=await PublishBook(owner,p,cancel);
             ledger.MarkSyncSuccess(owner);
             return new(writes,received,0,0,ledger.SyncStatus().Pending,ledger.Now,null);
         }
@@ -82,6 +85,27 @@ public sealed partial class SyncCoordinator(Ledger ledger,ISyncStore store,SyncI
             foreach(var link in ledger.SyncLinks().Where(l=>l.Modern && !failed.Contains(l.WalletId) &&
                 (selection==null || selection=="wallets" || selection==l.WalletId)))
             {
+                if(link.Split)
+                {
+                    foreach(var stream in new[]{"open","credit","spend","balance"})
+                    {
+                        if(failed.Contains(link.WalletId+":"+stream))continue;
+                        try
+                        {
+                            while(ledger.FreezeSplit(owner,link,stream) is {} page)
+                            {
+                                uploaded+=await PublishBook(owner,page,cancel);
+                                if(stream is "open" or "balance" || page.Rows!.Length<1500)break;
+                            }
+                        }
+                        catch(Exception ex) when(ex is InvalidDataException or IOException or OverflowException or HttpRequestException)
+                        {
+                            failed.Add(link.WalletId+":"+stream);
+                            if(stream=="open")break;
+                        }
+                    }
+                    continue;
+                }
                 try
                 {
                     if(ledger.FreezeBook(owner,link) is {} packet)uploaded+=await PublishBook(owner,packet,cancel);
@@ -92,7 +116,7 @@ public sealed partial class SyncCoordinator(Ledger ledger,ISyncStore store,SyncI
                 }
             }
         }
-        if(failed.Count>0)issue=$"{failed.Count} 个钱包版本待核对，已保留最近完整快照";
+        if(failed.Count>0)issue=$"{failed.Count} 个钱包同步项目待核对，已保留最近完整快照";
         if(selection!=null && selection!="reports" || restore!=null && (ledger.SupplierBook(restore)!=null ||
             ledger.SyncLinks().Any(l=>l.Modern && l.WalletId==restore)))
         {
@@ -138,6 +162,20 @@ public sealed partial class SyncCoordinator(Ledger ledger,ISyncStore store,SyncI
             ledger.Acknowledge(owner,frozen);
         }
         else ledger.MarkSyncSuccess(owner);
+        if(frozen!=null)
+        {
+            var m=frozen.Manifest;
+            if(store is ICloudIndex && (m.Files.Length>0 || m.Pricing!=null))
+            {
+                try
+                {
+                    var (indexPath,contents)=CloudNames.Index(m);
+                    await PublishOnce(owner,indexPath,contents,cancel);
+                }
+                catch(Exception ex) when(ex is InvalidDataException or IOException or HttpRequestException)
+                {issue="账目已同步，导出索引写入失败";}
+            }
+        }
         var status=ledger.SyncStatus();
         return new(uploaded,downloaded+received,skipped,ledger.SyncConflicts().Length,status.Pending,status.Identity!.LastSuccess,issue);
     }

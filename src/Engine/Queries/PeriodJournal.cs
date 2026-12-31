@@ -29,7 +29,7 @@ public sealed partial class Ledger
                 WHERE e.period=$0 AND e.kind='movement' AND e.day=$1
                 """,cancel,p.Id,day).Select(r=>Unpack<Movement>(r[0])).ToArray();
             if(d.Requests==0 && moves.Length==0)return null;
-            var amount=d.Requests>d.Missing?d.Spent+d.Correction:(decimal?)null;
+            var amount=d.Requests>d.Missing || d.Spent!=0?d.Spent+d.Correction:(decimal?)null;
             return new(day,estimate,new(amount,d.Missing>0?"本地小计":"本地消费"),d.Missing,
                 moves.Sum(m=>m.Credit),moves.Sum(m=>m.Gift),moves.Sum(m=>m.Kind=="校准"?m.Amount:
                     m.Kind=="本地消费校准"?0:m.BalanceDelta??0),0,amount);
@@ -68,7 +68,7 @@ public sealed partial class Ledger
             {
                 if(d.Inferred!=null)amount=(amount??0)+d.Inferred.Value;
             }
-            else if(d.Requests>d.Missing)amount=(amount??0)+d.Spent+d.Correction;
+            else if(d.Requests>d.Missing || d.Spent!=0)amount=(amount??0)+d.Spent+d.Correction;
             missing+=d.Missing;
         }
         return new(amount,state.Remote?amount==null?"暂无结算":"余额推算":missing>0?"本地小计":"本地消费");

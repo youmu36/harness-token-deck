@@ -9,7 +9,7 @@ public sealed record SupplierPreview(string Id,long Expires,BookTotals Before,Bo
 public sealed partial class Ledger
 {
     sealed record Position(long Seq,BookAmounts? Initial,bool Migration,BookDay[]? Days=null);
-    sealed record BookDraft(SupplierPreview Preview,SyncIdentity Owner,BookPacket Packet,string[] Versions);
+    sealed record BookDraft(SupplierPreview Preview,SyncIdentity Owner,BookPacket Packet,string[] Versions,BookPacket? Second=null);
     readonly Dictionary<string,BookDraft> bookDrafts=[];
     string BookKey(SyncLink l)=>$"sync:book:{syncSpace}:{l.WalletId}:{l.LocalPeriod}";
     string FlightKey(string wallet)=>$"sync:flight:{syncSpace}:{wallet}";
@@ -25,6 +25,7 @@ public sealed partial class Ledger
         RequireScope(owner);
         var old=Packets(wallet);
         var all=old.Concat(packets).ToArray();
+        Require(packets.All(p=>p.Wallet.WalletId==wallet && p.Space==owner.Space),"上传范围不匹配");
         _=BookMerge.Resolve(all);
         var active=SyncLinks().SingleOrDefault(l=>l.WalletId==wallet);
         if(active!=null)
@@ -35,6 +36,7 @@ public sealed partial class Ledger
         }
         foreach(var p in packets)
             Run("INSERT OR IGNORE INTO book_file VALUES($0,$1,$2,$3)",owner.Space,wallet,p.Id,Pack(p));
+        foreach(var p in packets.Where(p=>p.Schema==6))AckSplit(owner,p,active);
         if(active is {Modern:false})
         {
             Require(Outbox(owner)==null,"请先核对旧版在途发布");
@@ -45,7 +47,8 @@ public sealed partial class Ledger
             var frozen=Unpack<Flight>(json);
             if(all.Any(p=>p.Id==frozen.Packet.Id))
             {
-                if(active?.LocalPeriod==frozen.Period)Put(BookKey(active),frozen.Next);
+                Require(Pack(all.First(p=>p.Id==frozen.Packet.Id))==Pack(frozen.Packet),"未确认的钱包提交内容不同");
+                Put($"sync:book:{owner.Space}:{wallet}:{frozen.Period}",frozen.Next);
                 Run("DELETE FROM config WHERE k=$0",FlightKey(wallet));
             }
         }
@@ -87,6 +90,7 @@ public sealed partial class Ledger
     bool PendingBook(SyncLink link)
     {
         if(!link.Modern)return false;
+        if(link.Split)return SplitPending(link,"open") || SplitPending(link,"credit") || SplitPending(link,"spend") || SplitPending(link,"balance");
         var position=Config<Position>(BookKey(link));
         return position.Initial!=null || DeviceAmounts(link.LocalPeriod).Revision>position.Seq;
     }
@@ -98,7 +102,10 @@ public sealed partial class Ledger
             if(packets.Length==0)return null;
             var w=LatestBook(packets);
             var link=SyncLinks().FirstOrDefault(l=>l.WalletId==wallet);
-            return new(wallet,w.Alias,w.Unit,BookMerge.Resolve(packets),link!=null && PendingBook(link)?1:0,packets);
+            bool Dirty(string axis)=>link!=null && (link.Split?SplitPending(link,"open") || SplitPending(link,axis):PendingBook(link));
+            var credit=Dirty("credit");var spend=Dirty("spend");
+            return new(wallet,w.Alias,w.Unit,BookMerge.Resolve(packets),credit||spend || link is {Split:true} && SplitPending(link,"balance")?1:0,packets)
+                {PendingCredit=credit,PendingSpend=spend};
         }
     }
     BookPacket Packet(CloudWallet w,BookPacket[] packets,BookTarget[] targets,BookChange[] changes)
@@ -171,7 +178,8 @@ public sealed partial class Ledger
         {
             var owner=SyncOwner();
             var details=SupplierBook(edit.WalletId)??throw new InvalidDataException("请先拉取供应商钱包");
-            Require(details.Pending==0,"请先合并该钱包待办并刷新预览");
+            Require((edit.Credit==null || !details.PendingCredit) && (edit.Spend==null || !details.PendingSpend),
+                "请先合并选中项目的待办并刷新预览");
             var packets=Packets(edit.WalletId);
             var w=LatestBook(packets) with {Hint=null,Balance=null,ObservedAt=0,Scale=null};
             var targets=new List<BookTarget>();
@@ -180,31 +188,38 @@ public sealed partial class Ledger
                 if(amount==null)return;
                 Require(amount>=0,"历史金额不得为负");
                 targets.Add(new(axis,field.Value??0,amount.Value,null,
-                    packets.Where(p=>p.Changes.Any(c=>c.Axis==axis)).Select(p=>p.Id).ToArray(),field.Tips,"manual"));
+                    packets.Where(p=>p.Changes.Any(c=>c.Axis==axis) || p.Stream==axis && p.Rows!.Length>0).Select(p=>p.Id).ToArray(),field.Tips,"manual"));
             }
             Add("credit",details.Totals.Credit,edit.Credit);
             Add("spend",details.Totals.Spend,edit.Spend);
             Require(targets.Count>0,"至少选择一个字段");
-            var packet=Packet(w,packets,targets.ToArray(),[]);
-            var after=BookMerge.Resolve([..packets,packet]);
+            var packet=details.Split?SplitPacket(w,packets,targets[0].Axis,[targets[0]],[]):Packet(w,packets,targets.ToArray(),[]);
+            var second=details.Split && targets.Count==2?SplitPacket(w,packets,targets[1].Axis,[targets[1]],[]):null;
+            var after=BookMerge.Resolve(second==null?[..packets,packet]:[..packets,packet,second]);
             var preview=new SupplierPreview(packet.Id,Now+300000,details.Totals,after,details.Pending);
             foreach(var old in bookDrafts.Where(d=>d.Value.Preview.Expires<=Now).ToArray())bookDrafts.Remove(old.Key);
             Require(bookDrafts.Count<32,"请先关闭其他预览");
-            bookDrafts[packet.Id]=new(preview,owner,packet,packets.Select(p=>p.Id).ToArray());
+            bookDrafts[packet.Id]=new(preview,owner,packet,EditVersions(packets,packet,second),second);
             return preview;
         }
     }
-    internal BookPacket ConfirmSupplier(SyncIdentity owner,string id)
+    static string[] EditVersions(BookPacket[] packets,BookPacket first,BookPacket? second)=>
+        packets.Where(p=>first.Schema==5 || p.Schema==5 || p.Stream=="open" || p.Stream==first.Stream || p.Stream==second?.Stream)
+            .Select(p=>p.Id).ToArray();
+
+    internal BookPacket[] ConfirmSupplier(SyncIdentity owner,string id)
     {
         lock(gate)
         {
             var draft=bookDrafts.GetValueOrDefault(id)??throw new InvalidDataException(StaleWallet);
             RequireScope(owner);RequireScope(draft.Owner);
             var wallet=draft.Packet.Wallet.WalletId;
-            if(HavePacket(owner,wallet,id))return draft.Packet;
-            Require(draft.Preview.Expires>Now && Packets(wallet).Select(p=>p.Id).SequenceEqual(draft.Versions) &&
-                SupplierBook(wallet)?.Pending==0,StaleWallet);
-            return draft.Packet;
+            BookPacket[] all=draft.Second==null?[draft.Packet]:[draft.Packet,draft.Second];
+            var details=SupplierBook(wallet)!;
+            var prior=Packets(wallet).ExceptBy(all.Select(p=>p.Id),p=>p.Id).ToArray();
+            Require(draft.Preview.Expires>Now && EditVersions(prior,draft.Packet,draft.Second).SequenceEqual(draft.Versions) &&
+                all.SelectMany(p=>p.Targets).All(t=>t.Axis=="credit"?!details.PendingCredit:!details.PendingSpend),StaleWallet);
+            return all;
         }
     }
 }

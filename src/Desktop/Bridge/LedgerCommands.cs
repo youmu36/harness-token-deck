@@ -45,7 +45,11 @@ internal partial class Shell
             case "syncPreviewBalance":return ledger.PreviewSharedBalance(Str("provider"),Str("through"),Read<decimal>("target"));
             case "syncPreviewPricing":return ledger.PreviewPricing(Read<PricingSource>());
             case "syncPreviewRestore":return ledger.PreviewRestore(Str("walletId"),Str("name"));
-            case "syncPreviewLink":return ledger.PreviewLink(Str("provider"),Str("alias"),Opt("walletId"),Read<bool>("replica"),modern:true);
+            case "syncPreviewLink":return ledger.PreviewLink(Str("provider"),Str("alias"),Opt("walletId"),Read<bool>("replica"),modern:true,
+                opening:args.TryGetProperty("opening",out _)?Read<BookOpening>("opening"):new("zero"));
+            case "editLocalHistory":ledger.SetLocalHistory(Str("provider"),Str("period"),Read<long>("revision"),Read<LocalHistory>("values"));break;
+            case "decideCheck":ledger.DecideCheck(Read<CheckChoice>());break;
+            case "addLocalEntry":ledger.AddLocalEntry(Str("provider"),Str("period"),Str("axis"),Read<decimal>("amount"),Opt("orderNumber"));break;
             case "receiptPreview":return ledger.PreviewReceipts(Str("id"),Read<long>("revision"));
             case "receiptCurrency":return ledger.ReviewCurrency(Str("id"),Read<long>("revision"),Str("unit"),Read<int>("page"));
             case "receiptDecide":return ledger.ReviewReceipts(Str("id"),Read<long>("revision"),Read<ReceiptDecision[]>("decisions"),Read<int>("page"));

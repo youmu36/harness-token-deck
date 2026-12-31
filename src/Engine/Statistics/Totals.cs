@@ -48,11 +48,15 @@ public sealed class Totals
         if (t.Write is long written) { Written += sign * written; WriteSamples += sign; }
         Count += sign; Input += sign * t.Input; Output += sign * t.Output;
         if (t.Read is long read) { Read += sign * read; Covered += sign * t.Input; CacheSamples += sign; }
-        if (duration >= 100 && t.Output > 0) { Timed += sign * t.Output; Duration += sign * duration.Value; Samples += sign; }
+        AddTiming(t.Output,duration,sign);
         if (compact) Compact += sign;
         if (amount == null || currency == null) Unknown += sign;
         else if (Count == Unknown) Cost.Clear();
         else Cost[currency] = Cost.GetValueOrDefault(currency) + sign * amount.Value;
+    }
+    internal void AddTiming(long output,long? duration,int sign)
+    {
+        if(duration>=100 && output>0){Timed+=sign*output;Duration+=sign*duration.Value;Samples+=sign;}
     }
     public void Merge(Totals b)
     {

@@ -76,6 +76,12 @@ pwsh -NoProfile -File tools/smoke.ps1 -Scenario sync
 - [预警](../../tests/Checks/BalanceFailureChecks.cs)使用模拟时钟区分启动、定时、补试、冷却与交互验证。并发续期覆盖共享成功和共享失败。
 - sync 窗口分别走兼容备份和独立钱包，确认管理页首次合并、日流水展示、历史消费和历史充值精确校准，重开后检查本机金额和日流水不受影响。wallet-v2 使用 8、8、7 条的订单分页样本。真实网站的跨日登录、真实 OneDrive 文件到达和回收站行为须另行核实。
 
+## 0.6.2.0pre 回归
+
+- `usage` 中的 [Codex 计时检查](../../tests/Checks/CodexTimingChecks.cs)覆盖长时间推理、工具返回、集中上报、重启、分钟回填及旧数据修正。核对有效测速样本、完整输出量和账务金额。
+- `sync` 复核旧速度修正重新发布后，对端日吞吐和模型速度同步更新，请求数和 Token 不变。[V6 钱包检查](../../tests/Checks/Sync/SplitBookChecks.cs)覆盖独立开账、订单修订、核对决定、完整补记抵扣、断开重连和丢失回执。
+- [下一轮更新计划](update-plan.md)列出尚需新增的缺陷回归和归档场景。现有回归通过不能证明这些问题已修复。
+
 ## 安装包交付
 
 准备推送 GitHub 时在最终代码上运行一次 tools/build.ps1 -Long，需要交付本地安装包时在同一次运行加 -Package。失败后复查受影响的步骤。测试使用隔离数据和模拟站点。安装版与试用版分别启动并核对默认目录。只向 GitHub Release 附加 Setup EXE，不生成便携 ZIP。源码仓库禁止提交安装包、个人配置、账本或测试记录。

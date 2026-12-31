@@ -39,6 +39,11 @@ internal partial class Shell
         await Task.Delay(100);
         await WaitForUi("document.querySelectorAll('.wallet-summary .metrics>div').length===2 && !document.querySelector('[aria-label=调整历史消费]')");
         await Check("!['校准本机','变动记录','登记本机充值','余额查询诊断'].some(s=>document.querySelector('.wallet-summary').innerText.includes(s))");
+        await Click("编辑历史金额");
+        await WaitForUi("document.querySelectorAll('dialog input').length===2");
+        await FillUi("dialog input","37.125");
+        await Click("保存");
+        await WaitForUi("!document.querySelector('dialog') && document.querySelector('.wallet-summary').innerText.includes('$37.225')");
         var local=ledger.LocalAmounts("exact");
         if(local.Credit!=.1m)throw new Exception("wallet must exclude gifts from recorded principal");
         await Click("资金流水");

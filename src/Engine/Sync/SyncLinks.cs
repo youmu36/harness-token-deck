@@ -28,7 +28,7 @@ public sealed partial class Ledger
         }
     }
     BookAmounts PreviewLocal(SyncLink link)=>link.LocalPeriod==""?new(0,0):DeviceAmounts(link.LocalPeriod);
-    public SyncLinkPreview PreviewLink(string provider,string alias,string? existing=null,bool replica=false,bool modern=false)
+    public SyncLinkPreview PreviewLink(string provider,string alias,string? existing=null,bool replica=false,bool modern=false,BookOpening? opening=null)
     {
         lock(gate)
         {
@@ -59,6 +59,19 @@ public sealed partial class Ledger
                 remote?.Mode??state.Kind,state.Unit,state.Offset,remote?.AccountRef??(state.Remote?Id():null),remote?.Cutoff??state.Start,
                 Backup:true,CreditPendingAtLink:remote?.CreditPending,SpendPendingAtLink:remote?.SpendPending);
             link=link with {Modern=remote==null?modern:remote.Values.Length==0};
+            BookAmounts? initial=null;
+            if(remote==null && modern && opening!=null)
+            {
+                Require(opening.Credit>=0 && opening.Spend>=0,"开账金额不能为负");
+                initial=opening.Mode switch
+                {
+                    "zero"=>new(0,0),
+                    "manual"=>new(opening.Credit,opening.Spend),
+                    _=>throw new InvalidDataException("未知开账方式")
+                };
+                link=link with {Split=true,Cutoff=Now};
+            }
+            if(remote!=null && link.Modern)link=link with {Split=Packets(link.WalletId).Any(p=>p.Schema==6)};
             var local=state.Remote?DisplayWallet(state,WalletOf(provider),default):WalletOf(provider);
             var canFill=state.Remote && !state.Replica && remote!=null && (remote.CreditPending || remote.SpendPending) &&
                 (state.Start<=remote.Cutoff || !IncompleteWallet(owner,remote.WalletId));
@@ -76,7 +89,7 @@ public sealed partial class Ledger
                 (string?)range[1],(string?)range[2],remote?.Mode=="remote" && !state.Remote,
                 remote?.Hint!=null && hint==remote.Hint,Replacing:Imported(provider) is {} priorCopy && priorCopy.WalletId!=link.WalletId,
                 CreditPending:remote?.CreditPending==true && credit==null,SpendPending:remote?.SpendPending==true && spent==null);
-            view=view with {Local=PreviewLocal(link),Supplier=SupplierBook(link.WalletId)?.Totals};
+            view=view with {Local=PreviewLocal(link),Supplier=SupplierBook(link.WalletId)?.Totals,Initial=initial};
             foreach(var key in linkDrafts.Where(x=>x.Value.View.ExpiresAt<=Now).Select(x=>x.Key).ToArray())linkDrafts.Remove(key);
             Require(linkDrafts.Count<32,"请关闭其他同步预览");
             linkDrafts[view.PreviewId]=(view,owner.Scope,owner.Space,remote);
@@ -96,7 +109,7 @@ public sealed partial class Ledger
             var link=new SyncLink(Id(),walletId,backup.PeriodId,"",backup.Alias,backup.Mode,backup.Unit,
                 backup.Offset,backup.AccountRef,backup.Cutoff,Backup:true,CreditPendingAtLink:backup.CreditPending,
                 SpendPendingAtLink:backup.SpendPending);
-            link=link with {Modern=backup.Values.Length==0};
+            link=link with {Modern=backup.Values.Length==0,Split=Packets(walletId).Any(p=>p.Schema==6)};
             decimal Field(string field)=>link.Modern?0:SharedMerge.Resolve(walletId,field,backup.Values).Value?.Amount??0;
             var view=new SyncLinkPreview(Id(),Now+300000,link,0,Field("opening"),Field("pastCredit"),
                 Field("pastSpent"),0,true,null,null,backup.Mode=="remote",NewProvider:Name(name),
@@ -183,7 +196,8 @@ public sealed partial class Ledger
                 Require(stored.Shared==null || Pack(preview.Supplier)==Pack(BookMerge.Resolve(Packets(link.WalletId))),StaleWallet);
                 var mine=DeviceAmounts(link.LocalPeriod);
                 Require(preview.Local==mine,StaleWallet);
-                ActivateBook(link,stored.Shared==null?mine:null,false);
+                if(link.Split)StartSplit(link,preview.Initial);
+                else ActivateBook(link,stored.Shared==null?mine:null,false);
                 if(!subscribe)SuspendLink(link.Provider);
                 result=link;
                 Put(key,preview with {Link=link});
@@ -233,7 +247,7 @@ public sealed partial class Ledger
         {
             var latest=Packets(link.WalletId);
             if(latest.Length>0)Put("stopped-reading:"+p.Id,LatestBook(latest));
-            Run("DELETE FROM config WHERE k=$0",FlightKey(link.WalletId));
+            // Keep unacknowledged packets until a verified read reconciles the cursor.
             return;
         }
         if(p.Replica && SharedRemote(p) is {} projection)

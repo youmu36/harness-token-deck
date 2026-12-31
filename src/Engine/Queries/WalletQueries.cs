@@ -16,7 +16,13 @@ public sealed partial class Ledger
                 var wallet=snapshot.Wallet;
                 var available=Balance(selected,wallet);
                 var (pendingSpend,pendingReceipt,pendingRemote)=PendingAmounts(selected,available,cancel);
-                var account=new {provider,wallet,available,snapshot,local=DeviceAmounts(snapshot.PeriodId),pendingSpend,pendingReceipt,pendingRemote,wallet.Credit,wallet.TotalCredit,
+                var period=Period(selected);
+                var review=CheckRows(period);
+                var checks=review.Where(x=>x.Entry.Kind is "pending" or "conflict").ToArray();
+                var local=LocalDisplay(period,review);
+                var history=HistoryOf(period);
+                var account=new {provider,wallet,available,snapshot,local,history,checks,split=ActiveLink(period)?.Split==true,
+                    localTotals=new BookAmounts(history.Credit+local.Credit,history.Spend+local.Spend),pendingSpend,pendingReceipt,pendingRemote,wallet.Credit,wallet.TotalCredit,
                     postedSpend=wallet.NetSpent-pendingSpend,postedTotal=wallet.TotalSpent-pendingSpend};
                 return new {accounts=new[]{account},overview=Array.Empty<Summary>()};
             }

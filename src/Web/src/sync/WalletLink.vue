@@ -6,6 +6,7 @@ import { useRead } from '../useRead'
 import { modeName, type CloudWallet, type Link, type Status } from './cloud'
 type Preview = {
   previewId: string
+  initial?: { credit:string; spend:string }
   local:{credit:string;spend:string}
   supplier?:CloudWallet["totals"]
   link: Link
@@ -30,6 +31,7 @@ const wallets = computed(() => data.value?.filter(w => !props.status.links.some(
 const cloud = computed(() => wallets.value.find(w => w.walletId === selected.value))
 const preview = ref<Preview>()
 const subscribe=ref(true)
+const opening=ref({mode:'zero',credit:'',spend:''})
 let commandId = ''
 watch([cloudRevision, hidden], () => {
   if (!hidden.value) void read({ provider: props.provider })
@@ -50,7 +52,8 @@ async function submit() {
   error.value = ''
   try {
     if (!preview.value) {
-      const args = { provider: props.provider, walletId: selected.value || null, alias: alias.value, replica: replica.value }
+      const args = { provider: props.provider, walletId: selected.value || null, alias: alias.value, replica: replica.value,
+        opening: {mode:opening.value.mode,credit:opening.value.mode==='manual'?opening.value.credit:'0',spend:opening.value.mode==='manual'?opening.value.spend:'0'} }
       preview.value = props.restore
         ? await call<Preview>('syncPreviewRestore',{walletId:props.restore,name:alias.value})
         : await call<Preview>('syncPreviewLink', args)
@@ -80,9 +83,20 @@ async function submit() {
       <template v-else-if="!preview">
         <label>关联方式<select v-model="selected" :disabled="loading">
           <option value="">新建云端供应商钱包</option>
-          <option v-for="w in wallets" :key="w.walletId" :value="w.walletId">{{ w.matched ? '账户匹配 · ' : '' }}{{ w.alias }} · {{ modeName(w) }} · {{ w.unit }} · {{ w.walletId.slice(0,6) }}</option>
+          <option v-for="w in wallets" :key="w.walletId" :value="w.walletId">{{ w.matched ? '账户匹配 · ' : '' }}{{ w.alias }} · {{ w.split?'V6':'旧版' }} · {{ modeName(w) }} · {{ w.unit }} · {{ w.walletId.slice(0,6) }}</option>
         </select></label>
         <small>{{ wallets.length ? '在另一台电脑已开启同步时，请核对别名及编号后选择同一个钱包。' : '还没有可关联的云钱包。其他电脑已发布时，请先返回云同步并预览合并。' }}</small>
+        <template v-if="!selected">
+          <label>云端开账方式<select v-model="opening.mode">
+            <option value="zero">从零开始</option><option value="manual">手动填写期初金额</option>
+
+          </select></label>
+          <div v-if="opening.mode==='manual'" class="fields">
+            <label>期初充值<input v-model.trim="opening.credit" required inputmode="decimal" pattern="[0-9]+(\.[0-9]+)?" /></label>
+            <label>期初消费<input v-model.trim="opening.spend" required inputmode="decimal" pattern="[0-9]+(\.[0-9]+)?" /></label>
+          </div>
+          <small>开账前的本机流水留在本地。其他设备加入时沿用这个钱包的期初金额。</small>
+        </template>
         <label>共享别名<input v-model.trim="alias" maxlength="48" placeholder="在另一台电脑上识别此钱包" required /></label>
         <label v-if="cloud?.mode === 'remote'" class="check">
           <input type="checkbox" v-model="replica" />本机没有该账户的授权，用空白钱包建立只读副本
@@ -103,7 +117,9 @@ async function submit() {
           </div>
         </div>
         <small v-if="restore">新建本机供应商 · {{alias}}</small>
-        <small v-if="preview.link.modern">{{preview.existing?'已有本机金额不重复加入，只交换后续变动。':'本机两项金额将作为初始总额。'}}按账务日汇总消费和充值，不上传逐笔流水、报价、订单或登录资料。</small>
+        <div v-if="preview.initial" class="review">云端初始总额 · 充值 {{money(preview.initial.credit,preview.link.unit)}} · 消费 {{money(preview.initial.spend,preview.link.unit)}}</div>
+        <small v-if="preview.link.split">充值、消费和站点余额分别同步。共享订单编号、收支时间、金额、核对结果、请求摘要和设备别名。不会上传会话内容或登录凭据。只计入关联后的新收支。</small>
+        <small v-else-if="preview.link.modern">{{preview.existing?'已有本机金额不重复加入，只交换后续变动。':'本机两项金额将作为初始总额。'}}按账务日汇总消费和充值，不上传逐笔流水、报价、订单或登录资料。</small>
         <small v-else>旧版备份包含日用量和收支记录。已有本机账目请先核对重复范围。</small>
         <small v-if="status.identity?.settings.matchAccounts">已授权共享已核实的站点、协议和账号 ID。</small>
         <label v-if="restore">恢复方式<select v-model="subscribe"><option :value="false">恢复到本机 · 未订阅</option><option :value="true">恢复并允许双向同步</option></select></label>

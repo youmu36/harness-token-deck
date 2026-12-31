@@ -9,7 +9,7 @@ using static Deck.Rules;
 namespace Deck;
 
 // Optional transport for an already configured OneDrive client. The ledger itself must never reside here.
-internal sealed class OneDriveFolder : ISyncStore,IPartCleanup
+internal sealed class OneDriveFolder : ISyncStore,IPartCleanup,ICloudIndex
 {
     sealed record Marker(int Schema,string Space,string Environment);
     readonly string root;
@@ -54,7 +54,7 @@ internal sealed class OneDriveFolder : ISyncStore,IPartCleanup
         var segments=relative.Split('/');
         Require(relative.Length is >0 and <400 && segments.Length<=4 &&
             segments.All(s=>s.Length is >0 and <200 && s is not ("." or "..") &&
-                s.All(c=>char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.')),"同步文件名不受支持");
+                s.All(c=>char.IsAsciiLetterOrDigit(c) || c is >= '\u4e00' and <= '\u9fff' || c is '_' or '-' or '.')),"同步文件名不受支持");
         var path=root;
         Require(new DirectoryInfo(root).LinkTarget==null,"同步目录不能是链接");
         foreach(var segment in segments)
@@ -68,7 +68,7 @@ internal sealed class OneDriveFolder : ISyncStore,IPartCleanup
 
     public Task<SyncPage> ListAsync(string folder,string? cursor,CancellationToken cancel)
     {
-        Require((folder=="commits" || folder=="wallets-v5") && cursor==null);
+        Require((folder=="commits" || folder=="wallets-v5" || folder=="wallets-v6") && cursor==null);
         var path=Resolve(folder);
         if(!Directory.Exists(path))return Task.FromResult(new SyncPage([],null));
         var items=new List<SyncObject>();

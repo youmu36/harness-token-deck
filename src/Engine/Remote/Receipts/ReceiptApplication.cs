@@ -20,6 +20,26 @@ public sealed partial class Ledger
             if(!ReceiptSeen(state,item)){fresh.Add(item);continue;}
             EnrichAutomaticReceipt(state,item);
         }
+        // A balance-only observation may cover several successful orders. Each order
+        // keeps its own stable identity, even if their sum differs from the net delta.
+        if(ActiveLink(state) is {Split:true} || One("""
+            SELECT 1 FROM book_credit WHERE period=$0 AND at>$1 AND at<=$2
+            AND json_extract(data,'$.kind')='pending' LIMIT 1
+            """,state.Id,run.From,run.Through.At)!=null)
+        {
+            var skipped=false;
+            foreach(var item in fresh)
+            {
+                if(item.Review || item.At<=state.Start || OverlappingReceipt(state,item) ||
+                    item.Reference.StartsWith("log:",StringComparison.Ordinal) ||
+                    item.Reference.StartsWith("redeem:",StringComparison.Ordinal) && item.OtherReference==null)
+                {skipped=true;continue;}
+                var observation=new Evidence(Id(),state.Provider,run.Binding.Id,run.From,item.At,
+                    Day(item.At,state.Offset),run.Through.Balance,null,item.Amount);
+                PostVerified(state,observation,item);
+            }
+            return skipped || items.Length==0?"部分到账缺少独立订单，请在待核对中确认":null;
+        }
         var reports=ReplaceableReports(state,run.From,run.Through.At);
         var used=new HashSet<string>();
         int completed=0;
@@ -88,7 +108,7 @@ public sealed partial class Ledger
             Net=item.Amount,Candidate=null,Debit=null,LocalEstimate=null,Proof=item.Proof,
             VerifiedAmount=item.Amount,PaymentUnknown=item.Paid==null,Payment=null,Original=null,Revision=0};
         ReportObservation(e,"远程到账");
-        ClassifyCurrent(e.Id,WithPaymentDefault(state,DepositMark(item),observed.Payment),null,0,automatic:true);
+        ClassifyCurrent(e.Id,WithPaymentDefault(state,DepositMark(item),observed.Payment),null,0,automatic:true,deposit:item);
         RememberReceipt(state,item,e.Id);
     }
     bool ReceiptSeen(WalletPeriod state,Deposit item)=>One("""

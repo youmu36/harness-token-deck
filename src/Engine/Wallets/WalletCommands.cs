@@ -46,6 +46,7 @@ public sealed partial class Ledger
         else Require(expected==null,"原记录已不存在");
         var move = new Movement(id, provider, day, "入账", credit + gift, credit, credit == 0 ? null : paid,
             credit == 0 ? null : paid == null ? p.Currency : Currency(unit ?? p.Currency), note,stamp,Revision:revision);
+        TrackFunding(Period(provider).Id,id,stamp,credit,extra:gift);
         RecordDevice(Period(provider).Id,"credit",credit-oldCredit,stamp,"fund");
         Move(move); SaveWallet(provider, w with { Credit = w.Credit + credit, Gift = w.Gift + gift });
     });

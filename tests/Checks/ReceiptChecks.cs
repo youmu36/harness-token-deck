@@ -92,6 +92,9 @@ static class ReceiptChecks
         var api=new RemoteClient(site,_=>"fixture");
         var b=db.Remote("orders")!;
         var next=new Reading(db.Now,89.25m,1,500000);
+        var recent=await api.Deposits(b with {Address="https://example.invalid"},next,start-20000,default,1);
+        check(pages==1 && recent.Items.Length==100,"a partial first page is a valid recent scan, not full coverage");
+        pages=0;
         var batch=await api.Deposits(b,next,start,default);
         check(pages==3 && batch.Items is [{Amount:5.125m,Paid:34.01m,Unit:"CNY"}],"three order pages, exact decimal strings and pending payment excluded");
         pending=false;

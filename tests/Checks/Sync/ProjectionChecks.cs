@@ -88,7 +88,7 @@ static partial class SyncChecks
                 UPDATE sync_link SET data=json_remove(data,'$.backup');
                 UPDATE sync_identity SET settings=json_remove(settings,'$.dailyUsage','$.pricing');
                 DELETE FROM config WHERE k LIKE 'wallet:import:%' OR k LIKE 'sync:publisher:%' OR k LIKE 'sync:retained:%';
-                DROP TABLE book_entry; DROP TABLE book_file; DROP TABLE wallet_peer;
+                DROP TABLE book_credit; DROP TABLE book_spend; DROP TABLE book_entry; DROP TABLE book_file; DROP TABLE wallet_peer;
                 PRAGMA user_version=112;
                 """);
         }

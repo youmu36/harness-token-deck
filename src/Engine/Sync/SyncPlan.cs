@@ -16,6 +16,7 @@ public sealed partial class Ledger
             Wallets=SyncLinks().Where(l=>scope=="all" || scope=="reports" && !l.Modern ||
                 l.Modern && (scope=="wallets" || scope==l.WalletId))
                 .Select(l=>new {l.WalletId,l.LocalPeriod,Local=DeviceAmounts(l.LocalPeriod).Revision,
+                    Credit=l.Split?RowHead(l.LocalPeriod,"credit"):0,Spend=l.Split?RowHead(l.LocalPeriod,"spend"):0,
                     Versions=Packets(l.WalletId).Select(p=>p.Id)}).ToArray()});
     }
     public SyncPlan PlanMerge(string scope)

@@ -121,13 +121,22 @@ public sealed partial class Ledger
             Require(page is >=0 and <=10000 && size is >=1 and <=31);
             var p=Find<Provider>("providers",provider);
             var list=new List<DiaryEntry>();
+            var state=Period(provider);
+            var manual=booksReady?CheckRows(state).Where(x=>x.Entry.Kind=="local" &&
+                LocalRow(state.Id,x.Axis,x.Entry.Id)?.Kind=="local").ToLookup(x=>Day(x.Entry.At,state.Offset)):null;
             for(int i=0;i<size;i++)
             {
                 cancel.ThrowIfCancellationRequested();
                 var day=DayAgo(page*size+i);
-                var state=Period(provider);
                 var entry=!LegacyJournal(state)?PeriodDay(state,day,cancel):
                     remote?RemoteDay(provider,day,cancel):LocalDay(p,day,cancel);
+                if(manual!=null && manual.Contains(day))
+                {
+                    entry??=new DiaryEntry(day,null,new(null,"尚无实扣"),0,0,0,0,0,null);
+                    var extra=manual[day].Where(x=>x.Axis=="spend").Sum(x=>x.Entry.Amount);
+                    entry=entry with { Income=entry.Income+manual[day].Where(x=>x.Axis=="credit").Sum(x=>x.Entry.Amount),
+                        Local=extra>0?(entry.Local??0)+extra:entry.Local };
+                }
                 entry=WithImportedDay(state,day,entry,cancel);
                 if(entry!=null)list.Add(entry);
             }
@@ -157,7 +166,8 @@ public sealed partial class Ledger
             .Select(r=>Unpack<Movement>(r[0])).Where(m=>m.Kind!="实扣退款核销").ToArray();
         if(t.Count==0 && moves.Length==0)return null;
         decimal? estimate=t.Cost.TryGetValue(p.Currency,out var value)?value:null;
-        var corrected=estimate-moves.Where(x=>x.Kind=="本地消费校准").Sum(x=>x.Amount);
+        var extra=moves.Where(x=>x.Kind=="补记消费").Sum(x=>-x.Amount);
+        var corrected=(extra>0?(estimate??0)+extra:estimate)-moves.Where(x=>x.Kind=="本地消费校准").Sum(x=>x.Amount);
         return new(day,estimate,new(corrected,t.Unknown>0?"本地小计":"本地消费"),t.Unknown,
             moves.Sum(x=>x.Credit),moves.Sum(x=>x.Gift),
             moves.Sum(x=>x.Kind=="本地消费校准"?0:x.Kind=="校准"?x.Amount:x.BalanceDelta??0),0,corrected);

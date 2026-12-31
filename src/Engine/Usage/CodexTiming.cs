@@ -5,10 +5,10 @@ namespace Deck;
 
 public sealed partial class Ledger
 {
-    // Older builds saved the duration of a text/reasoning item even if the same
-    // response also generated a tool call. The fact alone cannot prove that.
+    // Older builds could time just the final item, assume a minute or reject a long
+    // resumed request. Only the source can distinguish these cases from interruptions.
     // Recheck only retained sessions, once, under the reviewed source roots.
-    const string CodexTimingKey="codex-tool-timing-v1";
+    const string CodexTimingKey="codex-request-timing-v2";
     IEnumerable<Boundary> CheckCodexTiming(Source source,IEnumerable<Boundary> observed,CancellationToken cancel)
     {
         Dictionary<string,string> candidates;
@@ -19,7 +19,8 @@ public sealed partial class Ledger
                 SELECT path,json_extract(data,'$.identity') FROM checkpoints
                 WHERE source='Codex' AND json_extract(data,'$.parser.session') IN (
                     SELECT DISTINCT b.raw FROM facts f JOIN branches b ON b.id=f.branch
-                    WHERE f.source='Codex' AND f.day>=$0 AND json_extract(f.data,'$.u.duration')>0
+                    WHERE f.source='Codex' AND f.day>=$0 AND
+                        (json_extract(f.data,'$.u.duration') IS NOT NULL OR json_extract(f.data,'$.u.estimateMs') IS NOT NULL)
                 )
                 """,cancel,DayAgo(7)).Where(r=>r[1]!=null).ToDictionary(r=>(string)r[0]!,r=>(string)r[1]!);
         }
@@ -39,7 +40,10 @@ public sealed partial class Ledger
                     if(Get("Codex") is not {Reviewed:true,Paused:false} current || current.Root!=source.Root)throw new InvalidDataException("来源状态已变化");
                     var position=cursor.Position;
                     var batch=Reader.Read("Codex",file,cursor,cancel);
-                    if(batch.Items.Any(u=>u.HasToolCall))RepairCodexBatch(source,batch.Items,cancel);
+                    var items=batch.Items.Where(u=>u.Turn!=null && u.Tokens.Output>0 &&
+                        (u.HasToolCall || u.Started==null || u.EstimateMs!=null ||
+                         (u.OutputEnd??u.At)-u.Started is <1000 or >=60000)).ToList();
+                    if(items.Count>0)RepairCodexBatch(source,items,cancel);
                     cursor=batch.Cursor;
                     if(!batch.More || cursor.Position<=position)break;
                 }
@@ -60,27 +64,32 @@ public sealed partial class Ledger
             foreach(var u in items)
             {
                 cancel.ThrowIfCancellationRequested();
-                if(!u.HasToolCall || u.Response==null || u.Duration!=null || u.Started==null ||
-                    (u.OutputEnd??u.At)-u.Started<1000 || u.Tokens.Output==0)continue;
-                var row=Rows("""
+                var side=u.Response==null?"snapshot":"response";
+                var row=Rows($"""
                     SELECT f.id,f.data FROM codex_pairs p JOIN facts f ON f.id=p.fact
-                    WHERE p.response=$0 AND f.source='Codex' AND f.at=$1 AND f.branch IS NOT NULL
-                    """,u.Response,u.At).SingleOrDefault();
+                    WHERE p.{side}=$0 AND f.source='Codex' AND f.at=$1 AND f.branch IS NOT NULL
+                    """,u.Response??u.Key,u.At).SingleOrDefault();
                 if(row==null)continue;
                 var f=Unpack<Fact>(row[1]);
                 var old=f.U;
-                if(old.Duration is not >0 || old.Response!=u.Response || old.Session!=u.Session || old.Turn!=u.Turn ||
-                    old.Started!=u.Started || old.OutputEnd!=u.OutputEnd || old.Tokens!=u.Tokens ||
+                if(old.Response!=u.Response || old.Key!=u.Key || old.Session!=u.Session || old.Turn!=u.Turn ||
+                    old.Started!=u.Started || old.OutputEnd!=null && old.OutputEnd!=u.OutputEnd || old.Tokens!=u.Tokens ||
                     ModelId(old.Model)!=ModelId(u.Model) || string.CompareOrdinal(f.Day,cutoff)<0)continue;
-                var corrected=f with {U=old with {Duration=null}};
+                var measured=EstimateTiming("Codex",u,f.Branch);
+                var updated=old with {Duration=measured.Duration,EstimateMs=measured.EstimateMs,OutputEnd=measured.OutputEnd};
+                if(updated==old)continue;
+                var corrected=f with {U=updated};
                 var bucket=HourBucket(f,batch);
                 if(bucket.Speed==null)continue;
-                bucket.Speed.Add(old.Tokens.Output,old.Duration,old.Started,old.At,-1,old.EstimateMs,old.OutputEnd);
-                bucket.Speed.Add(old.Tokens.Output,null,old.Started,old.At,1,null,old.OutputEnd);
-                if(old.Duration>=100)
+                void Adjust(Usage value,int sign)
                 {
-                    bucket.Timed-=old.Tokens.Output;bucket.Duration-=old.Duration.Value;bucket.Samples--;
+                    var output=value.Tokens.Output;
+                    bucket.Speed.Add(output,value.Duration,value.Started,value.At,sign,value.EstimateMs,value.OutputEnd);
+                    bucket.AddTiming(output,value.Duration,sign);
+                    if(f.Amount!=null)bucket.Priced?.AddTiming(output,value.Duration,sign);
                 }
+                Adjust(old,-1);
+                Adjust(updated,1);
                 SpeedContribution(f,-1,batch);
                 SpeedContribution(corrected,1,batch);
                 var data=Pack(corrected);

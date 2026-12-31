@@ -48,6 +48,29 @@ public sealed partial class Ledger
             ReportObservation(e,old==null?"初始基线":"计量口径变化，重新建立基线");
             period=null;
         }
+        else if(state.Remote && (startingAccounts.GetValueOrDefault(current.Id)==old!.At ||
+            ActiveLink(state) is {Split:true}))
+        {
+            // The first successful read may follow hours of unobserved activity.
+            // Never query orders just because the app started, even on a balance delta.
+            var cold=startingAccounts.GetValueOrDefault(current.Id)==old.At;
+            var change=next.Balance-old.Balance;
+            // A real counter is authoritative. On balance-only sites a priced local
+            // request may explain a net decrease; never count an estimate as an order.
+            var estimate=debit==null && !cold && change<0?IntervalSpend(e.Provider,old.At,next.At):null;
+            var income=next.Recharged-old.Recharged??change+(debit??0);
+            // Tiny differences in local estimates are not a reason to poll the order API.
+            if(income<=0 && estimate!=null && change+estimate>=1)income=change+estimate.Value;
+            var expense=debit??-change;
+            if(income>0)
+            {
+                RememberCheck(state,"credit",old.At,next.At,income,next.Balance);
+                if(!cold && (current.Kind=="New API" || current.Kind=="sub2api 账户" && old.AccountId!=null))
+                    queued=SignalReceipt(state,current,e,income);
+            }
+            if(expense>0)RememberCheck(state,"spend",old.At,next.At,expense,next.Balance);
+            period=null;
+        }
         else
         {
             var changed=next.Balance!=old!.Balance || debit>0;

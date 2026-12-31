@@ -13,6 +13,8 @@
 /docs/guide/*
 !/docs/guide/collection.md
 !/docs/guide/accounting.md
+!/docs/guide/wallet-v6.md
+!/docs/guide/update-plan.md
 !/docs/guide/statistics.md
 !/docs/guide/desktop.md
 !/docs/guide/checks.md

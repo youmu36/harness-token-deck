@@ -93,7 +93,7 @@ public sealed partial class Ledger
                     RouteVersion(s,u,routes,round.Matches,round.Floor,round.At,mode!.At,editions,resolved!):null;
             }
             else if(!history)version=ManualVersion(s.Name,session!,u.At);
-            var measured=EstimateTiming(u,branch);
+            var measured=EstimateTiming(s.Name,u,branch);
             var fact=new Fact(s.Name,measured,day,offset,branch,Classified:true);
             Edition? edition=null;
             if(version!=null)

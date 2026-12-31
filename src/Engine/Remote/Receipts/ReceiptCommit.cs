@@ -56,7 +56,8 @@ public sealed partial class Ledger
     (Deposit[] Fresh,Evidence[] Replaced,decimal Delta) ReceiptPlan(WalletPeriod state,ReceiptDraft draft)
     {
         var deposits=draft.Rows.Where(r=>r.Kind is "credit" or "mixed" or "gift").Select(r=>
-            new Deposit(r.Reference!,r.At,r.Amount!.Value,"网页核对",r.Gift,r.Kind=="gift"?null:r.Paid,
+            new Deposit(r.Source=="wallet" && !r.Reference!.StartsWith("new:",StringComparison.Ordinal)?
+                "new:"+r.Reference:r.Reference!,r.At,r.Amount!.Value,"网页核对",r.Gift,r.Kind=="gift"?null:r.Paid,
                 r.Kind=="gift"?null:r.Unit,OrderNumber:r.Order==null?null:"order-no:"+r.Order)).ToArray();
         var fresh=deposits.Where(d=>!ReceiptSeen(state,d)).Take(501).ToArray();
         Require(fresh.Length<=500,"请缩小查询范围，每次确认不超过 500 笔新增到账");

@@ -95,7 +95,7 @@ public sealed partial class Ledger
         using var expected = new SqliteConnection("Data Source=:memory:");
         expected.Open();
         using var create = expected.CreateCommand();
-        create.CommandText = BaseSchema + (version >= 102 ? Upgrade102 : "") + (version >= 103 ? Upgrade103 : "") + (version >= 104 ? Upgrade104 : "") + (version >= 105 ? Upgrade105 : "") + (version >= 106 ? Upgrade106 : "") + (version>=107?Upgrade107:"") + (version>=108?Upgrade108:"") + (version>=109?Upgrade109:"") + (version>=110?Upgrade110:"") + (version>=111?Upgrade111:"") + (version>=112?Upgrade112:"") + (version>=113?Upgrade113:"") + (version>=114?Upgrade114:"");
+        create.CommandText = BaseSchema + (version >= 102 ? Upgrade102 : "") + (version >= 103 ? Upgrade103 : "") + (version >= 104 ? Upgrade104 : "") + (version >= 105 ? Upgrade105 : "") + (version >= 106 ? Upgrade106 : "") + (version>=107?Upgrade107:"") + (version>=108?Upgrade108:"") + (version>=109?Upgrade109:"") + (version>=110?Upgrade110:"") + (version>=111?Upgrade111:"") + (version>=112?Upgrade112:"") + (version>=113?Upgrade113:"") + (version>=114?Upgrade114:"") + (version>=115?Upgrade115:"");
         create.ExecuteNonQuery();
         Require(Schema(expected).SequenceEqual(Schema(actual)), "账本结构不兼容");
     }

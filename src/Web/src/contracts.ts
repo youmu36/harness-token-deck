@@ -145,6 +145,10 @@ export type WalletSnapshot = {
   receipts:{state:string;issue:string|null;through:number;count:number}|null
 }
 export type Wallet = {
+  history: {credit:string;spend:string}
+  localTotals: {credit:string;spend:string}
+  split:boolean
+  checks: {axis:'credit'|'spend';entry:{id:string;at:number;from:number|null;gross:string;kind:string;revision:number;reference?:string}}[]
   local: { credit: string; spend: string }
   snapshot:WalletSnapshot
   postedSpend: string

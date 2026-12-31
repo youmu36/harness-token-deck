@@ -86,6 +86,7 @@ public sealed partial class Ledger : IDisposable
                 oldSpellings=Unpack<Dictionary<string,string>>(names);
             if(version<114)Write(UpgradeBooks);
             else if(One("SELECT 1 FROM config WHERE k='book-credit-ready'")==null)Write(RestoreDeviceCredit);
+            if(version<115)Write(()=>Run(Upgrade115));
             booksReady=true;
             if(All.Any(s=>s.AutoGroup))Write(InvalidateMatches);
             // A pending import is resumable. An unconfirmed file selection has no live owner after restart.

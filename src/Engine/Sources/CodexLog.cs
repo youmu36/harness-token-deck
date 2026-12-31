@@ -28,7 +28,13 @@ internal sealed partial class Parser
             if(boundary<LatestBoundary)return null;
             if(turn!=Turn || Turn==null)
             {
+                var previousBoundary=LatestBoundary;
                 Model=null;Begin(boundary);Turn=turn;UserSubmitted=false;Provider=SessionProvider;
+                // Some desktop logs flush the event long after the Unix start time.
+                // Ignore ordinary second rounding, future dates and stale prior turns.
+                var timestamp=p.OptionalTime("started_at_ms")??p.OptionalTime("started_at")*1000;
+                if(ev=="task_started" && timestamp>0 && boundary-timestamp>=60000 &&
+                    (previousBoundary==null || timestamp>=previousBoundary))EstimateStart=timestamp;
             }
             Provider=p.Provider()??Provider;
             if (type == "turn_context") Model = p.Text("model");
@@ -37,7 +43,7 @@ internal sealed partial class Parser
         if(turn!=null && turn!=Turn)return null;
         if(ev=="user_message" && Model==null && Started!=null && !UserSubmitted)
         {
-            if(j.Time()>=Started){Begin(j.Time());UserSubmitted=true;}
+            if(j.Time()>=Started){Started=LatestBoundary=j.Time();UserSubmitted=true;}
             return null;
         }
         if(Model==null)return null;
@@ -45,17 +51,29 @@ internal sealed partial class Parser
         var item=p.Get("item");
         if(at<LatestBoundary && type!="token_usage_record" && ev!="token_count")return null;
         if(ev=="turn_aborted"){Begin(null,true);LatestBoundary=at;return null;}
-        if(ev=="user_message"){Uncertain=true;return null;}
+        if(ev is "task_complete" or "turn_complete")
+        {
+            if(Started==null){EstimateStart=null;Uncertain=true;}
+            return null;
+        }
+        if(ev=="user_message")
+        {
+            if(UserSubmitted || Started==null || ContentEnd!=null || StreamEnd!=null)Uncertain=true;
+            UserSubmitted=true;
+            return null;
+        }
+        var timingStart=EstimateStart??Started;
         if(type=="response_item" && p.Text("type") is "function_call_output" or "custom_tool_call_output")
         {
             Begin(at,ContentEnd!=null || StreamEnd!=null);
+            UserSubmitted=true;
             return null;
         }
         if(ev=="item_completed" && item.Text("type") is "Reasoning" or "AgentMessage")
         {
             var first=item.OptionalTime("started_at_ms")??p.OptionalTime("started_at_ms");
             var last=item.OptionalTime("completed_at_ms")??p.OptionalTime("completed_at_ms");
-            if(first>0 && first<last && last<=at && first>=Started)
+            if(first>0 && first<last && last<=at && first>=timingStart)
             {
                 StreamStart=Math.Min(StreamStart??long.MaxValue,first.Value);
                 StreamEnd=Math.Max(StreamEnd??0,last.Value);
@@ -66,7 +84,7 @@ internal sealed partial class Parser
         if(ev=="agent_message" || type=="response_item" && (p.Text("type") is "function_call" or "custom_tool_call" || p.Text("role")=="assistant"))
         {
             if(type=="response_item" && p.Text("type") is "function_call" or "custom_tool_call")ToolCall=true;
-            if(at>=Started)ContentEnd=Math.Max(ContentEnd??0,at);
+            if(at>=timingStart)ContentEnd=Math.Max(ContentEnd??0,at);
             return null;
         }
         string id; string? response=null; Tokens t;
@@ -104,14 +122,22 @@ internal sealed partial class Parser
         // Item timestamps do not cover generation of tool arguments. Billing includes them.
         // Use the request boundary through the last output, excluding the later usage report.
         bool stream=!ToolCall && StreamStart!=null && StreamEnd<=at && (Reasoning || usage.OptionalTime("reasoning_output_tokens")==0);
-        var finish=stream?Math.Max(StreamEnd!.Value,ContentEnd<=at?ContentEnd.Value:0):
-            ContentEnd>Started && ContentEnd<=at?ContentEnd.Value:at;
+        var lastOutput=Math.Max(StreamEnd<=at?StreamEnd.Value:0,ContentEnd<=at?ContentEnd.Value:0);
+        var finish=lastOutput>timingStart?lastOutput:at;
         bool late=at<LatestBoundary || response!=null && response==LastResponse;
         long? duration=Uncertain || late?0:stream?finish-StreamStart:null;
         var result = new Usage(id, Session, Model, at, t,duration,Compact,late?null:Started)
             { Turn=Turn,Response=response,Credential=late?null:p.Reference(p.Provider()??Provider),ProviderTag=p.Provider()??Provider,RoutingUncertain=late,OutputEnd=finish==at?null:finish,
+              EstimateMs=!late && !Uncertain && finish-EstimateStart>=60000?finish-EstimateStart:null,
               HasToolCall=ToolCall };
-        if(!late){LastResponse=response;LatestBoundary=at;Compact=false;Begin(null,Uncertain);}
+        if(!late)
+        {
+            // With no explicit new boundary, only an uninterrupted same-turn continuation
+            // can use this report. A tool must return before the next request can be timed.
+            var continuation=Turn!=null && !Uncertain && !ToolCall;
+            LastResponse=response;LatestBoundary=at;Compact=false;Begin(null,Uncertain);
+            if(continuation)EstimateStart=at;
+        }
         return result;
     }
     static Tokens Counts(J u) => new(u.Number("input_tokens") ?? throw new InvalidDataException(),

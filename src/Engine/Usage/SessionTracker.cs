@@ -8,8 +8,33 @@ namespace Deck;
 
 public sealed partial class Ledger
 {
-    Usage EstimateTiming(Usage u,long? branch)
+    Usage EstimateTiming(string source,Usage u,long? branch)
     {
+        if(source=="Codex" && u.Tokens.Output>0)
+        {
+            var end=u.OutputEnd??u.At;
+            var span=u.EstimateMs??(end-u.Started);
+            if(u.Duration==0)return u; // interrupted, ambiguous or out of order
+            if(branch!=null && One("SELECT 1 FROM branches WHERE id=$0 AND first=$1 AND number>1",branch,u.At)!=null)
+            {
+                var prior=(long?)One("SELECT max(last) FROM branches WHERE source='Codex' AND raw=$0 AND last<$1",u.Session,u.At);
+                // Eight minutes resets the picker, not the maximum length of a request.
+                if(span>=1000 && end-span>=prior)
+                    return u with {Duration=null,EstimateMs=span};
+                if(u.Started==null && u.Duration is >=1000 && u.Turn==null && u.Response==null)return u;
+                return u with {Duration=0,EstimateMs=null};
+            }
+            // A short, flushed tail cannot reliably time the entire billed output.
+            if(u.Duration>0 && span-u.Duration>=60000 && u.Duration<=span/2)
+                return u with {Duration=null,EstimateMs=span};
+            if(u.Duration!=null)return u.EstimateMs==null?u:u with {EstimateMs=null};
+            if(u.Turn!=null || u.Response!=null)
+            {
+                // Bare log timestamps below the existing 1s request threshold are not
+                // reliable stream measurements. Keep the bill out of the speed sample.
+                return span>=1000?u:u with {Duration=0,EstimateMs=null};
+            }
+        }
         if(u.Duration!=null || u.Tokens.Output==0 || (u.OutputEnd??u.At)-u.Started>=1000)return u;
         // Only the preceding output of this uninterrupted branch can anchor a rough interval.
         // Batch ingestion, a restart and an out-of-order replay never create a new clock.

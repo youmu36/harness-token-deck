@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { call, error, money, toast } from '../store'
 import Sheet from '../Sheet.vue'
 import type { CloudWallet } from './cloud'
@@ -7,7 +7,7 @@ import type { CloudWallet } from './cloud'
 type Field = { value: string | null; conflict: boolean; held: number }
 type Totals = { credit: Field; spend: Field }
 type Day = { day: string; spend: string; credit: string }
-type Details = { totals: Totals; days: Day[]; pending: number }
+type Details = { totals: Totals; days: Day[]; pending: number; pendingCredit:boolean; pendingSpend:boolean; creditDifference:string|null; spendDifference:string|null }
 type Preview = { id: string; before: Totals; after: Totals }
 
 const props = defineProps<{ wallet: CloudWallet }>()
@@ -20,6 +20,7 @@ const values = ref({ spend: '', credit: '' })
 const axes = ['spend', 'credit'] as const
 const labels = { spend: '历史消费', credit: '历史充值' }
 
+const blocked=computed(()=>!!((values.value.credit && info.value?.pendingCredit) || (values.value.spend && info.value?.pendingSpend)))
 function discard() {
   if (draft.value) void call('discardSyncPreview', { previewId: draft.value.id })
   draft.value = undefined
@@ -51,7 +52,7 @@ async function merge() {
 }
 
 async function submit() {
-  if (busy.value || info.value?.pending) return
+  if (busy.value || blocked.value) return
   busy.value = true
   error.value = ''
   try {
@@ -61,7 +62,7 @@ async function submit() {
       })
     } else {
       await call('syncManage', { previewId: draft.value.id })
-      if (info.value) info.value.totals = draft.value.after
+      info.value = await call<Details>('syncReadBook',{walletId})
       discard()
       editing.value = false
       values.value = { spend: '', credit: '' }
@@ -86,13 +87,14 @@ async function submit() {
         <div v-for="axis in axes" :key="axis" class="review">
           <small>{{ labels[axis] }}</small>
           <strong>{{ money(info.totals[axis].value, unit) }}</strong>
+          <small v-if="axis==='credit'?info.pendingCredit:info.pendingSpend">本机有待合并记录</small>
           <small v-if="info.totals[axis].conflict || info.totals[axis].held" class="warning">金额待核对，请校准</small>
         </div>
       </div>
       <template v-if="!info || info.pending">
-        <small>{{ info ? '本机有新的收支。合并后即可校准历史金额。' : '首次合并后即可查看每日收支和校准历史金额。' }}</small>
+        <small>{{ info ? '有待同步的收支或余额。已同步的项目可单独校准。' : '首次合并后即可查看每日收支和校准历史金额。' }}</small>
         <div v-if="plan" class="review stack">
-          <span>只合并「{{ wallet.alias }}」的历史金额和每日收支。</span>
+          <span>只合并「{{ wallet.alias }}」的收支、核对记录和已授权的余额。</span>
           <div class="spread">
             <button :disabled="busy" @click="plan=undefined">取消</button>
             <button class="primary" :disabled="busy" @click="merge">确认合并此钱包</button>
@@ -112,7 +114,7 @@ async function submit() {
           </div>
           <div class="spread">
             <button type="button" :disabled="busy" @click="editing=false; values={spend:'',credit:''}">取消</button>
-            <button class="primary" :disabled="busy || !!info.pending || (!values.credit && !values.spend)">预览校准</button>
+            <button class="primary" :disabled="busy || blocked || (!values.credit && !values.spend)">预览校准</button>
           </div>
         </template>
         <template v-else>
@@ -128,6 +130,9 @@ async function submit() {
         </template>
       </form>
       <template v-if="info">
+        <small v-if="info.creditDifference!==null && info.spendDifference!==null">
+          期初和校准差额 · 充值 {{money(info.creditDifference,unit)}} · 消费 {{money(info.spendDifference,unit)}}
+        </small>
         <h2>每日收支</h2>
         <div v-if="info.days.length" class="table">
           <table aria-label="云端每日收支">

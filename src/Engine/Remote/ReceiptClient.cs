@@ -57,7 +57,8 @@ public sealed partial class RemoteClient
                 Require(id>0 && ids.Add(id),"订单凭据重复");
                 result.Add(row);
             }
-            if(result.Count==total)return result;
+            // Recent scans only claim evidence for identified orders, never full coverage.
+            if(result.Count==total || pages==1 && result.Count<total && result.Count>0)return result;
             Require(items.GetArrayLength()>0 && result.Count<total,"订单分页不完整");
         }
         throw new InvalidDataException("订单分页不完整");

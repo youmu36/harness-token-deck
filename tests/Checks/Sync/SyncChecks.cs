@@ -5,6 +5,7 @@ static partial class SyncChecks
 {
     public static async Task Run(string root,Action<bool,string> check,Action<Action,string> reject)
     {
+        await SplitBookChecks.Run(root,check);
         await BookChecks.Run(root,check);
         Projection(root,check,reject);
         Coverage(root,check,reject);
@@ -19,6 +20,7 @@ static partial class SyncChecks
         await IndependentUsage(root,check,reject);
         await PeerReports(root,check,reject);
         await TwoExistingLedgers(root,check);
+        await CodexTimingChecks.RepublishedTiming(root,check);
         ReportSizes(check);
         UpgradeBackups(root,check);
         await History(root,check,reject);

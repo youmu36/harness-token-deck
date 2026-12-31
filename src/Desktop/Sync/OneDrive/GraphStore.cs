@@ -10,7 +10,7 @@ using static Deck.Rules;
 
 namespace Deck;
 
-internal sealed class GraphStore(GraphRequests graph,string environment):ISyncStore,IPartCleanup
+internal sealed class GraphStore(GraphRequests graph,string environment):ISyncStore,IPartCleanup,ICloudIndex
 {
     readonly Dictionary<string,string> directories=new(StringComparer.Ordinal);
     internal string RootId {get;private set;}="";
@@ -53,7 +53,7 @@ internal sealed class GraphStore(GraphRequests graph,string environment):ISyncSt
         return Uri.EscapeDataString(id!);
     }
     static void Validate(string name)=>Require(name.Length is >0 and <=240 && name is not ("." or "..") &&
-        name.All(c=>char.IsAsciiLetterOrDigit(c)||c is '-' or '_' or '.'),"同步路径异常");
+        name.All(c=>char.IsAsciiLetterOrDigit(c) || c is >= '\u4e00' and <= '\u9fff'||c is '-' or '_' or '.'),"同步路径异常");
     async Task<string> Folder(string parent,string name,bool create,CancellationToken ct)
     {
         Validate(name);
@@ -79,7 +79,7 @@ internal sealed class GraphStore(GraphRequests graph,string environment):ISyncSt
 
     public async Task<SyncPage> ListAsync(string folder,string? cursor,CancellationToken cancel)
     {
-        Require((folder=="commits" || folder=="wallets-v5"));
+        Require((folder=="commits" || folder=="wallets-v5" || folder=="wallets-v6"));
         string parent;
         try{parent=await DirectoryId(folder,false,cancel);}
         catch(FileNotFoundException){return new([],null);}
@@ -97,7 +97,7 @@ internal sealed class GraphStore(GraphRequests graph,string environment):ISyncSt
         var name=path[(slash+1)..];
         Validate(name);
         var parent=await DirectoryId(slash<0?"":path[..slash],create,ct);
-        return $"items/{parent}:/{name}:/";
+        return $"items/{parent}:/{Uri.EscapeDataString(name)}:/";
     }
     public async Task<byte[]> ReadAsync(string path,CancellationToken cancel)=>
         await graph.Download(await Item(path,false,cancel)+"content",cancel);

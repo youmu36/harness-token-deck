@@ -88,7 +88,7 @@ async function disable(link: Link) {
       <small v-else>打开「管理供应商钱包」查看每日收支，或校准云端历史消费和历史充值。</small>
       <div v-for="w in rows" :key="w.id" class="spread wrap sync-wallet">
         <div><b>{{ w.name }} · {{ w.currency }}</b>
-          <small v-if="w.link">{{ modeName(w.link) }} → {{ w.link.alias }} · {{ w.link.walletId.slice(0,6) }}{{ !w.link.backup && w.link.mode==='local' ? ' · 旧版日汇总' : '' }}</small>
+          <small v-if="w.link">{{ modeName(w.link) }} → {{ w.link.alias }} · {{ w.link.split?'V6':'旧版' }} · {{ w.link.walletId.slice(0,6) }}{{ !w.link.backup && w.link.mode==='local' ? ' · 旧版日汇总' : '' }}</small>
           <small v-else>仅本机</small>
           <small v-if="w.totals">历史消费 {{money(w.totals.spend.value,w.currency)}} · 历史充值 {{money(w.totals.credit.value,w.currency)}}</small>
           <small v-else-if="w.link?.modern && !backups.loading.value">等待首次合并</small>

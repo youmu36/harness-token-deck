@@ -28,7 +28,7 @@ public sealed partial class Ledger
 
     public void Annotate(string id, Marker mark,decimal? total=null,long? expected=null)=>Write(()=>ClassifyCurrent(id,mark,total,expected));
 
-    void ClassifyCurrent(string id,Marker mark,decimal? total,long? expected,bool automatic=false)
+    void ClassifyCurrent(string id,Marker mark,decimal? total,long? expected,bool automatic=false,Deposit? deposit=null)
     {
         var receipt=Receipt(id);
         Require(CurrentEntry("report",id,receipt.Provider),"该期间已封存");
@@ -54,7 +54,7 @@ public sealed partial class Ledger
         }
         receipt=receipt with {Revision=receipt.Revision+1,PaymentUnknown=receipt.PaymentUnknown && (automatic || mark.Paid==null)};
         Run("UPDATE remote_reports SET data=$0 WHERE id=$1",Pack(receipt),id);
-        Classify(receipt,mark);
+        Classify(receipt,mark,deposit);
         Run("DELETE FROM config WHERE k=$0","small:"+id);
     }
     public Movement[] SmallReceipts(string provider)
@@ -95,6 +95,7 @@ public sealed partial class Ledger
         if(old.Period==period.Id)
         {
             ChangeMovement(old,-1);
+            if(!replacing)TrackFunding(period.Id,old.Id,old.At,0);
             if(!replacing)RecordDevice(period.Id,"credit",-old.Credit,old.At,"fund");
         }
         if(period.Remote)return;
@@ -102,7 +103,7 @@ public sealed partial class Ledger
         SaveWallet(old.Provider,w with {Credit=w.Credit-old.Credit,Gift=w.Gift-old.Gift,
             Adjust=w.Adjust+(old.Synced?0:old.Credit+old.Gift)});
     }
-    void Classify(Evidence e,Marker mark)
+    void Classify(Evidence e,Marker mark,Deposit? deposit=null)
     {
         var id=e.Id;
         var p=ActiveProvider(e.Provider);
@@ -117,6 +118,7 @@ public sealed partial class Ledger
         if(prior!=null)RemoveReceipt(prior,replacing:true);
         // Reclassification changes only the posted principal. Updating payment evidence alone is a no-op.
         var previous=prior?.Period==period.Id?prior.Credit:0;
+        TrackFunding(period.Id,key,e.At,credit,deposit,amount-credit);
         RecordDevice(period.Id,"credit",credit-previous,e.At,"fund");
         if(mark.Kind is "关联" or "退款" or "其他")
             Run("DELETE FROM movements WHERE id=$0; DELETE FROM wallet_entry WHERE kind='movement' AND id=$0",key);

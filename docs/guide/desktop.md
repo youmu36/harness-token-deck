@@ -6,8 +6,6 @@
 
 0.6.2.0pre 的[云端供应商钱包](../../src/Web/src/sync/SupplierBook.vue)从 `syncReadBook` 取得跨设备每日收支。[钱包日记账本](../../src/Web/src/WalletDiary.vue)通过 `statementDates` 和 `diary` 按期间、月份查看本地或远程日账。两者口径不同，云端合并消费和站点实扣不能直接相加。
 
-[下一轮页面调整](update-plan.md)将完整日表集中到钱包内，同时保留必要的实时余额展示。迁移时先补齐跨设备月份和只读入口，再移除云同步中的明细表。
-
 ## 报表数据源与缓存
 
 - [ReportToolbar](../../src/Web/src/ReportToolbar.vue) 通过设备和世代定位选项，别名只用于展示。时间窗与「来源」继续表示账务日期和采集工具。远程筛选读取 `reportOptions`，不依赖本机是否有同名模型。

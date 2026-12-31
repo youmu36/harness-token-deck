@@ -80,7 +80,6 @@ pwsh -NoProfile -File tools/smoke.ps1 -Scenario sync
 
 - `usage` 中的 [Codex 计时检查](../../tests/Checks/CodexTimingChecks.cs)覆盖长时间推理、工具返回、集中上报、重启、分钟回填及旧数据修正。核对有效测速样本、完整输出量和账务金额。
 - `sync` 复核旧速度修正重新发布后，对端日吞吐和模型速度同步更新，请求数和 Token 不变。[V6 钱包检查](../../tests/Checks/Sync/SplitBookChecks.cs)覆盖独立开账、订单修订、核对决定、完整补记抵扣、断开重连和丢失回执。
-- [下一轮更新计划](update-plan.md)列出尚需新增的缺陷回归和归档场景。现有回归通过不能证明这些问题已修复。
 
 ## 安装包交付
 
